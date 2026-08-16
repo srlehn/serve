@@ -10,10 +10,10 @@ github.com/makiuchi-d/gozxing v0.1.1 h1:xxqijhoedi+/lZlhINteGbywIrewVdVv2wl9r5O9
 github.com/makiuchi-d/gozxing v0.1.1/go.mod h1:eRIHbOjX7QWxLIDJoQuMLhuXg9LAuw6znsUtRkNw9DU=
 github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e h1:MRM5ITcdelLK2j1vwZ3Je0FKVCfqOLp5zO6trqMLYs0=
 github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e/go.mod h1:XV66xRDqSt+GTGFMVlhk3ULuV0y9ZmzeVGR4mloJI3M=
-github.com/srlehn/jabcode v0.0.0-20260815174048-9e234a5114c3 h1:XDhqVWEsVv9ijC7hdzWhy6E2muBV0fzWvDcus/wkJ20=
-github.com/srlehn/jabcode v0.0.0-20260815174048-9e234a5114c3/go.mod h1:TY8nfJP7UwZAHHO7Ac9YDU4KgPCYxtjHkpSHBIwRzec=
-github.com/srlehn/vulki v0.0.0-20260804201643-1a607ded2fd5 h1:jrlsGBzf2omApz7tzKGhMGSaUdU5bzz7OfaRG+WzKz4=
-github.com/srlehn/vulki v0.0.0-20260804201643-1a607ded2fd5/go.mod h1:jmZb4m/IsM/j7Ms9DtWaBK5RcA4KztVMnWEJtCNb1s4=
+github.com/srlehn/jabcode v0.0.0-20260816155411-9efb6d1aef8e h1:u6L/qk0UeeEgv30iEPGgqA7EvhCjaMztBuAQk5rx3q4=
+github.com/srlehn/jabcode v0.0.0-20260816155411-9efb6d1aef8e/go.mod h1:Dm0gicyYc0KmVwJ+VtYOfGwaMBVndFGe4XR6m9ygaqQ=
+github.com/srlehn/vulki v0.0.0-20260816043318-18250f66ba53 h1:hk3x5Zs92oKXTUo9NsqJJng86Hm8udpV6ZxJ1bhhwjY=
+github.com/srlehn/vulki v0.0.0-20260816043318-18250f66ba53/go.mod h1:jmZb4m/IsM/j7Ms9DtWaBK5RcA4KztVMnWEJtCNb1s4=
 github.com/tetratelabs/wazero v1.12.0 h1:DuWcpNu/FzgEXgGBDp8J1Spc+CWOvvtvVyjKlaZopYU=
 github.com/tetratelabs/wazero v1.12.0/go.mod h1:LvKtzl2RqO4gyF27BiXU+nKAjcV8f38U+kP/q2vgxh0=
 golang.org/x/image v0.45.0 h1:FMb1nTbH5H9vF55SriQHgFw5GnNL9Jg6L25BwXKzhB0=
