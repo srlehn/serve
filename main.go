@@ -1261,8 +1261,11 @@ type frameMeta struct {
 	// gaps in the stored sequence are visible; Dropped is the
 	// running count of frames the page skipped under upload
 	// backpressure.
-	Seq         int64   `json:"seq,omitempty"`
-	Dropped     int64   `json:"dropped,omitempty"`
+	Seq     int64 `json:"seq,omitempty"`
+	Dropped int64 `json:"dropped,omitempty"`
+	// FileID ties a frame to its transfer: the stream fileID as 8
+	// lowercase hex digits, sent by a receiver that has read it.
+	FileID      string  `json:"file_id,omitempty"`
 	Width       int     `json:"width"`
 	Height      int     `json:"height"`
 	VideoWidth  int     `json:"video_width,omitempty"`
@@ -1325,6 +1328,12 @@ func (s *server) storeFrame(w http.ResponseWriter, req *http.Request) {
 			fmt.Sprintf(`bad frame dimensions %dx%d`, width, height), nil)
 		return
 	}
+	fileID := query.Get(`file_id`)
+	if fileID != `` && !validFileID(fileID) {
+		s.requestError(w, req, http.StatusBadRequest,
+			fmt.Sprintf(`bad file_id %q, want 8 lowercase hex digits`, fileID), nil)
+		return
+	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, req.Body, 4*maxStoredFramePixels))
 	if err != nil {
 		status := http.StatusBadRequest
@@ -1354,6 +1363,7 @@ func (s *server) storeFrame(w http.ResponseWriter, req *http.Request) {
 		Time:        time.Now().Format(time.RFC3339Nano),
 		Seq:         seq,
 		Dropped:     dropped,
+		FileID:      fileID,
 		Width:       width,
 		Height:      height,
 		VideoWidth:  videoWidth,
@@ -1371,6 +1381,20 @@ func (s *server) storeFrame(w http.ResponseWriter, req *http.Request) {
 	}
 	s.logger.Printf(`stored frame %s seq=%d dropped=%d`, name, seq, dropped)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// validFileID reports whether s is a stream fileID written as serve
+// writes it: exactly 8 lowercase hex digits.
+func validFileID(s string) bool {
+	if len(s) != 8 {
+		return false
+	}
+	for _, c := range []byte(s) {
+		if !('0' <= c && c <= '9' || 'a' <= c && c <= 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *server) upload(w http.ResponseWriter, req *http.Request) {

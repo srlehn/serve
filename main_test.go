@@ -381,7 +381,7 @@ func TestStoreFrameRoundTrip(t *testing.T) {
 	for i := range img.Pix {
 		img.Pix[i] = uint8(i * 7)
 	}
-	target := frameStorePath + `?w=3&h=2&vw=6&vh=4&zoom=2.00&crop=1.33&backend=jab&t=1721&seq=5&dropped=2`
+	target := frameStorePath + `?w=3&h=2&vw=6&vh=4&zoom=2.00&crop=1.33&backend=jab&t=1721&seq=5&dropped=2&file_id=46b77308`
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, target, bytes.NewReader(img.Pix)))
 	if rec.Code != http.StatusNoContent {
@@ -431,6 +431,26 @@ func TestStoreFrameRoundTrip(t *testing.T) {
 	if meta.Seq != 5 || meta.Dropped != 2 {
 		t.Fatalf("metadata seq = %d dropped = %d, want 5 and 2", meta.Seq, meta.Dropped)
 	}
+	if meta.FileID != `46b77308` {
+		t.Fatalf("metadata file_id = %q, want 46b77308", meta.FileID)
+	}
+}
+
+func TestStoreFrameWithoutFileID(t *testing.T) {
+	prefix := filepath.Join(t.TempDir(), `field-`)
+	srv, _ := testServerWithFrameStore(t, prefix)
+	rec := httptest.NewRecorder()
+	srv.mux().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, frameStorePath+`?w=1&h=1`, bytes.NewReader(make([]byte, 4))))
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("store status = %d, body %q", rec.Code, rec.Body.String())
+	}
+	metaBytes, err := os.ReadFile(prefix + `frames.jsonl`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(metaBytes, []byte(`file_id`)) {
+		t.Fatalf("metadata without a file_id parameter carries one: %s", metaBytes)
+	}
 }
 
 func TestStoreFrameRejectsBadFrames(t *testing.T) {
@@ -448,6 +468,12 @@ func TestStoreFrameRejectsBadFrames(t *testing.T) {
 		`zero width`:      {http.MethodPost, frameStorePath + `?w=0&h=2`, make([]byte, 8), http.StatusBadRequest},
 		`byte mismatch`:   {http.MethodPost, frameStorePath + `?w=2&h=2`, make([]byte, 8), http.StatusBadRequest},
 		`huge dimensions`: {http.MethodPost, frameStorePath + `?w=100000&h=100000`, make([]byte, 8), http.StatusBadRequest},
+		`file_id upper`:   {http.MethodPost, frameStorePath + `?w=1&h=1&file_id=46B77308`, make([]byte, 4), http.StatusBadRequest},
+		`file_id short`:   {http.MethodPost, frameStorePath + `?w=1&h=1&file_id=46b7730`, make([]byte, 4), http.StatusBadRequest},
+		`file_id long`:    {http.MethodPost, frameStorePath + `?w=1&h=1&file_id=46b773080`, make([]byte, 4), http.StatusBadRequest},
+		`file_id non-hex`: {http.MethodPost, frameStorePath + `?w=1&h=1&file_id=46b7730g`, make([]byte, 4), http.StatusBadRequest},
+		`file_id prefix`:  {http.MethodPost, frameStorePath + `?w=1&h=1&file_id=0x46b773`, make([]byte, 4), http.StatusBadRequest},
+		`file_id escape`:  {http.MethodPost, frameStorePath + `?w=1&h=1&file_id=%22%0A%7Bx%7D`, make([]byte, 4), http.StatusBadRequest},
 	} {
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, httptest.NewRequest(tc.method, tc.target, bytes.NewReader(tc.body)))
