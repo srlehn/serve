@@ -23,6 +23,11 @@ const (
 
 	flagFountain = 1 << 0 // LT fountain mode: seq/total become seed/k
 	flagStore    = 1 << 1 // container stored uncompressed
+
+	// maxZstdWindow is the largest zstd window the encoder writes and
+	// the collector accepts, so a receiver's decompression memory does
+	// not depend on what a sender declares.
+	maxZstdWindow = 8 << 20
 )
 
 var crcTable = crc32.MakeTable(crc32.Castagnoli)

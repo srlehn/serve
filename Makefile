@@ -38,11 +38,13 @@ WASM_EXEC := wasm/wasm_exec.js
 QR_WASM_SRC := go.mod go.sum generate_iso.go generate_high_color.go \
                wasm/qrshim/main.go wasm/generate.go wasm/generate_iso.go \
                wasm/generate_high_color.go \
-               $(filter-out %_test.go,$(wildcard qrstream/*.go))
+               $(filter-out %_test.go,$(wildcard qrstream/*.go)) \
+               $(filter-out %_test.go,$(wildcard internal/barcodestream/*.go))
 JAB_WASM_SRC := go.mod go.sum generate_iso.go generate_high_color.go \
                 wasm/jabshim/main.go wasm/generate.go wasm/generate_iso.go \
                 wasm/generate_high_color.go \
-                $(filter-out %_test.go,$(wildcard jabstream/*.go))
+                $(filter-out %_test.go,$(wildcard jabstream/receive/*.go)) \
+                $(filter-out %_test.go,$(wildcard internal/barcodestream/*.go))
 
 .PHONY: all build build-high-color run run-high-color test test-high-color clean
 

@@ -10,14 +10,15 @@
 // Reed-Solomon plus the stream fileID; JAB Code's soft-decision LDPC
 // correction of a camera-damaged color symbol can instead produce a
 // confidently wrong codeword, so a receiver must verify the envelope
-// before reading any header field or collecting a frame. The
-// checksum detects corruption; it does not authenticate the sender.
+// before reading any header field or collecting a frame.
 //
 // The encode side depends only on the dependency-light
-// github.com/srlehn/jabcode/jabenc package. Decoding camera images
-// belongs to the jabcode module's reader and stays out of native
-// serve builds; the browser worker feeds the decoded symbol bytes to
-// OpenFrame and Collector.
+// github.com/srlehn/jabcode/jabenc package. The receive side, the
+// envelope check and the collector, is package
+// github.com/srlehn/serve/jabstream/receive, which imports no jabcode
+// at all: decoding camera images belongs to the jabcode module's
+// reader, and the browser worker or a native app feeds the decoded
+// symbol bytes to receive.Collector.
 //
 // qrstream/FORMAT.md remains the normative wire-format specification
 // for everything inside the envelope.

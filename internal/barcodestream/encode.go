@@ -72,6 +72,7 @@ func Encode(name string, data []byte, frameCapacity int, options ...Option) (*St
 	// integrity check, so the zstd frame CRC stays off
 	w, err := zstd.NewWriter(nil,
 		zstd.WithEncoderLevel(zstd.SpeedBestCompression),
+		zstd.WithWindowSize(maxZstdWindow),
 		zstd.WithEncoderCRC(false),
 		zstd.WithEncoderConcurrency(1))
 	if err != nil {

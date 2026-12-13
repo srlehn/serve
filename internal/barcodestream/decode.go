@@ -13,10 +13,43 @@ import (
 
 const (
 	defaultMaxCollectedBytes = 128 << 20
+	defaultMaxPayloadBytes   = 128 << 20
 	defaultMaxDecodedBytes   = 128 << 20
 	defaultMaxStreams        = 16
 	defaultMaxFrames         = 1 << 16
 )
+
+// Limits bounds what a Collector holds. A field that is zero or
+// negative selects its default.
+type Limits struct {
+	// CollectedBytes bounds the frame bytes held across all streams in
+	// progress; default 128 MiB.
+	CollectedBytes int64
+	// PayloadBytes bounds one stream's assembled payload, the possibly
+	// compressed container; default 128 MiB.
+	PayloadBytes int64
+	// DecodedBytes bounds one stream's decompressed container, name and
+	// file data together; default 128 MiB.
+	DecodedBytes int64
+	// Streams bounds the streams in progress at once; default 16.
+	Streams int
+}
+
+func (l Limits) withDefaults() Limits {
+	if l.CollectedBytes <= 0 {
+		l.CollectedBytes = defaultMaxCollectedBytes
+	}
+	if l.PayloadBytes <= 0 {
+		l.PayloadBytes = defaultMaxPayloadBytes
+	}
+	if l.DecodedBytes <= 0 {
+		l.DecodedBytes = defaultMaxDecodedBytes
+	}
+	if l.Streams <= 0 {
+		l.Streams = defaultMaxStreams
+	}
+	return l
+}
 
 // Progress reports collection state after a frame was added.
 type Progress struct {
@@ -30,14 +63,12 @@ type Progress struct {
 // with duplicates (as a repeating video loop produces) being free.
 // It is barcode-agnostic and safe for concurrent use.
 type Collector struct {
-	mu                sync.Mutex
-	streams           map[uint32]*partial
-	collectedBytes    int64
-	collectedFrames   int
-	maxCollectedBytes int64
-	maxDecodedBytes   uint64
-	maxStreams        int
-	maxFrames         int
+	mu              sync.Mutex
+	streams         map[uint32]*partial
+	collectedBytes  int64
+	collectedFrames int
+	limits          Limits
+	maxFrames       int
 }
 
 type partial struct {
@@ -54,20 +85,13 @@ type partial struct {
 	frames   int
 }
 
-// NewCollector returns a collector with bounded frame storage and decoded
-// output. Call Forget after consuming a stream to release its share of the
-// collector's limits.
-func NewCollector() *Collector {
-	return newCollector(defaultMaxCollectedBytes, defaultMaxDecodedBytes)
-}
-
-func newCollector(maxCollectedBytes int64, maxDecodedBytes uint64) *Collector {
+// NewCollector returns a collector bounded by limits. Call Forget after
+// consuming a stream to release its share of the collector's limits.
+func NewCollector(limits Limits) *Collector {
 	return &Collector{
-		streams:           make(map[uint32]*partial),
-		maxCollectedBytes: maxCollectedBytes,
-		maxDecodedBytes:   maxDecodedBytes,
-		maxStreams:        defaultMaxStreams,
-		maxFrames:         defaultMaxFrames,
+		streams:   make(map[uint32]*partial),
+		limits:    limits.withDefaults(),
+		maxFrames: defaultMaxFrames,
 	}
 }
 
@@ -82,12 +106,15 @@ func (c *Collector) AddBytes(raw []byte) (Progress, error) {
 	p := c.streams[h.fileID]
 	newStream := p == nil
 	if p == nil {
-		if len(c.streams) >= c.maxStreams {
-			return Progress{}, fmt.Errorf("qrstream: active stream limit of %d reached", c.maxStreams)
+		if len(c.streams) >= c.limits.Streams {
+			return Progress{}, fmt.Errorf("qrstream: active stream limit of %d reached", c.limits.Streams)
 		}
 		blockLen := max(len(chunk), 1)
-		if int64(blockLen) > c.maxCollectedBytes/int64(h.total) {
-			return Progress{}, fmt.Errorf("qrstream: stream %08x frame geometry exceeds %d-byte collection limit", h.fileID, c.maxCollectedBytes)
+		if int64(blockLen) > c.limits.CollectedBytes/int64(h.total) {
+			return Progress{}, fmt.Errorf("qrstream: stream %08x frame geometry exceeds %d-byte collection limit", h.fileID, c.limits.CollectedBytes)
+		}
+		if int64(blockLen) > c.limits.PayloadBytes/int64(h.total) {
+			return Progress{}, fmt.Errorf("qrstream: stream %08x frame geometry exceeds %d-byte payload limit", h.fileID, c.limits.PayloadBytes)
 		}
 		p = &partial{flags: h.flags, total: h.total, chunks: make(map[uint16][]byte)}
 	} else if p.total != h.total || p.flags != h.flags {
@@ -121,6 +148,11 @@ func (c *Collector) AddBytes(raw []byte) (Progress, error) {
 		}, nil
 	}
 	if _, dup := p.chunks[h.seq]; !dup {
+		// a sequential payload is the concatenation of its chunks, so
+		// the chunks held are the payload; chunk lengths may differ
+		if int64(len(chunk)) > c.limits.PayloadBytes-p.bytes {
+			return Progress{}, fmt.Errorf("qrstream: stream %08x payload exceeds %d-byte limit", h.fileID, c.limits.PayloadBytes)
+		}
 		if err := c.reserve(p, len(chunk)); err != nil {
 			return Progress{}, err
 		}
@@ -142,8 +174,8 @@ func (c *Collector) reserve(p *partial, size int) error {
 		return fmt.Errorf("qrstream: collected frame limit of %d reached", c.maxFrames)
 	}
 	n := int64(size)
-	if n > c.maxCollectedBytes-c.collectedBytes {
-		return fmt.Errorf("qrstream: collected frame data exceeds %d-byte limit", c.maxCollectedBytes)
+	if n > c.limits.CollectedBytes-c.collectedBytes {
+		return fmt.Errorf("qrstream: collected frame data exceeds %d-byte limit", c.limits.CollectedBytes)
 	}
 	p.bytes += n
 	p.frames++
@@ -265,7 +297,9 @@ func (c *Collector) fileLocked(id uint32) (name string, data []byte, err error) 
 	if p.flags&flagStore == 0 {
 		r, err := zstd.NewReader(nil,
 			zstd.WithDecoderConcurrency(1),
-			zstd.WithDecoderMaxMemory(c.maxDecodedBytes))
+			zstd.WithDecoderLowmem(true),
+			zstd.WithDecoderMaxWindow(maxZstdWindow),
+			zstd.WithDecoderMaxMemory(uint64(c.limits.DecodedBytes)))
 		if err != nil {
 			return "", nil, err
 		}

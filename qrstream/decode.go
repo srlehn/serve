@@ -26,7 +26,7 @@ type Collector struct {
 // output. Call Forget after consuming a stream to release its share of the
 // collector's limits.
 func NewCollector() *Collector {
-	return &Collector{core: barcodestream.NewCollector()}
+	return &Collector{core: barcodestream.NewCollector(barcodestream.Limits{})}
 }
 
 // Add decodes one image and registers the frame it contains.

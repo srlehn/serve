@@ -57,7 +57,10 @@ container = uvarint(len(name)) ‖ name ‖ file bytes
 `uvarint` is Go's `encoding/binary` unsigned varint. `name` is the
 file name as UTF-8, no path. `zstd()` is a single zstd frame (RFC
 8878) at the encoder's highest compression level, without the
-optional frame checksum - whole-file integrity is the fileID. The
+optional frame checksum - whole-file integrity is the fileID. Its
+window is at most 8 MiB; a receiver may reject a frame that declares
+a larger one, which bounds its decompression memory independently of
+the sender. The
 encoder sets the store flag when compression does not shrink the
 container ("store if bigger").
 

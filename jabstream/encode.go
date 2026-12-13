@@ -10,6 +10,7 @@ import (
 
 	"github.com/srlehn/jabcode/jabenc"
 	"github.com/srlehn/serve/internal/barcodestream"
+	"github.com/srlehn/serve/jabstream/receive"
 )
 
 // Plan is a fixed JAB Code symbol plan: one square primary symbol
@@ -83,7 +84,7 @@ func Capacity(plan Plan) int {
 	if err != nil {
 		return 0
 	}
-	return max(p.Capacity()-sealLen, 0)
+	return max(p.Capacity()-receive.SealLen, 0)
 }
 
 // Options control symbol geometry and stream pacing. The zero value
@@ -166,7 +167,7 @@ func Encode(name string, data []byte, options *Options) (*Stream, error) {
 	if configured.Fountain {
 		streamOptions = append(streamOptions, barcodestream.WithFountain(configured.Redundancy))
 	}
-	core, err := barcodestream.Encode(name, data, plan.Capacity()-sealLen, streamOptions...)
+	core, err := barcodestream.Encode(name, data, plan.Capacity()-receive.SealLen, streamOptions...)
 	if err != nil {
 		return nil, err
 	}
@@ -190,7 +191,7 @@ func (s *Stream) FileID() uint32 {
 func (s *Stream) FrameBytes() iter.Seq[[]byte] {
 	return func(yield func([]byte) bool) {
 		for raw := range s.core.FrameBytes() {
-			if !yield(sealFrame(raw)) {
+			if !yield(receive.Seal(raw)) {
 				return
 			}
 		}

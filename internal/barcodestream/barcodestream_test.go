@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
+	"hash/crc32"
 	"math"
 	"math/rand"
 	"testing"
@@ -41,7 +42,7 @@ func TestStoredContainerRoundTrip(t *testing.T) {
 		t.Fatal("expected store flag for incompressible data")
 	}
 
-	collector := NewCollector()
+	collector := NewCollector(Limits{})
 	for frame := range stream.FrameBytes() {
 		if _, err := collector.AddBytes(frame); err != nil {
 			t.Fatal(err)
@@ -124,8 +125,26 @@ func fingerprint(stream *Stream) string {
 	return fmt.Sprintf("%x", hash.Sum(nil))
 }
 
+func TestLimitsDefaults(t *testing.T) {
+	want := Limits{
+		CollectedBytes: defaultMaxCollectedBytes,
+		PayloadBytes:   defaultMaxPayloadBytes,
+		DecodedBytes:   defaultMaxDecodedBytes,
+		Streams:        defaultMaxStreams,
+	}
+	for _, limits := range []Limits{{}, {CollectedBytes: -1, PayloadBytes: -1, DecodedBytes: -1, Streams: -1}} {
+		if got := NewCollector(limits).limits; got != want {
+			t.Errorf("NewCollector(%+v) limits = %+v, want %+v", limits, got, want)
+		}
+	}
+	custom := Limits{CollectedBytes: 1, PayloadBytes: 2, DecodedBytes: 3, Streams: 4}
+	if got := NewCollector(custom).limits; got != custom {
+		t.Errorf("NewCollector(%+v) limits = %+v", custom, got)
+	}
+}
+
 func TestCollectorRejectsStreamOverCollectionLimit(t *testing.T) {
-	collector := newCollector(8, 1024)
+	collector := NewCollector(Limits{CollectedBytes: 8, DecodedBytes: 1024})
 	raw := make([]byte, headerLen+5)
 	header{fileID: 1, seq: 0, total: 2}.marshal(raw)
 	if _, err := collector.AddBytes(raw); err == nil {
@@ -134,7 +153,7 @@ func TestCollectorRejectsStreamOverCollectionLimit(t *testing.T) {
 }
 
 func TestCollectorCollectionLimitIsGlobalAndForgetReleasesIt(t *testing.T) {
-	collector := newCollector(10, 1024)
+	collector := NewCollector(Limits{CollectedBytes: 10, DecodedBytes: 1024})
 	frame := func(id uint32) []byte {
 		raw := make([]byte, headerLen+6)
 		header{fileID: id, seq: 0, total: 1}.marshal(raw)
@@ -156,8 +175,7 @@ func TestCollectorCollectionLimitIsGlobalAndForgetReleasesIt(t *testing.T) {
 }
 
 func TestCollectorBoundsActiveStreams(t *testing.T) {
-	collector := newCollector(1024, 1024)
-	collector.maxStreams = 1
+	collector := NewCollector(Limits{CollectedBytes: 1024, DecodedBytes: 1024, Streams: 1})
 	frame := func(id uint32) []byte {
 		raw := make([]byte, headerLen+1)
 		header{fileID: id, seq: 0, total: 2}.marshal(raw)
@@ -176,7 +194,7 @@ func TestCollectorBoundsActiveStreams(t *testing.T) {
 }
 
 func TestCollectorBoundsFrameCount(t *testing.T) {
-	collector := newCollector(1024, 1024)
+	collector := NewCollector(Limits{CollectedBytes: 1024, DecodedBytes: 1024})
 	collector.maxFrames = 1
 	frame := func(seq uint16) []byte {
 		raw := make([]byte, headerLen+1)
@@ -196,7 +214,7 @@ func TestCollectorBoundsDecompressedContainer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	collector := newCollector(defaultMaxCollectedBytes, 1024)
+	collector := NewCollector(Limits{DecodedBytes: 1024})
 	for raw := range stream.FrameBytes() {
 		if _, err := collector.AddBytes(raw); err != nil {
 			t.Fatal(err)
@@ -204,5 +222,78 @@ func TestCollectorBoundsDecompressedContainer(t *testing.T) {
 	}
 	if _, _, err := collector.File(); err == nil {
 		t.Fatal("collector decoded a container above its output limit")
+	}
+}
+
+func TestCollectorBoundsSequentialPayload(t *testing.T) {
+	collector := NewCollector(Limits{PayloadBytes: 10})
+	frame := func(seq uint16, chunkLen int) []byte {
+		raw := make([]byte, headerLen+chunkLen)
+		header{fileID: 1, seq: seq, total: 3}.marshal(raw)
+		return raw
+	}
+	// a short first chunk passes the geometry check; the sum of the
+	// chunks held is what bounds the payload
+	if _, err := collector.AddBytes(frame(2, 1)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := collector.AddBytes(frame(0, 6)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := collector.AddBytes(frame(1, 6)); err == nil {
+		t.Fatal("collector assembled a sequential payload above its limit")
+	}
+}
+
+func TestCollectorBoundsFountainPayload(t *testing.T) {
+	frame := func() []byte {
+		raw := make([]byte, headerLen+4)
+		header{flags: flagFountain, fileID: 1, seq: 0, total: 4}.marshal(raw)
+		return raw
+	}
+	if _, err := NewCollector(Limits{PayloadBytes: 15}).AddBytes(frame()); err == nil {
+		t.Fatal("collector accepted a fountain message above its payload limit")
+	}
+	if _, err := NewCollector(Limits{PayloadBytes: 16}).AddBytes(frame()); err != nil {
+		t.Fatalf("collector rejected a fountain message at its payload limit: %v", err)
+	}
+}
+
+// zstdRawFrame is a minimal zstd frame (RFC 8878) declaring a window of
+// 1<<windowLog bytes and holding one raw block with the single byte 0,
+// which is an empty container: no name, no data.
+func zstdRawFrame(windowLog byte) []byte {
+	return []byte{
+		0x28, 0xb5, 0x2f, 0xfd, // magic
+		0x00,                  // no content size, no single segment, no checksum, no dictionary
+		(windowLog - 10) << 3, // window descriptor: exponent, mantissa 0
+		0x09, 0x00, 0x00,      // last block, raw, size 1
+		0x00,
+	}
+}
+
+func TestCollectorBoundsZstdWindow(t *testing.T) {
+	for _, tt := range []struct {
+		windowLog byte
+		ok        bool
+	}{
+		{23, true}, // the encoder's window
+		{24, false},
+	} {
+		payload := zstdRawFrame(tt.windowLog)
+		raw := make([]byte, headerLen+len(payload))
+		header{fileID: crc32.Checksum(payload, crcTable), seq: 0, total: 1}.marshal(raw)
+		copy(raw[headerLen:], payload)
+		collector := NewCollector(Limits{})
+		if _, err := collector.AddBytes(raw); err != nil {
+			t.Fatal(err)
+		}
+		_, data, err := collector.File()
+		if tt.ok && (err != nil || len(data) != 0) {
+			t.Errorf("window 1<<%d: got %d bytes, err %v; want an empty file", tt.windowLog, len(data), err)
+		}
+		if !tt.ok && err == nil {
+			t.Errorf("window 1<<%d: collector accepted a window above %d bytes", tt.windowLog, maxZstdWindow)
+		}
 	}
 }

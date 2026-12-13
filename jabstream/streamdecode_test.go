@@ -6,11 +6,12 @@ import (
 	"testing"
 
 	"github.com/srlehn/jabcode"
+	"github.com/srlehn/serve/jabstream/receive"
 )
 
 // decodeLoop drives the full receiver pipeline the browser worker
 // runs: rendered frames through one jabcode Stream decoder, sealed
-// bytes through OpenFrame verification into the Collector. A small
+// bytes through the envelope check into receive.Collector. A small
 // version keeps each frame cheap; incompressible data forces several
 // frames.
 func decodeLoop(t *testing.T, colors int) {
@@ -28,7 +29,7 @@ func decodeLoop(t *testing.T, colors int) {
 		t.Fatalf("%d colors: want a multi-frame stream, got %d", colors, st.NumFrames())
 	}
 	decoder := jabcode.NewStream()
-	c := NewCollector()
+	c := receive.NewCollector(receive.Limits{})
 	frames := 0
 	for img, err := range st.Frames() {
 		if err != nil {

@@ -2,13 +2,14 @@ package jabstream
 
 import (
 	"bytes"
-	"errors"
 	"image"
 	"image/color"
 	"math"
 	"math/rand/v2"
 	"strings"
 	"testing"
+
+	"github.com/srlehn/serve/jabstream/receive"
 )
 
 // smallPlan keeps jab encoding cheap in tests.
@@ -35,72 +36,13 @@ func TestCapacity(t *testing.T) {
 	}
 }
 
-func TestSealFrameGoldenVector(t *testing.T) {
-	// standard CRC-32C check value: crc of "123456789" is 0xE3069283
-	sealed := sealFrame([]byte(`123456789`))
-	want := append([]byte(`123456789`), 0xe3, 0x06, 0x92, 0x83)
-	if !bytes.Equal(sealed, want) {
-		t.Fatalf("sealed = %x, want %x", sealed, want)
-	}
-}
-
-func TestOpenFrameTruncationAndCorruption(t *testing.T) {
-	st, err := Encode(`f.bin`, bytes.Repeat([]byte{0xa5}, 64), &Options{Plan: smallPlan})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var sealed []byte
-	for raw := range st.FrameBytes() {
-		sealed = raw
-		break
-	}
-	frame, err := OpenFrame(sealed)
-	if err != nil {
-		t.Fatalf("valid frame rejected: %v", err)
-	}
-	if !bytes.Equal(sealed[:len(sealed)-4], frame) {
-		t.Fatalf("opened frame is not the sealed prefix")
-	}
-
-	for _, tt := range []struct {
-		name string
-		raw  []byte
-		want error
-	}{
-		{`nil`, nil, ErrFrameTooShort},
-		{`empty`, []byte{}, ErrFrameTooShort},
-		{`one short of minimum`, bytes.Repeat([]byte{1}, minSealedLen-1), ErrFrameTooShort},
-		{`truncated tail`, sealed[:len(sealed)-1], ErrFrameChecksum},
-		{`truncated to minimum`, sealed[:minSealedLen], ErrFrameChecksum},
-		{`zero filled`, make([]byte, minSealedLen), ErrFrameChecksum},
-	} {
-		if _, err := OpenFrame(tt.raw); !errors.Is(err, tt.want) {
-			t.Errorf("%s: err = %v, want %v", tt.name, err, tt.want)
-		}
-	}
-
-	// flipping any single byte - header, payload, or each checksum
-	// byte - must be caught by the envelope
-	for _, i := range []int{0, 2, 3, 10, 11, len(sealed) / 2,
-		len(sealed) - 4, len(sealed) - 3, len(sealed) - 2, len(sealed) - 1} {
-		corrupt := bytes.Clone(sealed)
-		corrupt[i] ^= 0x40
-		if _, err := OpenFrame(corrupt); !errors.Is(err, ErrFrameChecksum) {
-			t.Errorf("byte %d flip: err = %v, want %v", i, err, ErrFrameChecksum)
-		}
-		if _, ok := FrameID(corrupt); ok {
-			t.Errorf("byte %d flip: FrameID accepted corrupt frame", i)
-		}
-	}
-}
-
 func TestFrameIDMatchesStream(t *testing.T) {
 	st, err := Encode(`f.bin`, []byte(`payload`), &Options{Plan: smallPlan})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for sealed := range st.FrameBytes() {
-		id, ok := FrameID(sealed)
+		id, ok := receive.FrameID(sealed)
 		if !ok || id != st.FileID() {
 			t.Fatalf("FrameID = %08x/%t, want %08x/true", id, ok, st.FileID())
 		}
@@ -119,7 +61,7 @@ func TestAllByteValuesRoundTrip(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		c := NewCollector()
+		c := receive.NewCollector(receive.Limits{})
 		for sealed := range st.FrameBytes() {
 			if _, err := c.AddBytes(sealed); err != nil {
 				t.Fatal(err)
@@ -144,9 +86,11 @@ func TestFrameSizesRespectCapacity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// qS header, one payload byte, and the seal
+	const minSealedLen = 11 + 1 + receive.SealLen
 	for sealed := range st.FrameBytes() {
-		if len(sealed) < minSealedLen || len(sealed) > capacity+sealLen {
-			t.Fatalf("sealed frame length %d outside [%d,%d]", len(sealed), minSealedLen, capacity+sealLen)
+		if len(sealed) < minSealedLen || len(sealed) > capacity+receive.SealLen {
+			t.Fatalf("sealed frame length %d outside [%d,%d]", len(sealed), minSealedLen, capacity+receive.SealLen)
 		}
 	}
 }
@@ -215,30 +159,6 @@ func TestFrameCountOverflow(t *testing.T) {
 	if _, err := Encode(`big.bin`, data, &Options{Plan: plan}); err == nil ||
 		!strings.Contains(err.Error(), `exceed`) {
 		t.Fatalf("oversized stream err = %v", err)
-	}
-}
-
-func TestRejectionLeavesCollectorUntouched(t *testing.T) {
-	st, err := Encode(`f.bin`, []byte(`payload`), &Options{Plan: smallPlan})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var sealed []byte
-	for raw := range st.FrameBytes() {
-		sealed = raw
-		break
-	}
-	corrupt := bytes.Clone(sealed)
-	corrupt[5] ^= 0xff
-	c := NewCollector()
-	if _, err := c.AddBytes(corrupt); !errors.Is(err, ErrFrameChecksum) {
-		t.Fatalf("corrupt frame err = %v, want %v", err, ErrFrameChecksum)
-	}
-	if c.Done() {
-		t.Fatal("collector holds state from a rejected frame")
-	}
-	if _, err := c.AddBytes(sealed); err != nil {
-		t.Fatalf("valid frame after rejection: %v", err)
 	}
 }
 

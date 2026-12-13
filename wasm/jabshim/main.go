@@ -27,7 +27,7 @@ import (
 	"syscall/js"
 
 	"github.com/srlehn/jabcode"
-	"github.com/srlehn/serve/jabstream"
+	"github.com/srlehn/serve/jabstream/receive"
 )
 
 // maxFramePixels bounds the RGBA allocation for one camera frame.
@@ -37,7 +37,7 @@ const maxFramePixels = 4096 * 4096
 
 func main() {
 	decoder := jabcode.NewStream()
-	c := jabstream.NewCollector()
+	c := receive.NewCollector(receive.Limits{})
 	var curID uint32 // stream currently being assembled
 	var collecting bool
 	var lastID uint32 // most recently completed stream
@@ -90,12 +90,12 @@ func main() {
 		if err != nil {
 			return miss(fmt.Sprintf(`decode %dx%d: %v`, w, h, err))
 		}
-		if _, err := jabstream.OpenFrame(msg.Data); err != nil {
+		if _, err := receive.OpenFrame(msg.Data); err != nil {
 			// decoded symbol, but not an intact sealed qS frame:
 			// corrupt envelope or foreign JAB content
 			return miss(fmt.Sprintf(`envelope (%d symbol bytes): %v`, len(msg.Data), err))
 		}
-		id, ok := jabstream.FrameID(msg.Data)
+		id, ok := receive.FrameID(msg.Data)
 		if !ok {
 			return miss(`sealed frame with invalid qS header`)
 		}
