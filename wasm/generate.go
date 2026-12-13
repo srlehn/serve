@@ -73,14 +73,10 @@ func run() error {
 }
 
 // goTool picks the Go toolchain the same way the Makefile does: an
-// explicit $GO wins, then go1.27rc2 when it is on PATH (jabcode's SIMD
-// kernels target the Go 1.27 API), then plain go.
+// explicit $GO wins, then plain go.
 func goTool() string {
 	if g := os.Getenv(`GO`); g != `` {
 		return g
-	}
-	if p, err := exec.LookPath(`go1.27rc2`); err == nil {
-		return p
 	}
 	return `go`
 }

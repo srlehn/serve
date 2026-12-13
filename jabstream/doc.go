@@ -14,7 +14,7 @@
 // checksum detects corruption; it does not authenticate the sender.
 //
 // The encode side depends only on the dependency-light
-// github.com/srlehn/jabcode/encoder package. Decoding camera images
+// github.com/srlehn/jabcode/jabenc package. Decoding camera images
 // belongs to the jabcode module's reader and stays out of native
 // serve builds; the browser worker feeds the decoded symbol bytes to
 // OpenFrame and Collector.

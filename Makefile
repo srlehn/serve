@@ -5,11 +5,10 @@
 # its sources, so `make build`/`make run` always embed a current copy
 # and it can never go stale.
 
-# Go toolchain, in priority order: an explicit $GO, then go1.27rc2 when
-# it is on PATH (jabcode's SIMD kernels target the Go 1.27 API), then go.
-# Exported so wasm/generate.go picks the same toolchain for the wasm
-# build and the matching wasm_exec.js it copies out.
-GO ?= $(shell command -v go1.27rc2 >/dev/null 2>&1 && echo go1.27rc2 || echo go)
+# Go toolchain: an explicit $GO, otherwise go. Exported so
+# wasm/generate.go picks the same toolchain for the wasm build and the
+# matching wasm_exec.js it copies out.
+GO ?= go
 export GO
 
 # jabcode's SIMD decode kernels sit behind the goexperiment.simd build

@@ -8,7 +8,7 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/srlehn/jabcode/encoder"
+	"github.com/srlehn/jabcode/jabenc"
 	"github.com/srlehn/serve/internal/barcodestream"
 )
 
@@ -61,15 +61,15 @@ func (p Plan) withDefaults() Plan {
 	return p
 }
 
-func (p Plan) opaquePlan(modulePx int) (*encoder.OpaquePlan, error) {
+func (p Plan) opaquePlan(modulePx int) (*jabenc.OpaquePlan, error) {
 	if p.Colors > 8 && !highColorAvailable {
 		return nil, fmt.Errorf(`jabstream: %d colors need a build with the jabcode_non_iso_encode tag`, p.Colors)
 	}
-	options := append([]encoder.Option{
-		encoder.WithColors(p.Colors),
-		encoder.WithModuleSize(modulePx),
+	options := append([]jabenc.Option{
+		jabenc.WithColors(p.Colors),
+		jabenc.WithModuleSize(modulePx),
 	}, profileOptions(p.Colors)...)
-	plan, err := encoder.NewOpaquePlan(image.Pt(p.Version, p.Version), options...)
+	plan, err := jabenc.NewOpaquePlan(image.Pt(p.Version, p.Version), options...)
 	if err != nil {
 		return nil, fmt.Errorf(`jabstream: %w`, err)
 	}
@@ -141,7 +141,7 @@ func (o Options) withDefaults() (Options, error) {
 // meant to be displayed in a repeating loop.
 type Stream struct {
 	core *barcodestream.Stream
-	plan *encoder.OpaquePlan
+	plan *jabenc.OpaquePlan
 	opt  Options
 }
 

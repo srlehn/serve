@@ -2,7 +2,7 @@
 
 package jabstream
 
-import "github.com/srlehn/jabcode/encoder"
+import "github.com/srlehn/jabcode/jabenc"
 
 // This build exposes the extended high-color profile for every color
 // count the jabcode encoder accepts. jabcode's measured limits on
@@ -12,9 +12,9 @@ import "github.com/srlehn/jabcode/encoder"
 // images.
 const highColorAvailable = true
 
-func profileOptions(colors int) []encoder.Option {
+func profileOptions(colors int) []jabenc.Option {
 	if colors > 8 {
-		return []encoder.Option{encoder.WithProfile(encoder.ProfileHighColor)}
+		return []jabenc.Option{jabenc.WithProfile(jabenc.ProfileHighColor)}
 	}
 	return nil
 }
