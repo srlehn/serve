@@ -7,7 +7,6 @@
 *.code-workspace
 *.md
 !/README.md
-/_annex/
 /vendor/
 /wasm/qrstream.wasm
 /wasm/jabstream.wasm
