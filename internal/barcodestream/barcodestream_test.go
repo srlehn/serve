@@ -114,6 +114,50 @@ func TestVersionOneWireFingerprint(t *testing.T) {
 	}
 }
 
+// TestFountainGoesOnPastItsFirstCodes checks that a long redundancy
+// yields every code of the format once, and that the codes after the
+// first 2k rebuild the file without any of those.
+func TestFountainGoesOnPastItsFirstCodes(t *testing.T) {
+	data := make([]byte, 1000)
+	rand.New(rand.NewSource(5)).Read(data)
+	for _, redundancy := range []float64{math.MaxUint16 + 1, math.MaxFloat64} {
+		stream, err := Encode("long.bin", data, 84, WithFountain(redundancy))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stream.NumFrames() != math.MaxUint16+1 {
+			t.Fatalf("redundancy %g: %d frames, want one for each seed", redundancy, stream.NumFrames())
+		}
+		collector := NewCollector(Limits{})
+		next, done := 0, false
+		for frame := range stream.FrameBytes() {
+			seq, ok := FrameSeq(frame)
+			if !ok || int(seq) != next {
+				t.Fatalf("redundancy %g: FrameSeq = %d/%t, want %d/true", redundancy, seq, ok, next)
+			}
+			next++
+			if next <= 2*stream.k || done {
+				continue
+			}
+			progress, err := collector.AddBytes(frame)
+			if err != nil {
+				t.Fatal(err)
+			}
+			done = progress.Done
+		}
+		if next != stream.NumFrames() {
+			t.Fatalf("redundancy %g: yielded %d frames, want %d", redundancy, next, stream.NumFrames())
+		}
+		name, decoded, err := collector.FileByID(stream.FileID())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if name != "long.bin" || !bytes.Equal(decoded, data) {
+			t.Fatalf("redundancy %g: later codes returned %q and %d bytes", redundancy, name, len(decoded))
+		}
+	}
+}
+
 func fingerprint(stream *Stream) string {
 	hash := sha256.New()
 	for frame := range stream.FrameBytes() {

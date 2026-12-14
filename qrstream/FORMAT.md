@@ -121,8 +121,10 @@ bit-level derivation is pinned by two independent codebases.
 The encoder emits one loop of ceil(K * redundancy) frames with seeds
 0,1,2,… (redundancy 2 by default, the factor txqr validated on real
 cameras); this is an encoder choice, not part of the format - a
-decoder accepts any seeds in any order. Determinism is preserved: the
-seed fully determines each frame.
+decoder accepts any seeds in any order. A live stream need not repeat a
+short loop: serve's goes on through all 65536 seeds, so that a frame
+which a camera cannot read does not come back in every pass.
+Determinism is preserved: the seed fully determines each frame.
 
 ## Defaults and rationale
 

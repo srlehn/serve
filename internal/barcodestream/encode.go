@@ -95,8 +95,10 @@ func Encode(name string, data []byte, frameCapacity int, options ...Option) (*St
 			return nil, fmt.Errorf("qrstream: %d source blocks exceed format limit %d; use a larger symbol", k, math.MaxUint16)
 		}
 		msg = append(msg, make([]byte, k*per-len(msg))...)
-		// seeds are uint16, so one loop holds at most 65536 distinct frames
-		n := min(int(math.Ceil(float64(k)*config.redundancy)), math.MaxUint16+1)
+		// seeds are uint16, so one loop holds at most 65536 distinct
+		// frames; the bound comes before the conversion, which a large
+		// redundancy would overflow
+		n := int(min(math.Ceil(float64(k)*config.redundancy), math.MaxUint16+1))
 		return &Stream{
 			fileID:  crc32.Checksum(payload, crcTable),
 			flags:   flags | flagFountain,

@@ -21,6 +21,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"math"
 	"math/big"
 	"mime"
 	"mime/multipart"
@@ -62,6 +63,13 @@ const (
 	maxJABModulePx = 16
 	minJABFPS      = 0.1
 	maxJABFPS      = 10
+
+	// everyCode is the redundancy that makes a stream go through all
+	// fountain codes of the format, one for each 16-bit seed, before it
+	// repeats one. A short loop brings back the symbols that a camera
+	// failed to read, and a receiver may need one of them to finish; a
+	// new code carries the same blocks in another symbol.
+	everyCode = math.MaxUint16 + 1
 )
 
 type byteSizeValue int64
@@ -837,7 +845,7 @@ func (s *server) barcodePayload(w http.ResponseWriter, req *http.Request, source
 }
 
 // qr serves the file or directory archive named after /qr/ as an
-// endless loop of QR codes (qrstream format, a multipart motion
+// endless stream of QR codes (qrstream format, a multipart motion
 // stream so frames render lazily) for camera transfer without any
 // network.
 func (s *server) qr(w http.ResponseWriter, req *http.Request) {
@@ -857,7 +865,7 @@ func (s *server) qr(w http.ResponseWriter, req *http.Request) {
 	// the deficit, so there is no single "last frame" the scanner
 	// must wait a full loop to catch (sequential mode's
 	// coupon-collector tail).
-	st, err := qrstream.Encode(source.Filename(), data, &qrstream.Options{Fountain: true})
+	st, err := qrstream.Encode(source.Filename(), data, &qrstream.Options{Fountain: true, Redundancy: everyCode})
 	if err != nil {
 		s.requestError(w, req, http.StatusInternalServerError, `could not encode QR stream`, err)
 		return
@@ -869,7 +877,7 @@ func (s *server) qr(w http.ResponseWriter, req *http.Request) {
 // the query leaves out keeps jabstream's default. The error text is
 // meant for the client.
 func jabOptions(query url.Values) (*jabstream.Options, error) {
-	options := jabstream.Options{Fountain: true}
+	options := jabstream.Options{Fountain: true, Redundancy: everyCode}
 	if value := query.Get(`colors`); value != `` {
 		colors, err := strconv.Atoi(value)
 		if err != nil || !slices.Contains(jabstream.SupportedColors(), colors) {
@@ -909,11 +917,13 @@ func jabOptions(query url.Values) (*jabstream.Options, error) {
 }
 
 // jab serves the file or directory archive named after /jab/ as an
-// endless loop of JAB Code symbols, the higher-density color peer of
+// endless stream of JAB Code symbols, the higher-density color peer of
 // the QR sender with the same per-request guarantees. The query may
 // choose the stream's settings, see jabOptions. The start and the end
 // of a stream are logged with all of them, because the fileID alone
-// does not tell two streams of one file apart.
+// does not tell two streams of one file apart, and with the time in
+// Unix milliseconds: symbol n goes out n/fps after the start, so a
+// camera frame can be matched to the symbol on screen.
 func (s *server) jab(w http.ResponseWriter, req *http.Request) {
 	if req.Method != http.MethodGet {
 		methodNotAllowed(w, http.MethodGet)
@@ -940,11 +950,11 @@ func (s *server) jab(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	used := st.Options()
-	stream := fmt.Sprintf("path=%q file_id=%08x colors=%d ecc=%d version=%d module=%d fps=%g frames=%d",
-		req.URL.Path, st.FileID(), used.Plan.Colors, used.Plan.ECC, used.Plan.Version, used.ModulePx, used.FPS, st.NumFrames())
-	s.logger.Printf(`jab stream start %s`, stream)
-	defer s.logger.Printf(`jab stream end %s`, stream)
+	stream := fmt.Sprintf("path=%q file_id=%08x colors=%d ecc=%d version=%d module=%d fps=%g",
+		req.URL.Path, st.FileID(), used.Plan.Colors, used.Plan.ECC, used.Plan.Version, used.ModulePx, used.FPS)
+	s.logger.Printf(`jab stream start t=%d %s`, time.Now().UnixMilli(), stream)
 	st.ServeHTTP(w, req)
+	s.logger.Printf(`jab stream end t=%d %s`, time.Now().UnixMilli(), stream)
 }
 
 type listingIcon string

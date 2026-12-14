@@ -35,7 +35,8 @@ defaults; opened by its URL it takes these query parameters, for example
 - `module` pixels per module, `1` to `16` (default `8`)
 - `fps` symbols per second, `0.1` to `10` (default `2`)
 
-The start and the end of each stream are logged with its settings.
+The start and the end of each stream are logged with its settings and the time
+in Unix milliseconds.
 
 ## License
 

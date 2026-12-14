@@ -83,6 +83,24 @@ func TestOpenFrameTruncationAndCorruption(t *testing.T) {
 		if _, ok := FrameID(corrupt); ok {
 			t.Errorf("byte %d flip: FrameID accepted corrupt frame", i)
 		}
+		if _, ok := FrameSeq(corrupt); ok {
+			t.Errorf("byte %d flip: FrameSeq accepted corrupt frame", i)
+		}
+	}
+	// an intact seal around something that is no qS frame
+	if _, ok := FrameSeq(Seal(make([]byte, minSealedLen))); ok {
+		t.Error("FrameSeq accepted a foreign frame")
+	}
+}
+
+func TestFrameSeqNumbersTheStream(t *testing.T) {
+	for _, options := range [][]barcodestream.Option{nil, {barcodestream.WithFountain(3)}} {
+		_, frames := sealedStream(t, `f.bin`, noise(300), options...)
+		for i, sealed := range frames {
+			if got, ok := FrameSeq(sealed); !ok || int(got) != i {
+				t.Fatalf("fountain=%t: FrameSeq = %d/%t, want %d/true", options != nil, got, ok, i)
+			}
+		}
 	}
 }
 

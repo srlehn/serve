@@ -63,6 +63,18 @@ func FrameID(raw []byte) (fileID uint32, ok bool) {
 	return h.fileID, true
 }
 
+// FrameSeq returns the number in a raw frame's header, which names the
+// frame within its stream: the index in a sequential stream, the seed
+// of the code in a fountain stream. ok is false if raw is not a
+// qrstream frame.
+func FrameSeq(raw []byte) (seq uint16, ok bool) {
+	h, _, err := parseFrame(raw)
+	if err != nil {
+		return 0, false
+	}
+	return h.seq, true
+}
+
 func parseFrame(raw []byte) (header, []byte, error) {
 	var h header
 	if len(raw) < headerLen || raw[0] != magic0 || raw[1] != magic1 {

@@ -69,3 +69,16 @@ func FrameID(sealed []byte) (fileID uint32, ok bool) {
 	}
 	return barcodestream.FrameID(frame)
 }
+
+// FrameSeq returns the number in a sealed frame's header, which names
+// the symbol within its stream: the seed of the code in a fountain
+// stream, the index in a sequential one. With it a receiver can log
+// which symbol of the sender it has read. ok is false if the envelope
+// checksum or the frame header is invalid.
+func FrameSeq(sealed []byte) (seq uint16, ok bool) {
+	frame, err := OpenFrame(sealed)
+	if err != nil {
+		return 0, false
+	}
+	return barcodestream.FrameSeq(frame)
+}
