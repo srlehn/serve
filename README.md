@@ -33,7 +33,8 @@ defaults; opened by its URL it takes these query parameters, for example
 - `version` symbol size, `1` to `32` (default `20`); a lower version has fewer
   modules, which are larger at the same size on screen
 - `module` pixels per module, `1` to `16` (default `8`)
-- `fps` symbols per second, `0.1` to `10` (default `2`)
+- `fps` symbols per second, `0.1` to `10` (default `2`); large symbols and many
+  colors take longer to encode and may not reach a high rate
 
 The start and the end of each stream are logged with its settings and the time
 in Unix milliseconds.
