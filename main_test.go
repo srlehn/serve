@@ -1380,6 +1380,71 @@ func TestJABRejectsOversizedFile(t *testing.T) {
 	}
 }
 
+func TestJABSenderRejectsBadSettings(t *testing.T) {
+	srv, dir := testServer(t)
+	if err := os.WriteFile(filepath.Join(dir, `f.bin`), []byte(`payload`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, query := range []string{
+		`ecc=0`, `ecc=11`, `ecc=-1`, `ecc=3.5`, `ecc=high`, `ecc=99999999999999999999`,
+		`version=0`, `version=33`, `version=-20`, `version=x`,
+		`module=0`, `module=17`, `module=-8`, `module=8px`,
+		`fps=0`, `fps=-1`, `fps=0.09`, `fps=10.1`, `fps=1e-300`, `fps=1e999`, `fps=NaN`, `fps=Inf`, `fps=fast`,
+		`ecc=6&version=33`,
+		// each value is allowed, but the symbol cannot hold a frame
+		`colors=4&version=1&ecc=10`,
+	} {
+		rec := httptest.NewRecorder()
+		srv.jab(rec, httptest.NewRequest(http.MethodGet, `/jab/f.bin?`+query, nil))
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("%s status = %d, want 400", query, rec.Code)
+		}
+	}
+}
+
+// TestJABSenderSettings checks the settings through the log lines, as
+// they carry what the encoder resolved rather than what was asked, and
+// the geometry through the rendered frame.
+func TestJABSenderSettings(t *testing.T) {
+	var logged bytes.Buffer
+	srv, dir := testServerWithLogging(t, log.New(&logged, ``, 0), false)
+	if err := os.WriteFile(filepath.Join(dir, `f.bin`), []byte(`payload`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		query    string
+		size     int // side in pixels, 2 margin modules per side included
+		settings string
+	}{
+		{``, (97 + 4) * 8, `colors=8 ecc=3 version=20 module=8 fps=2`},
+		{`?ecc=&version=&module=&fps=`, (97 + 4) * 8, `colors=8 ecc=3 version=20 module=8 fps=2`},
+		{`?ecc=10`, (97 + 4) * 8, `colors=8 ecc=10 version=20 module=8 fps=2`},
+		{`?version=8`, (49 + 4) * 8, `colors=8 ecc=3 version=8 module=8 fps=2`},
+		{`?module=3`, (97 + 4) * 3, `colors=8 ecc=3 version=20 module=3 fps=2`},
+		{`?fps=0.5`, (97 + 4) * 8, `colors=8 ecc=3 version=20 module=8 fps=0.5`},
+		{`?colors=4&ecc=6&version=12&module=16&fps=10`, (65 + 4) * 16, `colors=4 ecc=6 version=12 module=16 fps=10`},
+	} {
+		logged.Reset()
+		config := barcodeStreamFirstFrame(t, srv, srv.jab, `/jab/f.bin`+tt.query)
+		if config.Width != tt.size || config.Height != tt.size {
+			t.Errorf("%q frame = %dx%d, want %dx%d", tt.query, config.Width, config.Height, tt.size, tt.size)
+		}
+		lines := strings.Split(strings.TrimSpace(logged.String()), "\n")
+		if len(lines) != 2 {
+			t.Errorf("%q logged %q, want a start and an end line", tt.query, lines)
+			continue
+		}
+		started, isStart := strings.CutPrefix(lines[0], `jab stream start `)
+		ended, isEnd := strings.CutPrefix(lines[1], `jab stream end `)
+		if !isStart || !isEnd || started != ended {
+			t.Errorf("%q logged %q, want matching start and end lines", tt.query, lines)
+		}
+		if !strings.HasPrefix(started, `path="/jab/f.bin" file_id=`) || !strings.Contains(started, ` `+tt.settings+` `) {
+			t.Errorf("%q logged %q, want settings %q", tt.query, started, tt.settings)
+		}
+	}
+}
+
 func TestJABSenderColorSelection(t *testing.T) {
 	srv, dir := testServer(t)
 	if err := os.WriteFile(filepath.Join(dir, `f.bin`), []byte(`payload`), 0o644); err != nil {

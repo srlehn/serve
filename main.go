@@ -52,6 +52,16 @@ const (
 	// frame store, mirroring the wasm shim's allocation bound.
 	maxStoredFramePixels = 4096 * 4096
 	frameStorePath       = `/framestore`
+
+	// Limits of the settings a /jab/ request may choose. Version and
+	// ECC span what JAB Code defines. The others bound the work one
+	// LAN client can ask for, since the rendered image grows with the
+	// module size and the encoding rate with the frame rate.
+	maxJABVersion  = 32
+	maxJABECC      = 10
+	maxJABModulePx = 16
+	minJABFPS      = 0.1
+	maxJABFPS      = 10
 )
 
 type byteSizeValue int64
@@ -855,27 +865,64 @@ func (s *server) qr(w http.ResponseWriter, req *http.Request) {
 	st.ServeHTTP(w, req)
 }
 
+// jabOptions reads the stream settings of a /jab/ request. A setting
+// the query leaves out keeps jabstream's default. The error text is
+// meant for the client.
+func jabOptions(query url.Values) (*jabstream.Options, error) {
+	options := jabstream.Options{Fountain: true}
+	if value := query.Get(`colors`); value != `` {
+		colors, err := strconv.Atoi(value)
+		if err != nil || !slices.Contains(jabstream.SupportedColors(), colors) {
+			return nil, fmt.Errorf(`unsupported color count; this build supports %v`, jabstream.SupportedColors())
+		}
+		options.Plan.Colors = colors
+	}
+	for _, setting := range []struct {
+		name   string
+		target *int
+		max    int
+	}{
+		{`ecc`, &options.Plan.ECC, maxJABECC},
+		{`version`, &options.Plan.Version, maxJABVersion},
+		{`module`, &options.ModulePx, maxJABModulePx},
+	} {
+		value := query.Get(setting.name)
+		if value == `` {
+			continue
+		}
+		n, err := strconv.Atoi(value)
+		if err != nil || n < 1 || n > setting.max {
+			return nil, fmt.Errorf(`%s must be a whole number from 1 to %d`, setting.name, setting.max)
+		}
+		*setting.target = n
+	}
+	if value := query.Get(`fps`); value != `` {
+		fps, err := strconv.ParseFloat(value, 64)
+		// the accepted range is tested, not the rejected one, so that
+		// NaN, which ParseFloat reads, fails
+		if inRange := fps >= minJABFPS && fps <= maxJABFPS; err != nil || !inRange {
+			return nil, fmt.Errorf(`fps must be a number from %g to %d`, minJABFPS, maxJABFPS)
+		}
+		options.FPS = fps
+	}
+	return &options, nil
+}
+
 // jab serves the file or directory archive named after /jab/ as an
 // endless loop of JAB Code symbols, the higher-density color peer of
-// the QR sender with the same per-request guarantees. An optional
-// colors query selects the module color count from the modes this
-// build supports (16 and 32 are experimental high-color profiles;
-// on camera captures 16 reads reliably and 32 marginally).
+// the QR sender with the same per-request guarantees. The query may
+// choose the stream's settings, see jabOptions. The start and the end
+// of a stream are logged with all of them, because the fileID alone
+// does not tell two streams of one file apart.
 func (s *server) jab(w http.ResponseWriter, req *http.Request) {
 	if req.Method != http.MethodGet {
 		methodNotAllowed(w, http.MethodGet)
 		return
 	}
-	var plan jabstream.Plan
-	if value := req.URL.Query().Get(`colors`); value != `` {
-		colors, err := strconv.Atoi(value)
-		if err != nil || !slices.Contains(jabstream.SupportedColors(), colors) {
-			supported := fmt.Sprint(jabstream.SupportedColors())
-			s.requestError(w, req, http.StatusBadRequest,
-				`unsupported color count; this build supports `+supported, err)
-			return
-		}
-		plan.Colors = colors
+	options, err := jabOptions(req.URL.Query())
+	if err != nil {
+		s.requestError(w, req, http.StatusBadRequest, err.Error(), err)
+		return
 	}
 	source, ok := s.barcodeSource(w, req, `/jab/`)
 	if !ok {
@@ -885,11 +932,18 @@ func (s *server) jab(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
-	st, err := jabstream.Encode(source.Filename(), data, &jabstream.Options{Plan: plan, Fountain: true})
+	st, err := jabstream.Encode(source.Filename(), data, options)
 	if err != nil {
-		s.requestError(w, req, http.StatusInternalServerError, `could not encode JAB Code stream`, err)
+		// the settings passed their own checks, so what remains is a
+		// symbol too small for a frame or for this many of them
+		s.requestError(w, req, http.StatusBadRequest, `the file does not fit a JAB Code stream with these settings`, err)
 		return
 	}
+	used := st.Options()
+	stream := fmt.Sprintf("path=%q file_id=%08x colors=%d ecc=%d version=%d module=%d fps=%g frames=%d",
+		req.URL.Path, st.FileID(), used.Plan.Colors, used.Plan.ECC, used.Plan.Version, used.ModulePx, used.FPS, st.NumFrames())
+	s.logger.Printf(`jab stream start %s`, stream)
+	defer s.logger.Printf(`jab stream end %s`, stream)
 	st.ServeHTTP(w, req)
 }
 

@@ -14,8 +14,8 @@ import (
 )
 
 // Plan is a fixed JAB Code symbol plan: one square primary symbol
-// whose color count and version never change within a stream, so
-// every frame shares exact geometry and byte capacity.
+// whose color count, version and error correction never change within
+// a stream, so every frame shares exact geometry and byte capacity.
 type Plan struct {
 	// Colors is the module color count; default 8. 4 and 8 are the
 	// ISO modes; the higher powers of two through 256 use the
@@ -26,6 +26,10 @@ type Plan struct {
 	// everything past 8 as experimental.
 	Colors  int
 	Version int // square side version 1..32; default 20
+	// ECC is the error correction level 1..10; the default is the
+	// encoder's. A higher level repairs more wrong modules and leaves
+	// fewer bytes per frame.
+	ECC int
 }
 
 // SupportedColors lists the color modes this build accepts, in
@@ -69,6 +73,7 @@ func (p Plan) opaquePlan(modulePx int) (*jabenc.OpaquePlan, error) {
 	options := append([]jabenc.Option{
 		jabenc.WithColors(p.Colors),
 		jabenc.WithModuleSize(modulePx),
+		jabenc.WithECCLevel(p.ECC),
 	}, profileOptions(p.Colors)...)
 	plan, err := jabenc.NewOpaquePlan(image.Pt(p.Version, p.Version), options...)
 	if err != nil {
@@ -90,7 +95,7 @@ func Capacity(plan Plan) int {
 // Options control symbol geometry and stream pacing. The zero value
 // selects the defaults noted on each field.
 type Options struct {
-	Plan Plan // fixed symbol plan; default 8 colors, version 20
+	Plan Plan // fixed symbol plan; see Plan for its defaults
 
 	// ModulePx is rendered pixels per module; default 8.
 	ModulePx int
@@ -162,6 +167,7 @@ func Encode(name string, data []byte, options *Options) (*Stream, error) {
 	if err != nil {
 		return nil, err
 	}
+	configured.Plan.ECC = plan.ECCLevel()
 
 	var streamOptions []barcodestream.Option
 	if configured.Fountain {
@@ -172,6 +178,12 @@ func Encode(name string, data []byte, options *Options) (*Stream, error) {
 		return nil, err
 	}
 	return &Stream{core: core, plan: plan, opt: configured}, nil
+}
+
+// Options returns the settings the stream was encoded with, every
+// default resolved to its value.
+func (s *Stream) Options() Options {
+	return s.opt
 }
 
 // NumFrames returns the number of JAB symbols in one loop iteration.

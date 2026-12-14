@@ -19,6 +19,24 @@ Flags:
 - `-browser-log` log browser scanner diagnostics
 - `-store-frames` store scanned camera frames as lossless PNGs plus a `frames.jsonl` metadata log; the value is a filename prefix (trailing `/` for a directory)
 
+## JAB Code streams
+
+`/jab/<file>` shows a file or folder as a loop of JAB Code symbols, an
+experimental color alternative to the QR codes. The page opens it with the
+defaults; opened by its URL it takes these query parameters, for example
+`/jab/photo.jpg?colors=8&ecc=6`:
+
+- `colors` module colors, `4` or `8` (default `8`); builds with the tag
+  `jabcode_non_iso_encode` add `16` to `256`
+- `ecc` error correction level, `1` to `10` (default `3`); a higher level
+  repairs more and carries less per symbol
+- `version` symbol size, `1` to `32` (default `20`); a lower version has fewer
+  modules, which are larger at the same size on screen
+- `module` pixels per module, `1` to `16` (default `8`)
+- `fps` symbols per second, `0.1` to `10` (default `2`)
+
+The start and the end of each stream are logged with its settings.
+
 ## License
 
 [MIT](LICENSE), Copyright (c) 2022, 2026 Simon Robin Lehn

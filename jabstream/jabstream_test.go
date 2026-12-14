@@ -162,6 +162,26 @@ func TestFrameCountOverflow(t *testing.T) {
 	}
 }
 
+func TestOptionsAreResolved(t *testing.T) {
+	st, err := Encode(`f.bin`, []byte(`payload`), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Options{Plan: Plan{Colors: 8, Version: 20, ECC: 3}, ModulePx: 8, MarginModules: 2, FPS: 2, Redundancy: 2}
+	if got := st.Options(); got != want {
+		t.Errorf("default options = %+v, want %+v", got, want)
+	}
+
+	chosen := Options{Plan: Plan{Colors: 4, Version: 8, ECC: 6}, ModulePx: 3, MarginModules: 1, FPS: 4, Redundancy: 3, Fountain: true}
+	st, err = Encode(`f.bin`, []byte(`payload`), &chosen)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := st.Options(); got != chosen {
+		t.Errorf("chosen options = %+v, want %+v", got, chosen)
+	}
+}
+
 func TestOptionValidation(t *testing.T) {
 	for _, tt := range []struct {
 		name string
@@ -171,6 +191,9 @@ func TestOptionValidation(t *testing.T) {
 		{`five colors`, Options{Plan: Plan{Colors: 5, Version: 8}}},
 		{`version too large`, Options{Plan: Plan{Colors: 8, Version: 33}}},
 		{`negative version`, Options{Plan: Plan{Colors: 8, Version: -1}}},
+		{`ECC too large`, Options{Plan: Plan{Version: 8, ECC: 11}}},
+		{`negative ECC`, Options{Plan: Plan{Version: 8, ECC: -1}}},
+		{`symbol too small for a frame`, Options{Plan: Plan{Version: 1, ECC: 10}}},
 		{`negative module size`, Options{ModulePx: -1}},
 		{`negative margin`, Options{MarginModules: -1}},
 		{`zero fps`, Options{FPS: -1}},
