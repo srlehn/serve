@@ -683,7 +683,7 @@ func TestDirectoryListingUsesFileTypeIconSprite(t *testing.T) {
 			t.Errorf("listing does not use %q", want)
 		}
 	}
-	if got, want := strings.Count(body, `class="file-type-icon"`), len(files)+1; got != want {
+	if got, want := strings.Count(body, `class="file-type-icon"`), len(files)+2; got != want {
 		t.Errorf("file icon count = %d, want %d", got, want)
 	}
 	if !strings.Contains(body, `class="icon-sprite" aria-hidden="true"`) {
@@ -1041,6 +1041,10 @@ func TestTransferActionsRendered(t *testing.T) {
 		`href="#action-icon-qr-archive"`,
 		`href="#action-icon-jab-archive"`,
 		// current-directory stream actions beside the archive control
+		`class="file-entry current-directory"`,
+		`class="row-actions"`,
+		`download title="Download file"`,
+		`href="#action-icon-download"`,
 		`href="/qr/."`,
 		`href="/jab/."`,
 		`aria-label="transfer this directory as a compressed archive via QR codes"`,

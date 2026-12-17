@@ -27,7 +27,7 @@
 body { margin: 0; background: var(--page-bg); color: var(--page-fg); }
 a { color: var(--link); }
 button, input, select { font: inherit; }
-button, summary {
+button {
     cursor: pointer;
     color: inherit;
     background: var(--surface-bg);
@@ -37,7 +37,7 @@ button, summary {
     min-height: 32px;
 }
 button:disabled { cursor: default; opacity: .6; }
-button:not(:disabled):hover, summary:hover { background: var(--hover); }
+button:not(:disabled):hover { background: var(--hover); }
 :focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
 .icon-sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
 .browser {
@@ -60,9 +60,12 @@ button:not(:disabled):hover, summary:hover { background: var(--hover); }
 .breadcrumbs a + a::before { content: '/'; color: var(--muted); display: inline-block; margin-right: 8px; text-decoration: none; }
 .breadcrumbs a:last-child { font-weight: 600; }
 .toolbar-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.toolbar-actions button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 34px; }
+.toolbar-actions svg { width: 18px; height: 18px; flex: none; }
 .listing-head, .file-entry {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 7rem 9rem;
+    --action-size: 34px;
+    grid-template-columns: minmax(0, 1fr) 7rem calc((1 + var(--action-count)) * var(--action-size));
     gap: 12px;
     align-items: center;
     padding: 0 12px;
@@ -82,28 +85,11 @@ button:not(:disabled):hover, summary:hover { background: var(--hover); }
 .file-name small, .muted, small { color: var(--muted); }
 .file-type-icon { width: 18px; height: 18px; flex: none; color: var(--muted); }
 .file-entry[data-directory="1"] .file-type-icon { color: var(--link); }
-.action-menu { position: relative; justify-self: end; }
-.action-menu summary { list-style: none; display: flex; align-items: center; justify-content: center; }
-.action-menu summary::-webkit-details-marker { display: none; }
-.file-entry .action-menu summary { width: 36px; min-height: 32px; padding: 0; border-color: transparent; background: transparent; font-size: 20px; line-height: 1; }
-.action-menu[open] { z-index: 3; }
-.action-menu[open] summary { border-color: var(--border); background: var(--hover); }
-.menu-items {
-    position: absolute;
-    right: 0;
-    top: calc(100% + 2px);
-    width: max-content;
-    max-width: calc(100vw - 24px);
-    background: var(--page-bg);
-    border: 1px solid var(--border);
-    border-radius: 4px;
-    padding: 4px;
-    box-shadow: 0 4px 12px #0002;
-}
-.action-menu.above .menu-items { top: auto; bottom: calc(100% + 2px); }
-.menu-items a { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 6px 10px; text-decoration: none; color: inherit; }
-.menu-items a:hover, .menu-items a:focus-visible { background: var(--hover); }
-.menu-items svg { width: 16px; height: 16px; flex: none; }
+.row-actions { display: flex; justify-content: flex-end; align-items: center; }
+.row-actions a { display: grid; place-items: center; width: var(--action-size); height: var(--action-size); flex: none; color: var(--page-fg); border-radius: 3px; }
+.row-actions a:hover, .row-actions a:focus-visible { background: var(--page-bg); box-shadow: inset 0 0 0 1px var(--border); }
+.row-actions svg { width: 20px; height: 20px; }
+.file-entry[data-directory="0"] .jab-transfer svg { background: #fff; }
 .archive-status, .empty { margin: 0; padding: 8px 12px; color: var(--muted); overflow-wrap: anywhere; }
 .archive-status { border-bottom: 1px solid var(--border); }
 dialog { border: 1px solid var(--border); border-radius: 4px; background: var(--page-bg); color: var(--page-fg); }
@@ -117,7 +103,7 @@ dialog::backdrop { background: var(--backdrop); }
 #uploadForm input[type=file] { max-width: 100%; }
 .upload-confirm { display: flex; gap: 6px; align-items: start; }
 .dialog-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-#uploadStatus:empty, #copyStatus:empty, #settingsStatus:empty { display: none; }
+#uploadStatus:empty, #settingsStatus:empty { display: none; }
 .connect-code { display: block; width: min(256px, 100%); height: auto; margin: 0 auto; image-rendering: pixelated; }
 /* Optical stages occupy the viewport, with controls outside the image. */
 .qr-dialog, .camera-dialog {
@@ -135,7 +121,7 @@ dialog::backdrop { background: var(--backdrop); }
     overflow: hidden;
     overscroll-behavior: contain;
 }
-.qr-dialog[open] { display: grid; grid-template-rows: 44px minmax(0, 1fr) 36px; }
+.qr-dialog[open] { display: grid; grid-template-rows: 44px minmax(0, 1fr) auto; }
 .sender-header, .camera-header {
     display: flex;
     align-items: center;
@@ -150,9 +136,10 @@ dialog::backdrop { background: var(--backdrop); }
 .qr-stage { position: relative; min-width: 0; min-height: 0; overflow: hidden; background: #101010; }
 .qr-stage img { position: absolute; top: 0; left: 0; transform-origin: top left; display: block; image-rendering: pixelated; visibility: hidden; }
 .qr-caption-row { display: flex; align-items: center; gap: 8px; padding: 0 8px; overflow: hidden; background: var(--surface-bg); }
-.qr-status, .sender-hint { flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.qr-status:not([hidden]) + .sender-hint { display: none; }
-.qr-options { display: flex; align-items: center; gap: 6px; flex: none; }
+.qr-status { flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qr-caption-row { min-height: 36px; }
+.qr-caption-row:not(:has(> :not([hidden]))) { display: none; }
+.qr-options { display: flex; align-items: center; gap: 6px; flex: none; margin-left: auto; }
 .camera-shell { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; height: 100%; }
 .camera-header { min-height: 44px; }
 .camera-header strong { min-width: 0; overflow-wrap: anywhere; }
@@ -177,18 +164,18 @@ dialog::backdrop { background: var(--backdrop); }
 .camera-actions { grid-row: 3; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; padding: 8px; }
 .camera-actions .save { font-weight: 600; }
 @media (max-width: 600px), (pointer: coarse) {
-    button, summary, .menu-items a { min-height: 44px; }
+    button { min-height: 44px; }
     .toolbar { padding-inline: 8px; gap: 4px; }
     .toolbar-actions { gap: 4px; }
-    .toolbar-actions button { padding-inline: 8px; }
+    .toolbar-actions button { padding-inline: 8px; min-width: 44px; }
     .breadcrumbs a { min-height: 44px; display: inline-flex; align-items: center; }
     .listing-head, .file-entry { padding-inline: 8px; gap: 8px; }
-    .listing-head, .file-entry { grid-template-columns: minmax(0, 1fr) auto; }
+    .listing-head, .file-entry { --action-size: 44px; grid-template-columns: minmax(0, 1fr) calc((1 + var(--action-count)) * var(--action-size)); }
     .size-column { display: none; }
     .file-entry { min-height: 44px; }
-    .file-entry .action-menu summary { width: 44px; min-height: 44px; }
     .file-name a, .file-name > span { min-height: 44px; display: grid; align-content: center; padding-block: 5px; }
-    .qr-dialog[open] { grid-template-rows: 48px minmax(0, 1fr) 44px; }
+    .qr-dialog[open] { grid-template-rows: 48px minmax(0, 1fr) auto; }
+    .qr-caption-row { min-height: 44px; }
     .sender-header, .camera-header { gap: 4px; padding-inline: 4px; }
     .sender-header button { padding-inline: 6px; }
     .camera-header .scanner-change { padding-inline: 6px; }
@@ -196,6 +183,7 @@ dialog::backdrop { background: var(--backdrop); }
     .zoom-controls button { min-width: 44px; }
 }
 @media (max-width: 360px) {
+    .toolbar-actions .connect-label { display: none; }
     .camera-header strong { font-size: 12px; }
     .zoom-controls { gap: 2px; }
     .zoom-controls button { min-width: 32px; }
@@ -208,6 +196,6 @@ dialog::backdrop { background: var(--backdrop); }
     .sender-header { grid-column: 2; grid-row: 1; flex-direction: column; align-items: stretch; justify-content: flex-start; padding: 8px; }
     .qr-caption { flex: 0 1 auto; white-space: normal; overflow-wrap: anywhere; }
     .qr-caption-row { grid-column: 2; grid-row: 2; align-items: stretch; flex-direction: column; padding: 8px; }
-    .qr-status, .sender-hint { white-space: normal; overflow-wrap: anywhere; }
-    .qr-options { flex-wrap: wrap; }
+    .qr-status { white-space: normal; overflow-wrap: anywhere; }
+    .qr-options { flex-wrap: wrap; margin-left: 0; }
 }
