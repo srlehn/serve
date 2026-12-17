@@ -184,7 +184,7 @@
         <p id="settingsStatus" role="status"></p>
     </dialog>
     <dialog class="qr-dialog" aria-labelledby="senderTitle">
-        <header class="sender-header"><strong id="senderTitle">Send</strong><p class="qr-caption"></p><button type="button" id="senderFullscreen" hidden>Fullscreen</button><button type="button" id="stopSender" autofocus>Stop</button></header>
+        <header class="sender-header"><strong id="senderTitle">Send</strong><p class="qr-caption"></p><button type="button" id="senderFullscreen" hidden>Fullscreen</button><button class="close" type="button" id="closeSenderButton" title="Close sender" aria-label="Close sender" autofocus>&times;</button></header>
         <div class="qr-stage">
             <img alt="Optical transfer stream" src="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==">
         </div>
@@ -472,7 +472,7 @@
     const senderStage = qrDialog.querySelector('.qr-stage');
     const fullScreenRoot = document.documentElement;
     const senderTitle = document.querySelector('#senderTitle');
-    document.querySelector('#stopSender').addEventListener('click', closeSender);
+    document.querySelector('#closeSenderButton').addEventListener('click', closeSender);
     qrDialog.addEventListener('cancel', e => { e.preventDefault(); closeSender(); });
     senderFullscreen.hidden = !document.fullscreenEnabled || !fullScreenRoot.requestFullscreen;
     senderFullscreen.addEventListener('click', async () => {

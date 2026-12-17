@@ -811,7 +811,7 @@ func TestResponsiveDirectoryPage(t *testing.T) {
 		`title="1536 bytes">1.5 KiB`,
 		`id="sortSize"`,
 		`id="connectAddress" href="http://serve.test:8000/a%20&amp;%20b/"`,
-		`id="stopSender"`,
+		`id="closeSenderButton" title="Close sender" aria-label="Close sender"`,
 		`data-module-px="8"`,
 		`id="developerMode"`,
 		`id="cancelUpload"`,
