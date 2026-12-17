@@ -33,6 +33,7 @@ type Entry struct {
 	Path    string
 	Href    string
 	Mode    fs.FileMode
+	Size    int64 // target size in bytes for regular files
 	Symlink bool
 	Err     error
 }
@@ -293,6 +294,7 @@ func ReadDir(files fs.FS, name string) ([]Entry, error) {
 				entry.Err = err
 			} else {
 				entry.Mode = info.Mode()
+				entry.Size = info.Size()
 			}
 		} else {
 			info, err := child.Info()
@@ -301,6 +303,7 @@ func ReadDir(files fs.FS, name string) ([]Entry, error) {
 				entry.Err = err
 			} else {
 				entry.Mode = info.Mode()
+				entry.Size = info.Size()
 			}
 		}
 		switch {

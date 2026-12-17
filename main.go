@@ -680,15 +680,11 @@ func httpsPageURL(req *http.Request) string {
 	return target.String()
 }
 
-// qrurl serves a QR code of the URL this request arrived on - the one
+// connectionURL returns the URL this request arrived on - the one
 // address the connecting browser has proven reachable. For loopback
 // requests (where that URL would point the scanning device at
 // itself) it falls back to the best probed non-loopback host.
-func (s *server) qrurl(w http.ResponseWriter, req *http.Request) {
-	if req.Method != http.MethodGet && req.Method != http.MethodHead {
-		methodNotAllowed(w, http.MethodGet, http.MethodHead)
-		return
-	}
+func connectionURL(req *http.Request, targetPath string) string {
 	scheme, port := `http`, httpPort
 	if req.TLS != nil {
 		scheme, port = `https`, httpsPort
@@ -696,16 +692,26 @@ func (s *server) qrurl(w http.ResponseWriter, req *http.Request) {
 	host := req.Host
 	if loopbackHost(host) {
 		if host = altHost(); host == `` {
-			http.NotFound(w, req)
-			return
+			return ``
 		}
 		host += port
 	}
-	targetPath := req.URL.Query().Get(`path`)
 	if !strings.HasPrefix(targetPath, `/`) {
 		targetPath = `/`
 	}
-	target := (&url.URL{Scheme: scheme, Host: host, Path: targetPath}).String()
+	return (&url.URL{Scheme: scheme, Host: host, Path: targetPath}).String()
+}
+
+func (s *server) qrurl(w http.ResponseWriter, req *http.Request) {
+	if req.Method != http.MethodGet && req.Method != http.MethodHead {
+		methodNotAllowed(w, http.MethodGet, http.MethodHead)
+		return
+	}
+	target := connectionURL(req, req.URL.Query().Get(`path`))
+	if target == `` {
+		http.NotFound(w, req)
+		return
+	}
 	png, err := qrPNG(target, 256)
 	if err != nil {
 		s.requestError(w, req, http.StatusInternalServerError, `could not render URL QR code`, err)
@@ -865,7 +871,7 @@ func (s *server) qr(w http.ResponseWriter, req *http.Request) {
 	// the deficit, so there is no single "last frame" the scanner
 	// must wait a full loop to catch (sequential mode's
 	// coupon-collector tail).
-	st, err := qrstream.Encode(source.Filename(), data, &qrstream.Options{Fountain: true, Redundancy: everyCode})
+	st, err := qrstream.Encode(source.Filename(), data, &qrstream.Options{ModulePx: opticalModulePx, Fountain: true, Redundancy: everyCode})
 	if err != nil {
 		s.requestError(w, req, http.StatusInternalServerError, `could not encode QR stream`, err)
 		return
@@ -944,6 +950,9 @@ func (s *server) jab(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
+	if options.ModulePx == 0 {
+		options.ModulePx = opticalModulePx
+	}
 	st, err := jabstream.Encode(source.Filename(), data, options)
 	if err != nil {
 		// the settings passed their own checks, so what remains is a
@@ -972,6 +981,8 @@ const (
 )
 
 type pageEntry struct {
+	Size        int64
+	SizeText    string
 	Name        string
 	Href        string
 	ArchiveHref string
@@ -980,7 +991,12 @@ type pageEntry struct {
 	Icon        listingIcon
 }
 
+// opticalModulePx is the input raster scale of the WebUI streams.
+const opticalModulePx = 8
+
 type pageAction struct {
+	Name           string
+	ModulePx       int
 	BackendID      string
 	CSSClass       string
 	Href           string
@@ -1103,6 +1119,8 @@ func transferActions(backends []transferBackend, name, path string, directory bo
 			continue
 		}
 		action := pageAction{
+			Name:           name,
+			ModulePx:       opticalModulePx,
 			BackendID:      backend.ID,
 			CSSClass:       backend.ActionClass,
 			Href:           (&url.URL{Path: backend.SenderPathPrefix + path}).EscapedPath(),
@@ -1120,7 +1138,17 @@ func transferActions(backends []transferBackend, name, path string, directory bo
 	return actions
 }
 
+type pageCrumb struct {
+	Name    string
+	Href    string
+	Current bool
+}
+
 type pageData struct {
+	UploadLimit    int64
+	CurrentPath    string
+	Breadcrumbs    []pageCrumb
+	ConnectURL     string
 	Files          []pageEntry
 	Backends       []transferBackend
 	JABColors      []int
@@ -1148,7 +1176,7 @@ func (s *server) renderDirectory(w io.Writer, req *http.Request, directory fileb
 	}
 	entries := make([]pageEntry, 0, len(directory.Entries))
 	for _, file := range directory.Entries {
-		entry := pageEntry{Name: file.Name, Icon: listingFileIcon(file.Name)}
+		entry := pageEntry{Name: file.Name, Icon: listingFileIcon(file.Name), Size: -1}
 		switch {
 		case file.Err != nil:
 			if file.Symlink {
@@ -1167,6 +1195,8 @@ func (s *server) renderDirectory(w io.Writer, req *http.Request, directory fileb
 				entry.Actions = transferActions(backends, file.Name, file.Path, true)
 			}
 		case file.IsRegular():
+			entry.Size = file.Size
+			entry.SizeText = formatFileSize(file.Size)
 			entry.Href = file.Href
 			entry.Actions = transferActions(backends, file.Name, file.Path, false)
 		default:
@@ -1190,7 +1220,23 @@ func (s *server) renderDirectory(w io.Writer, req *http.Request, directory fileb
 	if s.frameStore != nil {
 		frameStoreURL = frameStorePath
 	}
+	currentPath := `/`
+	crumbs := []pageCrumb{{Name: `Root`, Href: `/`}}
+	if directory.Name != `.` {
+		currentPath += directory.Name + `/`
+		prefix := `/`
+		for _, part := range strings.Split(directory.Name, `/`) {
+			prefix += part + `/`
+			crumbs = append(crumbs, pageCrumb{Name: part, Href: (&url.URL{Path: prefix}).EscapedPath()})
+		}
+	}
+	crumbs[len(crumbs)-1].Current = true
+	connectURL := connectionURL(req, req.URL.Path)
 	data := pageData{
+		CurrentPath:    currentPath,
+		UploadLimit:    s.uploadLimit,
+		Breadcrumbs:    crumbs,
+		ConnectURL:     connectURL,
 		Files:          entries,
 		Backends:       backends,
 		JABColors:      jabstream.SupportedColors(),
@@ -1201,11 +1247,25 @@ func (s *server) renderDirectory(w io.Writer, req *http.Request, directory fileb
 		Scanner:        scanners[0],
 		Scanners:       scanners,
 		HTTPSURL:       httpsPageURL(req),
-		ShowQR:         !loopbackHost(req.Host) || altHost() != ``,
+		ShowQR:         connectURL != ``,
 		BrowserLogging: s.browserLogging,
 		FrameStoreURL:  frameStoreURL,
 	}
 	return s.template.Execute(w, data)
+}
+
+func formatFileSize(size int64) string {
+	if size < 1024 {
+		return fmt.Sprintf(`%d B`, size)
+	}
+	value := float64(size)
+	for _, unit := range []string{`KiB`, `MiB`, `GiB`, `TiB`, `PiB`, `EiB`} {
+		value /= 1024
+		if value < 1024 || unit == `EiB` {
+			return fmt.Sprintf(`%.1f %s`, value, unit)
+		}
+	}
+	return ``
 }
 
 func archiveURL(directory string) string {

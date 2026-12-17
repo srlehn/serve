@@ -1,547 +1,213 @@
-/* Theme tokens. color-scheme lets native controls (scrollbars,
-   inputs, the file picker, dialogs) follow the mode; the palette
-   below is consumed through variables so there are no scattered
-   per-element dark rules. QR images are never inverted - they must
-   stay high-contrast for the camera. */
 :root {
     color-scheme: light dark;
-    --page-bg: #ffffff;
-    --page-fg: #000000;
-    --pane-bg: #808080;
-    --surface-bg: #ffffff;
-    --border: #777777;
-    --link: #0000ee;
-    --backdrop: rgba(0, 0, 0, 0.55);
+    --page-bg: #fff;
+    --page-fg: #20252b;
+    --surface-bg: #f5f6f8;
+    --border: #c6cbd2;
+    --link: #175a9f;
+    --muted: #555f6c;
+    --hover: #e8edf4;
+    --backdrop: rgba(0, 0, 0, .55);
+    font: 14px/1.4 system-ui, sans-serif;
 }
-
 @media (prefers-color-scheme: dark) {
     :root {
-        --page-bg: #121212;
-        --page-fg: #e6e6e6;
-        --pane-bg: #2a2a2a;
-        --surface-bg: #1e1e1e;
-        --border: #666666;
-        --link: #8ab4ff;
-        --backdrop: rgba(0, 0, 0, 0.7);
+        --page-bg: #16191d;
+        --page-fg: #e6e9ed;
+        --surface-bg: #20252b;
+        --border: #4a515b;
+        --link: #9dc8ff;
+        --muted: #adb7c5;
+        --hover: #2c3540;
+        --backdrop: rgba(0, 0, 0, .7);
     }
 }
-
-/* the two halves scroll internally; the document stays at the
-   top so the browser's pull-to-refresh keeps working */
-html,
-body {
-    height: 100%;
-    margin: 0;
-    background: var(--page-bg);
-    color: var(--page-fg);
-}
-
-/* Split the screen in half */
-.split {
-    height: 100%;
-    width: 50%;
-    position: fixed;
-    z-index: 1;
-    top: 0;
-    overflow-x: hidden;
-    overflow-y: auto;
-    padding-top: 20px;
-}
-
-/* Control the left side */
-.left {
-    left: 0;
-    background-color: var(--pane-bg);
-    /* stack a fixed header above a column-filling file list */
-    display: flex;
-    flex-direction: column;
-    /* the list scrolls sideways for extra columns; the pane itself does not */
-    overflow: hidden;
-}
-
-.listing-head {
-    flex: 0 0 auto;
-    display: flex;
-    align-items: center;
-    gap: 0.5em;
-    min-width: 0;
-}
-
-.listing-head .listing-title {
-    flex: 0 0 auto;
-}
-
-/* File-explorer style: entries fill a column from top to bottom, then
-   wrap into the next column to the right. Flex column-wrap sizes each
-   column to its widest entry (unlike CSS multicol, whose columns share
-   one uniform width). Extra columns scroll horizontally instead of
-   running under the fixed camera button; the bounded height leaves the
-   header line above and the camera button's reserve below. */
-.file-list {
-    display: flex;
-    flex-flow: column wrap;
-    align-content: flex-start;
-    gap: 0 1.5em;
-    height: calc(100dvh - 20px - 64px - 1.8em - env(safe-area-inset-bottom, 0px));
-    overflow-x: auto;
-    overflow-y: hidden;
-}
-
-/* one entry per line so a column is only as wide as its longest name */
-.file-entry {
-    white-space: nowrap;
-}
-
-/* Control the right side */
-.right {
-    right: 0;
-}
-
-a {
-    color: var(--link);
-}
-
-.icon-sprite {
-    position: absolute;
-    width: 0;
-    height: 0;
-    overflow: hidden;
-}
-
-.file-name {
-    display: inline-flex;
-    align-items: center;
-    max-width: 100%;
-    overflow-wrap: anywhere;
-    vertical-align: middle;
-}
-
-.file-type-icon {
-    flex: 0 0 auto;
-    width: 1em;
-    height: 1em;
-    margin-right: 0.25em;
-}
-
-.listing-title {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.25em;
-}
-
-.file-action,
-.barcode-transfer {
-    color: inherit;
-    display: inline-block;
-    width: 1em;
-    height: 1em;
-    vertical-align: middle;
-}
-
-.file-action svg,
-.barcode-transfer svg {
-    display: block;
-    width: 100%;
-    height: 100%;
-}
-
-.file-action:focus-visible,
-.barcode-transfer:focus-visible {
-    outline: 2px solid var(--link);
-    outline-offset: 2px;
-}
-
-/* transient archive-download message, kept on the header line to the
-   right of the title; clipped so a long message never wraps the header
-   or pushes the listing down */
-.archive-status {
-    flex: 1 1 auto;
-    min-width: 0;
-    margin: 0;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-
-/* camera scan button, mirroring the page QR badge bottom-right */
-.camera-open {
-    position: fixed;
-    bottom: max(8px, env(safe-area-inset-bottom, 0px));
-    left: max(8px, env(safe-area-inset-left, 0px));
-    z-index: 2;
-    width: 48px;
-    height: 48px;
-    background: none;
-    border: 0;
-    padding: 0;
-    color: inherit;
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--page-bg); color: var(--page-fg); }
+a { color: var(--link); }
+button, input, select { font: inherit; }
+button, summary {
     cursor: pointer;
-}
-
-.camera-open svg {
-    width: 100%;
-    height: 100%;
-}
-
-.camera-open:focus-visible,
-.camera-dialog button:focus-visible {
-    outline: 3px solid var(--link);
-    outline-offset: 3px;
-}
-
-#uploadForm {
-    padding: 0 12px;
-}
-
-#uploadForm>div {
-    margin-bottom: 10px;
-}
-
-#uploadStatus {
-    min-height: 1.25em;
-    margin: 0;
-    overflow-wrap: anywhere;
-}
-
-dialog {
-    box-sizing: border-box;
-    border: 0;
-    border-radius: 4px;
-    padding: 8px;
+    color: inherit;
     background: var(--surface-bg);
-    color: var(--page-fg);
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    padding: 5px 10px;
+    min-height: 32px;
 }
-
-dialog::backdrop {
-    background: var(--backdrop);
+button:disabled { cursor: default; opacity: .6; }
+button:not(:disabled):hover, summary:hover { background: var(--hover); }
+:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+.icon-sprite { position: absolute; width: 0; height: 0; overflow: hidden; }
+.browser {
+    padding-left: env(safe-area-inset-left, 0px);
+    padding-right: env(safe-area-inset-right, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
 }
-
-/* as large as the viewport allows: displaying works better the
-   bigger the symbol is on screen */
-/* square stage sized to fit both viewport axes; it reserves the frame
-   area so the overlay notice can sit dead-center before a frame has
-   even arrived, and so a loading frame does not resize the dialog */
-.qr-stage {
-    position: relative;
-    width: min(94vmin, calc(100vw - 32px), calc(100vh - 92px));
-    width: min(94vmin, calc(100vw - 32px), calc(100dvh - 92px));
-    aspect-ratio: 1 / 1;
-    margin: 0 auto;
-}
-
-.qr-dialog img {
-    display: block;
-    width: 100%;
-    height: 100%;
-    object-fit: contain;
-    image-rendering: pixelated;
-}
-
-.qr-caption-row {
-    position: relative;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 8px;
-    width: 100%;
-    max-width: min(94vmin, calc(100vw - 32px));
-    margin-top: 6px;
-}
-
-.qr-dialog .qr-caption {
-    flex: 1 1 auto;
-    min-width: 0;
-    margin: 0;
-    text-align: center;
-    font-family: monospace;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.qr-options {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    position: absolute;
-    right: 0;
-    top: 50%;
-    transform: translateY(-50%);
-    font-size: .9em;
-    white-space: nowrap;
-}
-
-.qr-options[hidden] {
-    display: none;
-}
-
-/* preparing/error notice, overlaid at the center of the frame area and
-   out of normal flow so it never grows the dialog or gets cropped */
-.qr-dialog .qr-status {
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%);
-    margin: 0;
-    max-width: calc(100% - 24px);
-    padding: 6px 10px;
-    border-radius: 4px;
-    background: rgba(0, 0, 0, 0.72);
-    color: #ffffff;
-    overflow-wrap: anywhere;
-}
-
-.qr-dialog .qr-status[hidden] {
-    display: none;
-}
-
-.camera-dialog {
-    width: min(960px, calc(100vw - 16px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)));
-    height: min(900px, calc(100vh - 16px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)));
-    height: min(900px, calc(100dvh - 16px - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)));
-    max-width: none;
-    max-height: none;
-    padding: 0;
-    overflow: hidden;
-}
-
-.camera-shell {
-    display: grid;
-    grid-template-rows: auto minmax(0, 1fr) auto;
-    width: 100%;
-    height: 100%;
-    min-height: 0;
-}
-
-.camera-header {
-    grid-row: 1;
+.toolbar {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    min-height: 44px;
-    padding: max(4px, env(safe-area-inset-top, 0px)) 8px 4px;
-}
-
-.camera-header .scanner-change {
-    flex: 0 0 auto;
-    margin: 0 8px;
-    min-height: 32px;
-    padding: 4px 12px;
-    background: var(--pane-bg);
-    color: inherit;
-    border: 1px solid var(--border);
-    border-radius: 4px;
-    font: inherit;
-    cursor: pointer;
-}
-
-.camera-header .scanner-change[hidden] {
-    display: none;
-}
-
-/* barcode chooser: a blocking gate shown in the stage row before the
-   camera starts, so the user commits to a symbology before any frame
-   appears. The icon tiles reuse the listing barcode symbols on a fixed
-   white field so both the monochrome QR mark and the black JAB finder
-   modules stay visible in either theme. */
-.scanner-choice {
-    grid-row: 2;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    gap: 20px;
-    min-height: 0;
-    padding: 20px;
-    text-align: center;
-}
-
-.scanner-choice[hidden] {
-    display: none;
-}
-
-.scanner-choice-prompt {
-    margin: 0;
-    font-size: 1.1rem;
-}
-
-.scanner-choice-grid {
-    display: flex;
     flex-wrap: wrap;
-    justify-content: center;
-    align-items: stretch;
-    gap: 20px;
-}
-
-/* every button is the same fixed width, and align-items: stretch above
-   gives them a shared height, so the two tiles read as one pair no
-   matter how long a symbology label is */
-.scanner-choice-button {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 10px;
-    width: min(38vw, 200px);
-    padding: 16px;
-    border: 1px solid var(--border);
-    border-radius: 8px;
+    gap: 6px 16px;
+    padding: max(8px, env(safe-area-inset-top, 0px)) 12px 8px;
     background: var(--surface-bg);
-    color: inherit;
-    font: inherit;
-    cursor: pointer;
-    box-sizing: border-box;
+    border-bottom: 1px solid var(--border);
 }
-
-.scanner-choice-button:hover,
-.scanner-choice-button:focus-visible {
-    border-color: var(--link);
-    outline: 2px solid var(--link);
-    outline-offset: 2px;
-}
-
-.scanner-choice-icon {
-    display: block;
-    width: 100%;
-    padding: 12px;
-    border-radius: 6px;
-    background: #ffffff;
-    color: #000000;
-    box-sizing: border-box;
-}
-
-.scanner-choice-icon svg {
-    display: block;
-    width: 100%;
-    height: auto;
-    aspect-ratio: 1 / 1;
-    shape-rendering: crispEdges;
-}
-
-.scanner-choice-label {
-    font-weight: bold;
-    white-space: nowrap;
-}
-
-.camera-header .close {
-    flex: 0 0 auto;
-    /* keep close hard right so the change button sits next to the
-       title instead of being spread to the header's center */
-    margin-left: auto;
-    width: 44px;
-    height: 44px;
-    background: none;
-    border: 1px solid transparent;
-    border-radius: 4px;
-    color: inherit;
-    font-size: 30px;
-    line-height: 1;
-    cursor: pointer;
-}
-
-.camera-header .close:hover {
-    border-color: var(--border);
-}
-
-.camera-stage {
-    grid-row: 2;
-    position: relative;
+.breadcrumbs { display: flex; flex: 1 1 240px; min-width: 0; flex-wrap: wrap; align-items: center; gap: 2px 6px; }
+.breadcrumbs a { padding: 5px 2px; overflow-wrap: anywhere; min-height: 32px; }
+.breadcrumbs a + a::before { content: '/'; color: var(--muted); display: inline-block; margin-right: 8px; text-decoration: none; }
+.breadcrumbs a:last-child { font-weight: 600; }
+.toolbar-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.listing-head, .file-entry {
     display: grid;
-    place-items: center;
-    min-height: 0;
-    overflow: hidden;
-    background: #000000;
+    grid-template-columns: minmax(0, 1fr) 7rem 9rem;
+    gap: 12px;
+    align-items: center;
+    padding: 0 12px;
+    border-bottom: 1px solid var(--border);
 }
-
-.camera-stage[hidden] {
-    display: none;
-}
-
-.camera-stage video {
+.listing-head { background: var(--surface-bg); min-height: 40px; }
+.listing-head > button { justify-self: start; border-color: transparent; padding-left: 0; font-weight: 600; }
+.file-size { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap; }
+.listing-head > #sortSize { justify-self: end; padding-right: 0; }
+.file-list { padding: 0; margin: 0; list-style: none; }
+.file-entry { min-height: 34px; }
+.file-entry:nth-child(even) { background: var(--surface-bg); }
+.file-entry:hover, .file-entry:focus-within { background: var(--hover); }
+.file-name { display: grid; grid-template-columns: 18px minmax(0, 1fr); align-items: center; gap: 0 8px; min-width: 0; overflow-wrap: anywhere; }
+.file-name a, .file-name > span { min-width: 0; padding-block: 6px; justify-self: start; }
+.file-name small { grid-column: 2; padding-bottom: 4px; }
+.file-name small, .muted, small { color: var(--muted); }
+.file-type-icon { width: 18px; height: 18px; flex: none; color: var(--muted); }
+.file-entry[data-directory="1"] .file-type-icon { color: var(--link); }
+.action-menu { position: relative; justify-self: end; }
+.action-menu summary { list-style: none; display: flex; align-items: center; justify-content: center; }
+.action-menu summary::-webkit-details-marker { display: none; }
+.file-entry .action-menu summary { width: 36px; min-height: 32px; padding: 0; border-color: transparent; background: transparent; font-size: 20px; line-height: 1; }
+.action-menu[open] { z-index: 3; }
+.action-menu[open] summary { border-color: var(--border); background: var(--hover); }
+.menu-items {
     position: absolute;
-    inset: 0;
-    display: block;
-    width: 100%;
-    height: 100%;
-    max-width: 100%;
-    max-height: 100%;
-    object-fit: contain;
-    background: #000000;
-}
-
-.scan-guide {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    color: #ffffff;
-    filter: drop-shadow(0 0 2px #000000);
-    pointer-events: none;
-}
-
-.scan-guide path {
-    fill: none;
-    stroke: currentColor;
-    stroke-width: 3;
-    stroke-linecap: square;
-    vector-effect: non-scaling-stroke;
-}
-
-.camera-status {
-    position: absolute;
-    right: 8px;
-    bottom: 8px;
-    left: 8px;
-    padding: 6px 8px;
+    right: 0;
+    top: calc(100% + 2px);
+    width: max-content;
+    max-width: calc(100vw - 24px);
+    background: var(--page-bg);
+    border: 1px solid var(--border);
     border-radius: 4px;
-    background: rgba(0, 0, 0, 0.72);
-    color: #ffffff;
-    pointer-events: none;
+    padding: 4px;
+    box-shadow: 0 4px 12px #0002;
 }
-
-.camera-status p {
+.action-menu.above .menu-items { top: auto; bottom: calc(100% + 2px); }
+.menu-items a { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 6px 10px; text-decoration: none; color: inherit; }
+.menu-items a:hover, .menu-items a:focus-visible { background: var(--hover); }
+.menu-items svg { width: 16px; height: 16px; flex: none; }
+.archive-status, .empty { margin: 0; padding: 8px 12px; color: var(--muted); overflow-wrap: anywhere; }
+.archive-status { border-bottom: 1px solid var(--border); }
+dialog { border: 1px solid var(--border); border-radius: 4px; background: var(--page-bg); color: var(--page-fg); }
+dialog::backdrop { background: var(--backdrop); }
+.utility-dialog { width: min(460px, calc(100% - 24px)); max-height: calc(100% - 24px); padding: 12px; overflow: auto; }
+.utility-dialog header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 14px; }
+.utility-dialog strong, .utility-dialog p { overflow-wrap: anywhere; min-width: 0; }
+.utility-dialog header button { flex: none; }
+.utility-dialog p { margin: 10px 0; }
+#uploadForm { display: grid; gap: 10px; }
+#uploadForm input[type=file] { max-width: 100%; }
+.upload-confirm { display: flex; gap: 6px; align-items: start; }
+.dialog-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+#uploadStatus:empty, #copyStatus:empty, #settingsStatus:empty { display: none; }
+.connect-code { display: block; width: min(256px, 100%); height: auto; margin: 0 auto; image-rendering: pixelated; }
+/* Optical stages occupy the viewport, with controls outside the image. */
+.qr-dialog, .camera-dialog {
+    position: fixed;
+    inset: 0;
     margin: 0;
-    overflow-wrap: anywhere;
-    text-align: center;
-    font-family: monospace;
-}
-
-.frame-progress {
-    display: block;
     width: 100%;
-    height: 0.5rem;
-    margin-top: 5px;
-    accent-color: #5cb8ff;
+    height: 100%;
+    height: 100dvh;
+    max-width: none;
+    max-height: none;
+    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+    border: 0;
+    border-radius: 0;
+    overflow: hidden;
+    overscroll-behavior: contain;
 }
-
-.frame-progress[hidden] {
-    display: none;
-}
-
-.camera-actions {
-    grid-row: 3;
+.qr-dialog[open] { display: grid; grid-template-rows: 44px minmax(0, 1fr) 36px; }
+.sender-header, .camera-header {
     display: flex;
-    flex-wrap: wrap;
+    align-items: center;
     gap: 8px;
-    min-height: 44px;
-    padding: 8px 8px max(8px, env(safe-area-inset-bottom, 0px));
-}
-
-.camera-actions[hidden] {
-    display: none;
-}
-
-.camera-actions button {
-    max-width: 100%;
-    min-height: 44px;
-    padding: 8px 14px;
-    border: 1px solid currentColor;
-    border-radius: 4px;
+    min-width: 0;
+    padding: 0 8px;
     background: var(--surface-bg);
-    color: inherit;
-    cursor: pointer;
-    overflow-wrap: anywhere;
+}
+.sender-header strong { flex: none; }
+.qr-caption { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin: 0; }
+.sender-header button { flex: none; }
+.qr-stage { position: relative; min-width: 0; min-height: 0; overflow: hidden; background: #101010; }
+.qr-stage img { position: absolute; top: 0; left: 0; transform-origin: top left; display: block; image-rendering: pixelated; visibility: hidden; }
+.qr-caption-row { display: flex; align-items: center; gap: 8px; padding: 0 8px; overflow: hidden; background: var(--surface-bg); }
+.qr-status, .sender-hint { flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qr-status:not([hidden]) + .sender-hint { display: none; }
+.qr-options { display: flex; align-items: center; gap: 6px; flex: none; }
+.camera-shell { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; height: 100%; }
+.camera-header { min-height: 44px; }
+.camera-header strong { min-width: 0; overflow-wrap: anywhere; }
+.camera-header .close { margin-left: auto; flex: none; font-size: 24px; padding: 0 10px; }
+.zoom-controls { display: flex; align-items: center; gap: 4px; margin-left: auto; white-space: nowrap; }
+.zoom-controls button { padding: 0 8px; min-width: 32px; }
+.scanner-choice, .received-summary { grid-row: 2; align-self: center; justify-self: center; padding: 12px; max-width: 100%; text-align: center; overflow-wrap: anywhere; }
+.scanner-choice-prompt { margin: 0 0 12px; }
+.scanner-choice-grid { display: flex; justify-content: center; gap: 8px; flex-wrap: wrap; }
+.scanner-choice-button { display: flex; flex-direction: column; align-items: center; gap: 6px; width: min(40vw, 128px); padding: 10px; }
+.scanner-choice-icon { display: block; width: 56px; padding: 4px; background: #fff; color: #000; }
+.scanner-choice-icon svg { display: block; width: 100%; aspect-ratio: 1; shape-rendering: crispEdges; }
+.scanner-choice-label { font-weight: 600; }
+.camera-stage { grid-row: 2; position: relative; min-height: 0; overflow: hidden; background: #000; touch-action: none; }
+.camera-stage video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.scan-guide { position: absolute; inset: 0; width: 100%; height: 100%; color: #fff; filter: drop-shadow(0 0 2px #000); pointer-events: none; }
+.scan-guide path { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: square; vector-effect: non-scaling-stroke; }
+.camera-status { position: absolute; right: 8px; bottom: 8px; left: 8px; color: #fff; pointer-events: none; text-align: center; }
+.camera-status p { display: inline-block; margin: 0; padding: 4px 8px; background: #000b; overflow-wrap: anywhere; }
+.camera-status p:empty { display: none; }
+.frame-progress { display: block; width: 100%; height: 6px; margin-top: 4px; accent-color: #5cb8ff; }
+.camera-actions { grid-row: 3; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; padding: 8px; }
+.camera-actions .save { font-weight: 600; }
+@media (max-width: 600px), (pointer: coarse) {
+    button, summary, .menu-items a { min-height: 44px; }
+    .toolbar { padding-inline: 8px; gap: 4px; }
+    .toolbar-actions { gap: 4px; }
+    .toolbar-actions button { padding-inline: 8px; }
+    .breadcrumbs a { min-height: 44px; display: inline-flex; align-items: center; }
+    .listing-head, .file-entry { padding-inline: 8px; gap: 8px; }
+    .listing-head, .file-entry { grid-template-columns: minmax(0, 1fr) auto; }
+    .size-column { display: none; }
+    .file-entry { min-height: 44px; }
+    .file-entry .action-menu summary { width: 44px; min-height: 44px; }
+    .file-name a, .file-name > span { min-height: 44px; display: grid; align-content: center; padding-block: 5px; }
+    .qr-dialog[open] { grid-template-rows: 48px minmax(0, 1fr) 44px; }
+    .sender-header, .camera-header { gap: 4px; padding-inline: 4px; }
+    .sender-header button { padding-inline: 6px; }
+    .camera-header .scanner-change { padding-inline: 6px; }
+    .camera-header .close { min-width: 44px; }
+    .zoom-controls button { min-width: 44px; }
+}
+@media (max-width: 360px) {
+    .camera-header strong { font-size: 12px; }
+    .zoom-controls { gap: 2px; }
+    .zoom-controls button { min-width: 32px; }
 }
 
-.camera-actions .save {
-    font-weight: bold;
+/* On a wide viewport, the controls fit in the area beside the symbol. */
+@media (min-aspect-ratio: 5/4) and (min-width: 500px) {
+    .qr-dialog[open] { grid-template-columns: minmax(0, 1fr) clamp(120px, 18vw, 200px); grid-template-rows: minmax(0, 1fr) auto; }
+    .qr-stage { grid-column: 1; grid-row: 1 / 3; }
+    .sender-header { grid-column: 2; grid-row: 1; flex-direction: column; align-items: stretch; justify-content: flex-start; padding: 8px; }
+    .qr-caption { flex: 0 1 auto; white-space: normal; overflow-wrap: anywhere; }
+    .qr-caption-row { grid-column: 2; grid-row: 2; align-items: stretch; flex-direction: column; padding: 8px; }
+    .qr-status, .sender-hint { white-space: normal; overflow-wrap: anywhere; }
+    .qr-options { flex-wrap: wrap; }
 }

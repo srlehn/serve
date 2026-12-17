@@ -787,6 +787,45 @@ func TestRawFilesUseSafeContentTypes(t *testing.T) {
 	}
 }
 
+func TestResponsiveDirectoryPage(t *testing.T) {
+	srv, dir := testServer(t)
+	name := `a & b`
+	if err := os.Mkdir(filepath.Join(dir, name), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, name, `test.txt`), make([]byte, 1536), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	srv.page(rec, httptest.NewRequest(http.MethodGet, `http://serve.test:8000/a%20&%20b/`, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("page status = %d: %s", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.String()
+	for _, want := range []string{
+		`<html lang="en">`,
+		`href="/a%20&amp;%20b/" aria-current="page">a &amp; b`,
+		`id="uploadTitle">Upload to /a &amp; b/`,
+		`href="test.txt" download`,
+		`data-size="1536"`,
+		`title="1536 bytes">1.5 KiB`,
+		`id="sortSize"`,
+		`id="connectAddress" href="http://serve.test:8000/a%20&amp;%20b/"`,
+		`id="stopSender"`,
+		`data-module-px="8"`,
+		`id="developerMode"`,
+		`id="cancelUpload"`,
+		`class="received-summary" hidden`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page does not contain %q", want)
+		}
+	}
+	if strings.Contains(body, `class="split left"`) {
+		t.Error("page still reserves a separate upload pane")
+	}
+}
+
 func TestUploadPageUsesControlledSubmission(t *testing.T) {
 	srv, _ := testServer(t)
 	rec := httptest.NewRecorder()
@@ -836,7 +875,7 @@ func TestCameraScannerProvidesRecoveryUI(t *testing.T) {
 		`data-worker-url="/qrworker.js"`,
 		`data-idle-prompt="point the camera at the QR codes"`,
 		`data-transfer-label="QR"`,
-		`aria-label="open QR scanner"`,
+		`aria-label="Receive a file by camera"`,
 		`aria-label="received QR stream frames"`,
 		`<strong id="camera-title">receive QR stream</strong>`,
 		`class="camera-dialog"`,
@@ -847,7 +886,7 @@ func TestCameraScannerProvidesRecoveryUI(t *testing.T) {
 		`class="restart"`,
 		`location.assign(cameraButton.dataset.httpsUrl)`,
 		`let scannerBackend = Object.freeze({`,
-		`worker = new Worker(scannerBackend.workerURL)`,
+		`worker = new Worker(workerURL)`,
 		`class="scanner-choice"`,
 		`class="scanner-choice-button"`,
 		`data-worker-url="/jabworker.js"`,
@@ -855,7 +894,7 @@ func TestCameraScannerProvidesRecoveryUI(t *testing.T) {
 		`function openScanner()`,
 		`function selectScanner(button)`,
 		`cameraButton.addEventListener('click', openScanner)`,
-		`camProgress.textContent = scannerBackend.idlePrompt`,
+		`video.setAttribute('aria-label', scannerBackend.idlePrompt)`,
 		`if (worker !== scanWorker) return`,
 		`worker.addEventListener('messageerror'`,
 		`if (result.recoverable)`,
@@ -905,7 +944,7 @@ func TestCameraScannerProvidesRecoveryUI(t *testing.T) {
 	rec = httptest.NewRecorder()
 	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, `/style.css`, nil))
 	styles := rec.Body.String()
-	for _, want := range []string{`100dvh`, `object-fit: contain`, `.camera-actions[hidden]`, `.scanner-choice-button`} {
+	for _, want := range []string{`100dvh`, `object-fit: contain`, `[hidden]`, `.scanner-choice-button`} {
 		if !strings.Contains(styles, want) {
 			t.Errorf("scanner styles do not contain %q", want)
 		}

@@ -1,7 +1,9 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta charset="utf-8">
+    <title>{{.CurrentPath}} - serve</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="color-scheme" content="light dark">
     <link rel="stylesheet" href="/style.css">
 </head>
@@ -102,51 +104,82 @@
             <path fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" d="M1.5 5.25h13v8.25h-13z M1.5 5.25V3.5h5l1.5 1.75h6.5"/>
         </symbol>
     </svg>
-    <div class="split left">
+    <main class="browser">
+        <header class="toolbar">
+            <nav class="breadcrumbs" aria-label="Current directory">
+                {{range .Breadcrumbs}}<a href="{{.Href}}"{{if .Current}} aria-current="page"{{end}}>{{.Name}}</a>{{end}}
+            </nav>
+            <div class="toolbar-actions">
+                {{if .UploadURL}}<button type="button" data-open="uploadDialog">Upload</button>{{end}}
+                <button class="camera-open" type="button" data-https-url="{{.HTTPSURL}}"
+                    data-scanner-id="{{.Scanner.ID}}" data-worker-url="{{.Scanner.WorkerURL}}"
+                    data-idle-prompt="{{.Scanner.IdlePrompt}}" data-transfer-label="{{.Scanner.TransferLabel}}"
+                    data-burst-frames="{{.Scanner.BurstFrames}}"{{if .FrameStoreURL}} data-frame-store-url="{{.FrameStoreURL}}"{{end}}
+                    title="Receive a file by camera" aria-label="Receive a file by camera">Receive</button>
+                {{if .ShowQR}}<button type="button" data-open="connectDialog">Connect</button>{{end}}
+                <button type="button" data-open="settingsDialog" aria-label="Settings" title="Settings">Settings</button>
+            </div>
+        </header>
         <div class="listing-head">
-            <span class="listing-title"><b>Files:</b> <a class="file-action archive-download" href="{{.ArchiveURL}}"
-                title="download this directory as a compressed Unix archive" aria-label="download this directory as a compressed Unix archive"><svg
-                viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><use href="#action-icon-archive"/></svg></a>{{range .DirActions}} <a
-                class="barcode-transfer {{.CSSClass}}" data-transport-id="{{.BackendID}}" href="{{.Href}}" title="{{.Title}}"
-                aria-label="{{.AccessibleName}}"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><use
-                href="#{{.IconID}}"/></svg></a>{{end}}</span>
-            <span id="archiveStatus" class="archive-status" role="status" aria-live="polite" hidden></span>
+            <button type="button" id="sortName" aria-label="Sort by name, descending">Name <span aria-hidden="true">↑</span></button>
+            <button type="button" id="sortSize" class="size-column" aria-label="Sort by size, descending">Size <span aria-hidden="true"></span></button>
+            <details class="action-menu">
+                <summary>Folder actions</summary>
+                <div class="menu-items">
+                    <a class="file-action archive-download" href="{{.ArchiveURL}}" aria-label="download this directory as a compressed Unix archive">Download archive</a>
+                    {{range .DirActions}}<a class="barcode-transfer {{.CSSClass}}" data-transport-id="{{.BackendID}}" data-name="{{.Name}}" data-module-px="{{.ModulePx}}" href="{{.Href}}" title="{{.Title}}" aria-label="{{.AccessibleName}}"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><use href="#{{.IconID}}"/></svg>Send via {{if eq .BackendID "jab"}}JAB Code{{else}}QR{{end}}</a>{{end}}
+                </div>
+            </details>
         </div>
-        <div class="file-list">
-            {{range .Files}}<div class="file-entry"><span class="file-name"><svg class="file-type-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><use href="#file-icon-{{.Icon}}"/></svg>{{if .Href}}<a href="{{.Href}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}</span>{{if .ArchiveHref}} <a class="file-action archive-download" href="{{.ArchiveHref}}" title="download directory as a compressed Unix archive" aria-label="download {{.Name}} as a compressed Unix archive"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><use href="#action-icon-archive"/></svg></a>{{end}}{{range .Actions}} <a class="barcode-transfer {{.CSSClass}}" data-transport-id="{{.BackendID}}" href="{{.Href}}" title="{{.Title}}" aria-label="{{.AccessibleName}}"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><use href="#{{.IconID}}"/></svg></a>{{end}}{{if .Note}} <small>({{.Note}})</small>{{end}}</div>
-            {{end}}
-        </div>
-    </div>
-    <div class="split right">
-        {{if .UploadURL}}
+        <div id="archiveStatus" class="archive-status" role="status" aria-live="polite" hidden></div>
+        <ul class="file-list">
+            {{if not .Files}}<li class="empty">This directory is empty.</li>{{end}}
+            {{range .Files}}<li class="file-entry" data-name="{{.Name}}" data-size="{{.Size}}" data-directory="{{if eq .Icon "folder"}}1{{else}}0{{end}}">
+                <span class="file-name"><svg class="file-type-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><use href="#file-icon-{{.Icon}}"/></svg>{{if .Href}}<a href="{{.Href}}">{{.Name}}</a>{{else}}<span>{{.Name}}</span>{{end}}{{if .Note}}<small>({{.Note}})</small>{{end}}</span>
+                <span class="file-size size-column"{{if .SizeText}} title="{{.Size}} bytes"{{end}}>{{.SizeText}}</span>
+                {{if .Href}}<details class="action-menu">
+                    <summary aria-label="Actions for {{.Name}}" title="Actions for {{.Name}}">&hellip;</summary>
+                    <div class="menu-items">
+                        {{if .ArchiveHref}}<a class="file-action archive-download" href="{{.ArchiveHref}}" aria-label="download {{.Name}} as a compressed Unix archive">Download archive</a>{{else}}<a href="{{.Href}}" download>Download file</a>{{end}}
+                        {{range .Actions}}<a class="barcode-transfer {{.CSSClass}}" data-transport-id="{{.BackendID}}" data-name="{{.Name}}" data-module-px="{{.ModulePx}}" href="{{.Href}}" title="{{.Title}}" aria-label="{{.AccessibleName}}"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><use href="#{{.IconID}}"/></svg>Send via {{if eq .BackendID "jab"}}JAB Code{{else}}QR{{end}}</a>{{end}}
+                    </div>
+                </details>{{end}}
+            </li>{{end}}
+        </ul>
+    </main>
+    {{if .UploadURL}}<dialog id="uploadDialog" class="utility-dialog" aria-labelledby="uploadTitle">
+        <header><strong id="uploadTitle">Upload to {{.CurrentPath}}</strong><button type="button" data-close>Close</button></header>
         <form id="uploadForm" method="post" action="{{.UploadURL}}" enctype="multipart/form-data">
-            <div>
-                <label for="file">Choose file to upload</label>
-                <input type="file" id="file" name="file" multiple>
-            </div>
-            <div>
-                <button type="submit">Upload</button>
-            </div>
+            <label for="file">Choose files</label>
+            <input type="file" id="file" name="file" multiple>
+            <label class="upload-confirm"><input type="checkbox" id="uploadConfirm" required> Replace existing files with matching names.</label>
+            <small>A cancelled or failed batch can leave files already uploaded.{{if .UploadLimit}} Request limit: {{.UploadLimit}} bytes.{{end}}</small>
+            <div class="dialog-actions"><button type="submit">Upload</button><button type="button" id="cancelUpload" disabled>Cancel upload</button><button type="button" id="refreshListing" hidden>Refresh listing</button></div>
             <p id="uploadStatus" role="status" aria-live="polite"></p>
         </form>
-        {{end}}
-        {{if .ShowQR}}<img src="{{.QRURL}}" alt="this page as QR code" title="scan to open this page on another device"
-            style="position: fixed; bottom: 8px; right: 8px; width: 128px; height: 128px;">{{end}}
-    </div>
-    <button class="camera-open" type="button" data-https-url="{{.HTTPSURL}}"
-        data-scanner-id="{{.Scanner.ID}}" data-worker-url="{{.Scanner.WorkerURL}}"
-        data-idle-prompt="{{.Scanner.IdlePrompt}}" data-transfer-label="{{.Scanner.TransferLabel}}"
-        data-burst-frames="{{.Scanner.BurstFrames}}"{{if .FrameStoreURL}} data-frame-store-url="{{.FrameStoreURL}}"{{end}}
-        title="receive a file by scanning a {{.Scanner.TransferLabel}} stream with this device's camera"
-        aria-label="open {{.Scanner.TransferLabel}} scanner"><svg
-        viewBox="0 0 16 16" width="48" height="48" aria-hidden="true"><path fill="currentColor" d="M1 1h4v2H3v2H1zM11 1h4v4h-2V3h-2zM1 11h2v2h2v2H1zM11 15v-2h2v-2h2v4z"/><circle cx="8" cy="8" r="2.5" fill="currentColor"/></svg></button>
-    <dialog class="qr-dialog">
+    </dialog>{{end}}
+    {{if .ShowQR}}<dialog id="connectDialog" class="utility-dialog" aria-labelledby="connectTitle">
+        <header><strong id="connectTitle">Open on another device</strong><button type="button" data-close>Close</button></header>
+        <img class="connect-code" data-src="{{.QRURL}}" alt="QR code containing the directory URL">
+        <p><a id="connectAddress" href="{{.ConnectURL}}">{{.ConnectURL}}</a></p>
+        <button type="button" id="copyAddress">Copy address</button>
+        <p id="copyStatus" role="status"></p>
+        <small>The other device must be able to reach this address. Camera access may require HTTPS.</small>
+    </dialog>{{end}}
+    <dialog id="settingsDialog" class="utility-dialog" aria-labelledby="settingsTitle">
+        <header><strong id="settingsTitle">Settings</strong><button type="button" data-close>Close</button></header>
+        <label><input type="checkbox" id="developerMode"> Developer mode</label>
+        <p class="muted">Enable diagnostic logging and experimental controls where supported by the server. Frame storage, if enabled on the server, sends camera images to it.</p>
+        <p id="settingsStatus" role="status"></p>
+    </dialog>
+    <dialog class="qr-dialog" aria-labelledby="senderTitle">
+        <header class="sender-header"><strong id="senderTitle">Send</strong><p class="qr-caption"></p><button type="button" id="senderFullscreen" hidden>Fullscreen</button><button type="button" id="stopSender" autofocus>Stop</button></header>
         <div class="qr-stage">
-            <img alt="QR codes" src="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==">
-            <p class="qr-status" role="status" aria-live="polite" hidden></p>
+            <img alt="Optical transfer stream" src="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==">
         </div>
         <div class="qr-caption-row">
-            <p class="qr-caption"></p>
+            <p class="qr-status" role="status" aria-live="polite" hidden></p>
+            <span class="sender-hint">Stop when reception finishes.</span>
             {{if gt (len .JABColors) 2}}<div class="qr-options" id="jabOptions" hidden>
                 <label for="jabColors">JAB Code colors</label>
                 <select id="jabColors">{{range .JABColors}}<option value="{{.}}"{{if eq . 8}} selected{{end}}>{{.}}</option>{{end}}</select>
@@ -159,6 +192,7 @@
                 <strong id="camera-title">{{.Scanner.DialogTitle}}</strong>
                 {{if gt (len .Scanners) 1}}<button class="scanner-change" type="button" hidden
                     title="change barcode type" aria-label="change barcode type">change</button>{{end}}
+                <div class="zoom-controls" hidden><button type="button" id="zoomOut" aria-label="Zoom out">−</button><output id="zoomLevel">1×</output><button type="button" id="zoomIn" aria-label="Zoom in">+</button></div>
                 <button class="close" type="button" title="close" aria-label="close scanner">&times;</button>
             </header>
             {{if gt (len .Scanners) 1}}<div class="scanner-choice" hidden>
@@ -184,15 +218,111 @@
                         aria-label="received {{.Scanner.TransferLabel}} stream frames"></progress>
                 </div>
             </div>
+            <div class="received-summary" hidden><strong>File received</strong><p id="receivedName"></p><small>Save before closing or reloading this page.</small></div>
             <div class="camera-actions" hidden>
-                <button class="save" type="button" hidden>save received file</button>
+                <button class="save" type="button" hidden>Save / share</button>
+                <button class="scan-another" type="button" hidden>Scan another</button>
                 <button class="restart" type="button" hidden>restart decoder</button>
             </div>
         </div>
     </dialog>
     <script>
+    const developerToggle = document.querySelector('#developerMode');
+    let developerMode = false;
+    try { developerMode = localStorage.getItem('serve.developer') === '1'; } catch {}
+    developerToggle.checked = developerMode;
+    developerToggle.addEventListener('change', () => {
+        developerMode = developerToggle.checked;
+        try { localStorage.setItem('serve.developer', developerMode ? '1' : '0'); }
+        catch { document.querySelector('#settingsStatus').textContent = 'This browser could not persist settings.'; }
+    });
+    for (const button of document.querySelectorAll('[data-open]')) {
+        button.addEventListener('click', () => {
+            const dialog = document.getElementById(button.dataset.open);
+            const image = dialog.querySelector('img[data-src]');
+            if (image && !image.hasAttribute('src')) image.src = image.dataset.src;
+            dialog.showModal();
+        });
+    }
+    for (const button of document.querySelectorAll('[data-close]')) {
+        button.addEventListener('click', () => button.closest('dialog').close());
+    }
+    const copyAddress = document.querySelector('#copyAddress');
+    if (copyAddress) copyAddress.addEventListener('click', async () => {
+        const address = document.querySelector('#connectAddress');
+        const status = document.querySelector('#copyStatus');
+        try {
+            await navigator.clipboard.writeText(address.href);
+            status.textContent = 'Address copied.';
+        } catch {
+            const selection = getSelection();
+            const range = document.createRange();
+            range.selectNodeContents(address);
+            selection.removeAllRanges();
+            selection.addRange(range);
+            status.textContent = 'Address selected. Copy it using your browser.';
+        }
+    });
+    const menus = [...document.querySelectorAll('.action-menu')];
+    function closeMenus(except) {
+        for (const menu of menus) if (menu !== except) menu.open = false;
+    }
+    for (const menu of menus) {
+        menu.addEventListener('toggle', () => {
+            if (!menu.open) return;
+            closeMenus(menu);
+            const trigger = menu.getBoundingClientRect();
+            const panel = menu.querySelector('.menu-items');
+            menu.classList.toggle('above', trigger.bottom + panel.offsetHeight > innerHeight && trigger.top > panel.offsetHeight);
+        });
+        menu.addEventListener('click', e => {
+            if (e.target.closest('a')) {
+                // Restore focus to the trigger before opening a modal.
+                menu.querySelector('summary').focus();
+                menu.open = false;
+            }
+        });
+    }
+    document.addEventListener('click', e => { if (!e.target.closest('.action-menu')) closeMenus(); });
+    document.addEventListener('keydown', e => {
+        if (e.key !== 'Escape') return;
+        const menu = menus.find(item => item.open);
+        if (menu) { menu.open = false; menu.querySelector('summary').focus(); e.preventDefault(); }
+    });
+    const sortName = document.querySelector('#sortName');
+    const listing = document.querySelector('.file-list');
+    const sortSize = document.querySelector('#sortSize');
+    let ascending = true, sortKey = 'name';
+    function sortRows(key) {
+        ascending = key === sortKey ? !ascending : key === 'name';
+        sortKey = key;
+        const rows = [...listing.querySelectorAll('.file-entry')];
+        rows.sort((a, b) => {
+            const directoryOrder = Number(b.dataset.directory) - Number(a.dataset.directory);
+            if (directoryOrder) return directoryOrder;
+            const nameOrder = a.dataset.name < b.dataset.name ? -1 : a.dataset.name > b.dataset.name ? 1 : 0;
+            if (sortKey === 'size') {
+                const x = BigInt(a.dataset.size), y = BigInt(b.dataset.size);
+                if (x < 0n || y < 0n) return Number(x < 0n) - Number(y < 0n) || nameOrder;
+                if (x !== y) return (x < y ? -1 : 1) * (ascending ? 1 : -1);
+                return nameOrder;
+            }
+            return nameOrder * (ascending ? 1 : -1);
+        });
+        closeMenus();
+        listing.append(...rows);
+        for (const [column, button] of [['name', sortName], ['size', sortSize]]) {
+            const active = sortKey === column;
+            button.querySelector('span').textContent = active ? (ascending ? '↑' : '↓') : '';
+            button.setAttribute('aria-label', 'Sort by ' + column + ', ' +
+                ((active ? ascending : column === 'size') ? 'descending' : 'ascending'));
+        }
+    }
+    sortName.addEventListener('click', () => sortRows('name'));
+    sortSize.addEventListener('click', () => sortRows('size'));
     {{if .BrowserLogging}}
     function qlog(message) {
+        if (!developerMode) return;
         const text = String(message);
         console.debug('[serve]', text);
         try {
@@ -223,13 +353,26 @@
     const uploadInput = uploadForm.querySelector('input[type="file"]');
     const uploadButton = uploadForm.querySelector('button[type="submit"]');
     const uploadStatus = uploadForm.querySelector('#uploadStatus');
-    let uploadRequest = null;
+    const uploadDialog = document.querySelector('#uploadDialog');
+    const cancelUpload = document.querySelector('#cancelUpload');
+    const refreshListing = document.querySelector('#refreshListing');
+    const uploadConfirm = document.querySelector('#uploadConfirm');
+    let uploadRequest = null, listingDirty = false;
+    cancelUpload.addEventListener('click', () => { if (uploadRequest) uploadRequest.abort(); });
+    refreshListing.addEventListener('click', () => location.reload());
+    uploadDialog.addEventListener('cancel', e => { if (uploadRequest) e.preventDefault(); });
+    uploadDialog.addEventListener('close', () => { if (listingDirty) location.reload(); });
     function finishUpload(request) {
         if (uploadRequest !== request) return;
         uploadRequest = null;
         uploadInput.disabled = false;
         uploadButton.disabled = false;
         uploadForm.removeAttribute('aria-busy');
+        uploadConfirm.disabled = false;
+        cancelUpload.disabled = true;
+        uploadDialog.querySelector('[data-close]').disabled = false;
+        refreshListing.hidden = false;
+        listingDirty = true;
     }
     uploadForm.addEventListener('submit', e => {
         e.preventDefault();
@@ -243,6 +386,10 @@
         const request = new XMLHttpRequest();
         const data = new FormData(uploadForm);
         uploadRequest = request;
+        uploadConfirm.disabled = true;
+        cancelUpload.disabled = false;
+        refreshListing.hidden = true;
+        uploadDialog.querySelector('[data-close]').disabled = true;
         uploadInput.disabled = true;
         uploadButton.disabled = true;
         uploadForm.setAttribute('aria-busy', 'true');
@@ -320,11 +467,11 @@
         if (result.error) {
             const message = 'archive failed: ' + result.error;
             showArchiveStatus(message);
-            alert(message);
+
         } else if (result.warnings) {
             const message = filename + ' completed with ' + result.warnings + ' warning' + (result.warnings === 1 ? '' : 's');
             showArchiveStatus(message);
-            alert(message + '; see the error report inside the archive');
+            showArchiveStatus(message + '; see the error report inside the archive');
         } else {
             showArchiveStatus(filename + ' complete');
         }
@@ -348,18 +495,87 @@
     }
 
     const qrDialog = document.querySelector('.qr-dialog');
-    const stream = qrDialog.querySelector('img');
+    let stream = qrDialog.querySelector('img');
+    const blankFrame = stream.getAttribute('src');
     const caption = qrDialog.querySelector('.qr-caption');
     const qrStatus = qrDialog.querySelector('.qr-status');
     const jabOptions = qrDialog.querySelector('#jabOptions');
     const jabColors = qrDialog.querySelector('#jabColors');
-    let activeBarcodeLink;
+    const senderFullscreen = document.querySelector('#senderFullscreen');
+    const senderStage = qrDialog.querySelector('.qr-stage');
+    const fullScreenRoot = document.documentElement;
+    const senderTitle = document.querySelector('#senderTitle');
+    document.querySelector('#stopSender').addEventListener('click', closeSender);
+    qrDialog.addEventListener('cancel', e => { e.preventDefault(); closeSender(); });
+    senderFullscreen.hidden = !document.fullscreenEnabled || !fullScreenRoot.requestFullscreen;
+    senderFullscreen.addEventListener('click', async () => {
+        senderFullscreen.disabled = true;
+        try {
+            if (document.fullscreenElement === fullScreenRoot) await document.exitFullscreen();
+            else {
+                await fullScreenRoot.requestFullscreen();
+                if (!qrDialog.open) await document.exitFullscreen();
+                else senderOwnsFullscreen = true;
+            }
+        } catch { qrStatus.textContent = 'Fullscreen unavailable.'; qrStatus.hidden = false; }
+        finally { senderFullscreen.disabled = false; }
+    });
+    document.addEventListener('fullscreenchange', () => {
+        senderFullscreen.textContent = document.fullscreenElement === fullScreenRoot ? 'Exit fullscreen' : 'Fullscreen';
+        if (!document.fullscreenElement) senderOwnsFullscreen = false;
+    });
+    let activeBarcodeLink, senderOwnsFullscreen = false;
     let qrPrepareTimer, qrPollTimer;
     /* a decoded stream frame gives the img a real intrinsic size; the
        blank gif swapped in on close is 1x1, so >1 means a frame shows */
     function qrFrameShown() {
         return stream.naturalWidth > 1;
     }
+    // Fit a whole number of physical pixels per module, including the quiet zone.
+    // Recompute only on first frame, geometry changes or stage resize.
+    let lastFit = '';
+    function fitFrame() {
+        if (!qrDialog.open || !activeBarcodeLink || !qrFrameShown()) return false;
+        const rect = senderStage.getBoundingClientRect();
+        const dpr = window.devicePixelRatio || 1;
+        const inputScale = Number(activeBarcodeLink.dataset.modulePx);
+        const modulesX = stream.naturalWidth / inputScale;
+        const modulesY = stream.naturalHeight / inputScale;
+        const key = [rect.x, rect.y, rect.width, rect.height, dpr, modulesX, modulesY].join('/');
+        if (key === lastFit) return true;
+        if (!Number.isInteger(modulesX) || !Number.isInteger(modulesY)) {
+            stopQrPreparing();
+            stream.style.visibility = 'hidden';
+            qrStatus.textContent = 'Unexpected symbol geometry.';
+            qrStatus.hidden = false;
+            return false;
+        }
+        const left = Math.ceil(rect.left * dpr), top = Math.ceil(rect.top * dpr);
+        const width = Math.floor(rect.right * dpr) - left;
+        const height = Math.floor(rect.bottom * dpr) - top;
+        const scale = Math.floor(Math.min(width / modulesX, height / modulesY));
+        if (scale < 1) {
+            lastFit = '';
+            stream.style.visibility = 'hidden';
+            qrStatus.textContent = 'Window too small to display the code.';
+            qrStatus.hidden = false;
+            return false;
+        }
+        const w = modulesX * scale, h = modulesY * scale;
+        const x = (left + Math.floor((width - w) / 2)) / dpr - rect.left;
+        const y = (top + Math.floor((height - h) / 2)) / dpr - rect.top;
+        stream.style.width = stream.naturalWidth + 'px';
+        stream.style.height = stream.naturalHeight + 'px';
+        stream.style.transform = 'translate(' + x + 'px,' + y + 'px) scale(' + scale / (inputScale * dpr) + ')';
+        stream.style.visibility = 'visible';
+        lastFit = key;
+        return true;
+    }
+    function frameReady() {
+        if (fitFrame()) stopQrPreparing();
+    }
+    if (window.ResizeObserver) new ResizeObserver(frameReady).observe(senderStage);
+    window.addEventListener('resize', frameReady);
     function stopQrPreparing() {
         clearTimeout(qrPrepareTimer);
         clearInterval(qrPollTimer);
@@ -368,7 +584,7 @@
     }
     function barcodeURL(link) {
         const target = new URL(link.href, location.href);
-        if (link.dataset.transportId === 'jab' && jabColors) {
+        if (developerMode && link.dataset.transportId === 'jab' && jabColors) {
             target.searchParams.set('colors', jabColors.value);
         }
         return target.href;
@@ -376,20 +592,16 @@
     for (const link of document.querySelectorAll('.barcode-transfer')) {
         link.addEventListener('click', e => {
             e.preventDefault();
-            /* a barcode transfer is unrelated to any earlier archive
-               download, so drop the stale header notice that would
-               otherwise read as this action's status */
-            archiveStatus.hidden = true;
-            archiveStatus.textContent = '';
-            const leaf = decodeURIComponent(link.pathname.split('/').pop());
-            const name = leaf === '.' ? 'this directory' : leaf;
+            const name = link.dataset.name;
+            link.closest('details').querySelector('summary').focus();
+            closeMenus();
+            lastFit = '';
+            stream.style.visibility = 'hidden';
             caption.textContent = name;
             activeBarcodeLink = link;
-            if (jabOptions) jabOptions.hidden = link.dataset.transportId !== 'jab';
-            /* the whole stream is archived and encoded before the first
-               frame arrives; announce that centered over the frame area
-               only when it is slow enough to notice, and drop it as soon
-               as a frame renders */
+            senderTitle.textContent = link.dataset.transportId === 'jab' ? 'Send JAB Code' : 'Send QR';
+            if (jabOptions) jabOptions.hidden = !developerMode || link.dataset.transportId !== 'jab';
+            /* Preparation status is separate from the symbol stage. */
             stopQrPreparing();
             qrPrepareTimer = setTimeout(() => {
                 if (!qrFrameShown()) {
@@ -398,41 +610,60 @@
                 }
             }, 150);
             qrPollTimer = setInterval(() => {
-                if (qrFrameShown()) stopQrPreparing();
+                frameReady();
             }, 120);
-            stream.src = barcodeURL(link);
             qrDialog.showModal();
+            startStream(link);
         });
     }
     if (jabColors) jabColors.addEventListener('change', () => {
         if (!activeBarcodeLink || activeBarcodeLink.dataset.transportId !== 'jab' || !qrDialog.open) return;
         stopQrPreparing();
-        stream.src = barcodeURL(activeBarcodeLink);
+        lastFit = '';
+        stream.style.visibility = 'hidden';
+        startStream(activeBarcodeLink);
+        qrPollTimer = setInterval(frameReady, 120);
     });
     /* a load event (one per replaced frame) is the fast path; the poll
        above is the fallback for browsers that render the multipart
        stream without firing load */
-    stream.addEventListener('load', () => { if (qrFrameShown()) stopQrPreparing(); });
-    stream.addEventListener('error', () => {
-        clearTimeout(qrPrepareTimer);
-        clearInterval(qrPollTimer);
-        qrStatus.textContent = 'could not prepare ' + caption.textContent;
-        qrStatus.hidden = false;
-    });
+    function startStream(link) {
+        const previous = stream;
+        const next = document.createElement('img');
+        next.alt = 'Optical transfer stream';
+        stream = next;
+        previous.src = blankFrame;
+        previous.replaceWith(next);
+        next.addEventListener('load', () => { if (next === stream) frameReady(); });
+        next.addEventListener('error', () => {
+            if (next !== stream || !qrDialog.open || !activeBarcodeLink) return;
+            clearTimeout(qrPrepareTimer);
+            clearInterval(qrPollTimer);
+            next.style.visibility = 'hidden';
+            lastFit = '';
+            qrStatus.textContent = 'Could not prepare ' + caption.textContent;
+            qrStatus.hidden = false;
+        });
+        next.src = barcodeURL(link);
+    }
     /* click on the backdrop (the dialog element itself) closes; Esc is built in */
-    qrDialog.addEventListener('click', e => { if (e.target === qrDialog) qrDialog.close(); });
+    qrDialog.addEventListener('click', e => { if (e.target === qrDialog) closeSender(); });
     /* swap in a blank image on close so the browser aborts the stream */
-    qrDialog.addEventListener('close', () => {
+    function closeSender() {
         stopQrPreparing();
         activeBarcodeLink = null;
+        lastFit = '';
+        stream.style.visibility = 'hidden';
+        if (senderOwnsFullscreen && document.fullscreenElement === fullScreenRoot) document.exitFullscreen().catch(() => {});
+        senderOwnsFullscreen = false;
         if (jabOptions) jabOptions.hidden = true;
-        stream.src = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
-    });
+        stream.src = blankFrame;
+        qrDialog.close();
+    }
 
     /* camera scanning: frames are decoded in the browser by the
        selected wasm scanner running in a worker; the file is saved on
-       this device. Scanning continues after a file completes so the
-       next stream is picked up without reopening. */
+       this device. A completed file stops scanning until the user starts another. */
     const cameraButton = document.querySelector('.camera-open');
     let scannerBackend = Object.freeze({
         id: cameraButton.dataset.scannerId,
@@ -453,6 +684,10 @@
     const cameraActions = camDialog.querySelector('.camera-actions');
     const saveButton = camDialog.querySelector('.save');
     const restartButton = camDialog.querySelector('.restart');
+    const anotherButton = camDialog.querySelector('.scan-another');
+    const receivedSummary = camDialog.querySelector('.received-summary');
+    const zoomControls = camDialog.querySelector('.zoom-controls');
+    const zoomLevel = camDialog.querySelector('#zoomLevel');
     video.disablePictureInPicture = true; /* no popout into native PiP */
     let scanTimer, camStream, scanWorker, scanBusy, scanning, openingCamera;
     let cameraGeneration = 0;
@@ -480,7 +715,10 @@
             }
         }
         video.style.transform = cropZoom > 1 ? 'scale(' + cropZoom + ')' : '';
+        zoomLevel.textContent = camZoom.toFixed(1) + '×';
     }
+    camDialog.querySelector('#zoomOut').addEventListener('click', () => { camZoom /= 1.25; applyZoom(); });
+    camDialog.querySelector('#zoomIn').addEventListener('click', () => { camZoom *= 1.25; applyZoom(); });
     const stage = camDialog.querySelector('.camera-stage');
     stage.addEventListener('wheel', e => {
         e.preventDefault();
@@ -521,7 +759,7 @@
         if (worker) worker.terminate();
     }
     function renderCameraActions() {
-        cameraActions.hidden = saveButton.hidden && restartButton.hidden;
+        cameraActions.hidden = saveButton.hidden && restartButton.hidden && anotherButton.hidden;
     }
     function decoderFailed(message) {
         qlog('scanner stopped ' + message);
@@ -537,7 +775,9 @@
         if (scanWorker) return true;
         let worker;
         try {
-            worker = new Worker(scannerBackend.workerURL);
+            const workerURL = new URL(scannerBackend.workerURL, document.baseURI);
+            if (!developerMode) workerURL.searchParams.delete('log');
+            worker = new Worker(workerURL);
         } catch (err) {
             decoderFailed('decoder could not start: ' + err.message);
             return false;
@@ -586,7 +826,7 @@
     let storeSeq = 0;
     let storeDropped = 0;
     function storeFrame(img) {
-        if (!frameStoreURL) return;
+        if (!developerMode || !frameStoreURL) return;
         storeSeq++;
         if (storeBuffered + img.data.length > storeBufferLimit) {
             storeDropped++;
@@ -639,12 +879,14 @@
         burstCapture = 0;
     }
     function restartDecoder() {
+        if (!camStream) { startCamera(); return; }
         dropBurst();
         stopDecoder();
         camProgress.textContent = 'restarting decoder';
         if (!loadDecoder()) return;
         scanning = Boolean(camDialog.open && camStream);
-        camProgress.textContent = scannerBackend.idlePrompt;
+        camProgress.textContent = '';
+        video.setAttribute('aria-label', scannerBackend.idlePrompt);
     }
     /* explicit barcode selection: the camera stays dark until the
        user picks a symbology in the chooser, so a running preview is
@@ -656,6 +898,7 @@
         if (!scannerChoice) return;
         scannerChoice.hidden = false;
         stage.hidden = true;
+        zoomControls.hidden = true;
         cameraActions.hidden = true;
         if (scannerChange) scannerChange.hidden = true;
         cameraTitle.textContent = 'choose barcode type';
@@ -721,53 +964,69 @@
         }
     }
 
-    /* The last received file is kept in memory and re-shown whenever
-       the camera overlay is opened, until ten minutes pass. The save
-       sheet fires automatically on completion; iOS only allows
-       navigator.share inside a fresh user gesture, so if a long
-       multi-part scan has outlasted that activation the save button
-       or a tap on the preview re-fires it. */
-    const RECEIVED_TTL = 10 * 60 * 1000;
-    let received, receivedTimer;
+    /* Keep a single completed file until the user deliberately starts another. */
+    let received, saving = false, saveRequested = false;
+    window.addEventListener('beforeunload', e => {
+        if (received && !saveRequested) { e.preventDefault(); e.returnValue = true; }
+    });
     function setReceived(name, data) {
-        received = { name, data, time: Date.now() };
-        clearTimeout(receivedTimer);
-        receivedTimer = setTimeout(clearReceived, RECEIVED_TTL);
-        renderReceived();
-        saveReceived(); /* open the save sheet right away */
-    }
-    function clearReceived() {
-        received = null;
+        received = { name, data };
+        saveRequested = false;
+        stopScanning();
         renderReceived();
     }
-    function saveReceived() {
-        if (!received) return;
+    async function saveReceived() {
+        if (!received || saving) return;
+        saving = true;
+        saveButton.disabled = true;
+        anotherButton.disabled = true;
         const file = new File([received.data], received.name, { type: 'application/octet-stream' });
-        if (navigator.canShare && navigator.canShare({ files: [file] })) {
-            navigator.share({ files: [file] })
-                .catch(err => {
-                    if (err.name !== 'AbortError' && err.name !== 'NotAllowedError') {
-                        qlog('save share failed ' + err.name + ': ' + err.message);
-                        camProgress.textContent = 'save failed: ' + err.message;
-                    } else if (err.name === 'NotAllowedError') {
-                        qlog('automatic save needs a fresh user gesture');
-                    }
-                });
-        } else {
-            const dl = document.createElement('a');
-            const objectURL = URL.createObjectURL(file);
-            dl.href = objectURL;
-            dl.download = received.name;
-            dl.click();
-            setTimeout(() => URL.revokeObjectURL(objectURL), 1000);
+        try {
+            if (navigator.canShare && navigator.canShare({ files: [file] })) {
+                await navigator.share({ files: [file] });
+            } else {
+                const dl = document.createElement('a');
+                const objectURL = URL.createObjectURL(file);
+                dl.href = objectURL;
+                dl.download = received.name;
+                dl.click();
+                setTimeout(() => URL.revokeObjectURL(objectURL), 1000);
+            }
+            saveRequested = true;
+        } catch (err) {
+            if (err.name !== 'AbortError') {
+                qlog('save failed ' + err.message);
+                document.querySelector('#receivedName').textContent = received.name + ' (save failed; try again)';
+            }
+        } finally {
+            saving = false;
+            saveButton.disabled = false;
+            anotherButton.disabled = false;
         }
     }
     function renderReceived() {
-        if (received && Date.now() - received.time > RECEIVED_TTL) received = null;
+        receivedSummary.hidden = !received;
         saveButton.hidden = !received;
-        saveButton.textContent = received ? 'save ' + received.name : 'save received file';
+        anotherButton.hidden = !received;
+        if (received) {
+            document.querySelector('#receivedName').textContent = received.name + ' (' + received.data.byteLength + ' bytes)';
+            stage.hidden = true;
+            zoomControls.hidden = true;
+            if (scannerChoice) scannerChoice.hidden = true;
+            if (scannerChange) scannerChange.hidden = true;
+            restartButton.hidden = true;
+            cameraTitle.textContent = 'Received file';
+        }
         renderCameraActions();
     }
+    anotherButton.addEventListener('click', () => {
+        if (saving || !confirm('Discard the received file from memory and scan another?')) return;
+        received = null;
+        saveRequested = false;
+        renderReceived();
+        if (scannerButtons.length > 1) showChooser();
+        else startCamera();
+    });
     /* stop everything the current scan owns: the timer, the burst,
        the decoder worker, and the camera track. Shared by the change
        button and the close handler, and it bumps the generation so an
@@ -775,6 +1034,11 @@
        resolves. */
     function stopScanning() {
         cameraGeneration++;
+        openingCamera = false;
+        cameraButton.disabled = false;
+        zoomControls.hidden = true;
+        pinchPointers.clear();
+        pinchSpan = 0;
         scanning = false;
         clearInterval(scanTimer);
         dropBurst();
@@ -791,12 +1055,13 @@
        there is nothing to choose, so the camera starts at once. */
     function openScanner() {
         if (openingCamera || camDialog.open) return;
+        if (received) { renderReceived(); camDialog.showModal(); return; }
         qlog('camera open requested');
         if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
             /* camera access needs a secure context */
             if (location.protocol !== 'https:') {
                 qlog('camera unavailable on insecure page; redirecting to https');
-                location.assign(cameraButton.dataset.httpsUrl);
+                if (confirm('Camera access requires HTTPS. Open the secure page?')) location.assign(cameraButton.dataset.httpsUrl);
                 return;
             }
             qlog('camera API unavailable');
@@ -812,7 +1077,14 @@
         startCamera();
     }
     async function startCamera() {
+        if (openingCamera || received) return;
         const generation = ++cameraGeneration;
+        stage.hidden = false;
+        if (!scannerChoice) cameraTitle.textContent = 'Receive ' + scannerBackend.transferLabel;
+        camZoom = 1;
+        cropZoom = 1;
+        video.style.transform = '';
+        zoomLevel.textContent = '1×';
         openingCamera = true;
         cameraButton.disabled = true;
         resetFrameProgress();
@@ -821,7 +1093,8 @@
         camProgress.textContent = 'requesting camera permission';
         renderReceived();
         if (!camDialog.open) camDialog.showModal();
-        loadDecoder();
+        if (!loadDecoder()) { openingCamera = false; cameraButton.disabled = false; return; }
+        let pendingStream;
         try {
             /* ask for a high-resolution feed: with no resolution
                constraint iPhones hand out 480x640, which caps a
@@ -829,29 +1102,35 @@
                detector's working range. ideal keeps the request
                soft (no OverconstrainedError); the 1024 px cap in
                captureFrame still bounds the decoder input. */
-            camStream = await navigator.mediaDevices.getUserMedia({
+            pendingStream = await navigator.mediaDevices.getUserMedia({
                 video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } },
             });
         } catch (err) {
+            if (generation !== cameraGeneration || !camDialog.open) return;
             qlog('camera request failed ' + err.name + ': ' + err.message);
             camProgress.textContent = 'camera unavailable: ' + err.message;
             stopDecoder();
             openingCamera = false;
             cameraButton.disabled = false;
+            restartButton.hidden = false;
+            renderCameraActions();
             return;
         }
         if (generation !== cameraGeneration || !camDialog.open) {
-            for (const track of camStream.getTracks()) track.stop();
-            camStream = null;
+            for (const track of pendingStream.getTracks()) track.stop();
             return;
         }
+        camStream = pendingStream;
         scanBusy = false;
-        camProgress.textContent = scannerBackend.idlePrompt;
+        camProgress.textContent = '';
+        video.setAttribute('aria-label', scannerBackend.idlePrompt);
         video.srcObject = camStream;
         try {
             await video.play();
+            if (generation !== cameraGeneration || !camDialog.open) return;
             qlog('camera preview started width=' + video.videoWidth + ' height=' + video.videoHeight);
         } catch (err) {
+            if (generation !== cameraGeneration || !camDialog.open) return;
             qlog('camera preview failed ' + err.name + ': ' + err.message);
             camProgress.textContent = 'camera preview failed: ' + err.message;
             stopDecoder();
@@ -860,6 +1139,8 @@
             video.srcObject = null;
             openingCamera = false;
             cameraButton.disabled = false;
+            restartButton.hidden = false;
+            renderCameraActions();
             return;
         }
         const canvas = document.createElement('canvas');
@@ -872,9 +1153,12 @@
             video.srcObject = null;
             openingCamera = false;
             cameraButton.disabled = false;
+            restartButton.hidden = false;
+            renderCameraActions();
             return;
         }
-        scanning = true;
+        scanning = Boolean(scanWorker);
+        zoomControls.hidden = false;
         openingCamera = false;
         cameraButton.disabled = false;
         clearInterval(scanTimer);
@@ -925,24 +1209,26 @@
         }, 100);
     }
     cameraButton.addEventListener('click', openScanner);
-    camDialog.querySelector('.close').addEventListener('click', () => camDialog.close());
+    camDialog.querySelector('.close').addEventListener('click', closeCamera);
+    camDialog.addEventListener('cancel', e => { e.preventDefault(); closeCamera(); });
     /* tap on the backdrop (the dialog element itself) closes, like
        the sender dialog; Esc is built in */
-    camDialog.addEventListener('click', e => { if (e.target === camDialog) camDialog.close(); });
+    camDialog.addEventListener('click', e => { if (e.target === camDialog) closeCamera(); });
     saveButton.addEventListener('click', saveReceived);
     restartButton.addEventListener('click', restartDecoder);
     /* a tap on the preview re-fires the save sheet for the pending
        file: on iOS the auto-attempt at completion may have lacked a
        fresh gesture, and this tap supplies one */
-    video.addEventListener('click', saveReceived);
-    camDialog.addEventListener('close', () => {
+
+    function closeCamera() {
         qlog('camera closed');
         openingCamera = false;
         cameraButton.disabled = false;
         stopScanning();
         restartButton.hidden = true;
         renderCameraActions();
-    });
+        camDialog.close();
+    }
     </script>
 </body>
 </html>

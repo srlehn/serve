@@ -19,6 +19,10 @@ Flags:
 - `-browser-log` log browser scanner diagnostics
 - `-store-frames` store scanned camera frames as lossless PNGs plus a `frames.jsonl` metadata log; the value is a filename prefix (trailing `/` for a directory)
 
+Browser diagnostics and frame storage require enabling Developer mode in the
+page settings as well as the corresponding server flag. The setting is stored
+per browser origin.
+
 ## JAB Code streams
 
 `/jab/<file>` shows a file or folder as a loop of JAB Code symbols, an
