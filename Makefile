@@ -48,7 +48,7 @@ JAB_WASM_SRC := go.mod go.sum generate_iso.go generate_high_color.go \
                 $(filter-out %_test.go,$(wildcard jabstream/receive/*.go)) \
                 $(filter-out %_test.go,$(wildcard internal/barcodestream/*.go))
 
-.PHONY: all build build-high-color run run-high-color test test-high-color static clean
+.PHONY: all build build-high-color run run-high-color test test-high-color static-html clean
 
 all: build
 
@@ -97,7 +97,7 @@ test-high-color:
 
 # Offline release: regenerate the ISO decoders and matching Go loader,
 # then build the browser-side sender and pack all assets into one HTML.
-static:
+static-html:
 	$(GO) run -tags=generate ./wasm all
 	GOOS=js GOARCH=wasm CGO_ENABLED=0 $(GO) build $(GOFLAGS_RELEASE) -o wasm/send.wasm ./wasm/sendshim
 	$(GO) run ./internal/standalone

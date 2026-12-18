@@ -25,7 +25,7 @@ per browser origin.
 
 ## Standalone HTML
 
-`make static` builds `serve.html`. Open it directly in a modern browser
+`make static-html` builds `serve.html`. Open it directly in a modern browser
 (`file://`); no server, extraction or network connection is needed. It
 supports sending local files and receiving QR/JAB Code streams (ISO 4/8
 colors). Camera reception requires a browser that grants camera access to
@@ -35,7 +35,7 @@ storage are not part of this offline mode.
 The Go WASM modules are gzip-compressed and Base64-embedded; the browser
 uses its native `DecompressionStream`. If Binaryen's `wasm-opt` is on PATH,
 the packer first optimizes temporary copies with `-Oz`. No optimizer is
-downloaded automatically. Use `make static WASM_OPT=none` to disable it,
+downloaded automatically. Use `make static-html WASM_OPT=none` to disable it,
 or `WASM_OPT=/path/to/wasm-opt` to select an installed optimizer.
 
 ## JAB Code streams
