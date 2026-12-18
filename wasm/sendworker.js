@@ -1,0 +1,22 @@
+// Only used by the standalone page; its loader is embedded by the packer.
+const ready = (async () => {
+    const go = new Go();
+    const r = await self.serveLoadWasm(go.importObject);
+    go.run(r.instance).catch(err => postMessage({error: String(err)}));
+})();
+onmessage = async e => {
+    try {
+        await ready;
+        if (e.data.type === 'prepare') {
+            const err = servePrepare(e.data.backend, e.data.name, new Uint8Array(e.data.buffer), e.data.colors);
+            if (err) throw new Error(err);
+            postMessage({ready: true});
+        } else {
+            const frame = serveFrame();
+            if (typeof frame === 'string') throw new Error(frame);
+            postMessage({frame}, [frame.buffer]);
+        }
+    } catch (err) {
+        postMessage({error: err.message || String(err)});
+    }
+};

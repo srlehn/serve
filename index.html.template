@@ -2,10 +2,10 @@
 <html lang="en">
 <head>
     <meta charset="utf-8">
-    <title>{{.CurrentPath}} - serve</title>
+    <title>{{if .Offline}}serve{{else}}{{.CurrentPath}} - serve{{end}}</title>
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="color-scheme" content="light dark">
-    <link rel="stylesheet" href="/style.css">
+    {{if .Offline}}<style>{{.OfflineCSS}}</style>{{else}}<link rel="stylesheet" href="/style.css">{{end}}
 </head>
 <body>
     <svg class="icon-sprite" aria-hidden="true" focusable="false">
@@ -119,23 +119,29 @@
             <path fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" d="M1.5 5.25h13v8.25h-13z M1.5 5.25V3.5h5l1.5 1.75h6.5"/>
         </symbol>
     </svg>
-    <main class="browser" style="--action-count: {{len .DirActions}};">
+    {{if .Offline}}<main class="browser offline-main">
+        <header class="toolbar">
+            <input id="localFile" type="file" aria-label="Choose a local file">
+            <div class="toolbar-actions">
+                <button class="offline-send" type="button" data-transport-id="qr" data-module-px="1" disabled title="Send via QR codes" aria-label="Send via QR codes"><svg viewBox="0 0 16 16" aria-hidden="true"><use href="#action-icon-qr"/></svg></button>
+                <button class="offline-send" type="button" data-transport-id="jab" data-module-px="1" disabled title="Send via JAB Code" aria-label="Send via JAB Code"><svg viewBox="0 0 16 16" aria-hidden="true"><use href="#action-icon-jab"/></svg></button>
+            {{else}}<main class="browser" style="--action-count: {{len .DirActions}};">
         <header class="toolbar">
             <nav class="breadcrumbs" aria-label="Current directory">
                 {{range .Breadcrumbs}}<a href="{{.Href}}"{{if .Current}} aria-current="page"{{end}}>{{.Name}}</a>{{end}}
             </nav>
             <div class="toolbar-actions">
-                {{if .UploadURL}}<button type="button" data-open="uploadDialog" aria-label="Upload files" title="Upload files"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><use href="#action-icon-upload"/></svg><span>Upload</span></button>{{end}}
+                {{if .UploadURL}}<button type="button" data-open="uploadDialog" aria-label="Upload files" title="Upload files"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><use href="#action-icon-upload"/></svg><span>Upload</span></button>{{end}}{{end}}
                 <button class="camera-open" type="button" data-https-url="{{.HTTPSURL}}"
                     data-scanner-id="{{.Scanner.ID}}" data-worker-url="{{.Scanner.WorkerURL}}"
                     data-idle-prompt="{{.Scanner.IdlePrompt}}" data-transfer-label="{{.Scanner.TransferLabel}}"
                     data-burst-frames="{{.Scanner.BurstFrames}}"{{if .FrameStoreURL}} data-frame-store-url="{{.FrameStoreURL}}"{{end}}
                     title="Receive a file by camera" aria-label="Receive a file by camera"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><use href="#action-icon-camera"/></svg><span>Receive</span></button>
-                {{if .ShowQR}}<button type="button" data-open="connectDialog" aria-label="Open on another device" title="Open on another device"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><use href="#action-icon-connect"/></svg><span class="connect-label">Connect</span></button>{{end}}
+                {{if not .Offline}}{{if .ShowQR}}<button type="button" data-open="connectDialog" aria-label="Open on another device" title="Open on another device"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><use href="#action-icon-connect"/></svg><span class="connect-label">Connect</span></button>{{end}}{{end}}
                 <button type="button" data-open="settingsDialog" aria-label="Settings" title="Settings"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><use href="#action-icon-settings"/></svg></button>
             </div>
         </header>
-        <div class="listing-head">
+        {{if not .Offline}}<div class="listing-head">
             <button type="button" id="sortName" aria-label="Sort by name, descending">Name <span aria-hidden="true">↑</span></button>
             <button type="button" id="sortSize" class="size-column" aria-label="Sort by size, descending">Size <span aria-hidden="true"></span></button>
         </div>
@@ -157,9 +163,9 @@
                     {{range .Actions}}<a class="barcode-transfer {{.CSSClass}}" data-transport-id="{{.BackendID}}" data-name="{{.Name}}" data-module-px="{{.ModulePx}}" href="{{.Href}}" title="{{.Title}}" aria-label="{{.AccessibleName}}"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><use href="#{{.IconID}}"/></svg></a>{{end}}
                 </div>{{end}}
             </li>{{end}}
-        </ul>
+        </ul>{{end}}
     </main>
-    <div id="archiveNotices" class="archive-notices"></div>
+    {{if not .Offline}}<div id="archiveNotices" class="archive-notices"></div>
     {{if .UploadURL}}<dialog id="uploadDialog" class="utility-dialog" aria-labelledby="uploadTitle">
         <header><strong id="uploadTitle">Upload to {{.CurrentPath}}</strong><button type="button" data-close>Close</button></header>
         <form id="uploadForm" method="post" action="{{.UploadURL}}" enctype="multipart/form-data">
@@ -176,11 +182,11 @@
         <img class="connect-code" data-src="{{.QRURL}}" alt="QR code containing the directory URL">
         <p><a id="connectAddress" href="{{.ConnectURL}}">{{.ConnectURL}}</a></p>
         <small>The other device must be able to reach this address. Camera access may require HTTPS.</small>
-    </dialog>{{end}}
+    </dialog>{{end}}{{end}}
     <dialog id="settingsDialog" class="utility-dialog" aria-labelledby="settingsTitle">
         <header><strong id="settingsTitle">Settings</strong><button type="button" data-close>Close</button></header>
         <label><input type="checkbox" id="developerMode"> Developer mode</label>
-        <p class="muted">Enable diagnostic logging and experimental controls where supported by the server. Frame storage, if enabled on the server, sends camera images to it.</p>
+        <p class="muted">{{if .Offline}}Enable diagnostic logging and experimental controls.{{else}}Enable diagnostic logging and experimental controls where supported by the server. Frame storage, if enabled on the server, sends camera images to it.{{end}}</p>
         <p id="settingsStatus" role="status"></p>
     </dialog>
     <dialog class="qr-dialog" aria-labelledby="senderTitle">
@@ -190,7 +196,7 @@
         </div>
         <div class="qr-caption-row">
             <p class="qr-status" role="status" aria-live="polite" hidden></p>
-            {{if gt (len .JABColors) 2}}<div class="qr-options" id="jabOptions" hidden>
+            {{if or .Offline (gt (len .JABColors) 2)}}<div class="qr-options" id="jabOptions" hidden>
                 <label for="jabColors">JAB Code colors</label>
                 <select id="jabColors">{{range .JABColors}}<option value="{{.}}"{{if eq . 8}} selected{{end}}>{{.}}</option>{{end}}</select>
             </div>{{end}}
@@ -257,6 +263,7 @@
     for (const button of document.querySelectorAll('[data-close]')) {
         button.addEventListener('click', () => button.closest('dialog').close());
     }
+    {{if not .Offline}}
     const sortName = document.querySelector('#sortName');
     const listing = document.querySelector('.file-list');
     const sortSize = document.querySelector('#sortSize');
@@ -287,7 +294,10 @@
     }
     sortName.addEventListener('click', () => sortRows('name'));
     sortSize.addEventListener('click', () => sortRows('size'));
-    {{if .BrowserLogging}}
+    {{end}}
+    {{if .Offline}}
+    function qlog(message) { if (developerMode) console.debug('[serve]', String(message)); }
+    {{else if .BrowserLogging}}
     function qlog(message) {
         if (!developerMode) return;
         const text = String(message);
@@ -315,6 +325,7 @@
     function qlog() {}
     {{end}}
 
+    {{if not .Offline}}
     {{if .UploadURL}}
     const uploadForm = document.querySelector('#uploadForm');
     const uploadInput = uploadForm.querySelector('input[type="file"]');
@@ -485,6 +496,8 @@
         });
     }
 
+    {{end}}
+
     const qrDialog = document.querySelector('.qr-dialog');
     let stream = qrDialog.querySelector('img');
     const blankFrame = stream.getAttribute('src');
@@ -573,6 +586,10 @@
         qrStatus.hidden = true;
         qrStatus.textContent = '';
     }
+    {{if .Offline}}
+    const offlineAssets = {{.OfflineAssets}};
+    {{.OfflineJS}}
+    {{else}}
     function barcodeURL(link) {
         const target = new URL(link.href, location.href);
         if (developerMode && link.dataset.transportId === 'jab' && jabColors) {
@@ -636,10 +653,12 @@
         });
         next.src = barcodeURL(link);
     }
+    {{end}}
     /* click on the backdrop (the dialog element itself) closes; Esc is built in */
     qrDialog.addEventListener('click', e => { if (e.target === qrDialog) closeSender(); });
     /* swap in a blank image on close so the browser aborts the stream */
     function closeSender() {
+        {{if .Offline}}stopOfflineSender();{{end}}
         stopQrPreparing();
         activeBarcodeLink = null;
         lastFit = '';
@@ -765,9 +784,13 @@
         if (scanWorker) return true;
         let worker;
         try {
+            {{if .Offline}}
+            worker = offlineWorker(scannerBackend.id);
+            {{else}}
             const workerURL = new URL(scannerBackend.workerURL, document.baseURI);
             if (!developerMode) workerURL.searchParams.delete('log');
             worker = new Worker(workerURL);
+            {{end}}
         } catch (err) {
             decoderFailed('decoder could not start: ' + err.message);
             return false;
@@ -797,6 +820,9 @@
         });
         return true;
     }
+    {{if .Offline}}
+    function storeFrame() {}
+    {{else}}
     /* frame store: when the server runs with -store-frames, captured
        frames are posted as raw RGBA and written server-side as
        lossless PNGs, so a failing field scan leaves the exact
@@ -850,6 +876,7 @@
             }
         });
     }
+    {{end}}
     /* burst capture: the jab Stream decoder accumulates evidence
        across several looks at the SAME displayed symbol, but one
        decode takes longer than the sender shows a frame. So a burst
@@ -1049,11 +1076,13 @@
         qlog('camera open requested');
         if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
             /* camera access needs a secure context */
+            {{if not .Offline}}
             if (location.protocol !== 'https:') {
                 qlog('camera unavailable on insecure page; redirecting to https');
                 if (confirm('Camera access requires HTTPS. Open the secure page?')) location.assign(cameraButton.dataset.httpsUrl);
                 return;
             }
+            {{end}}
             qlog('camera API unavailable');
             camDialog.showModal();
             camProgress.textContent = 'camera API unavailable in this browser';

@@ -2,7 +2,7 @@
 // thread, the JAB Code peer of qrworker.js: symbol decoding is far
 // heavier than a page can afford per camera frame.
 
-const logging = new URLSearchParams(self.location.search).get('log') === '1';
+const logging = !self.serveLoadWasm && new URLSearchParams(self.location.search).get('log') === '1';
 function wlog(message) {
     if (!logging) return;
     const text = 'worker ' + String(message);
@@ -28,7 +28,7 @@ self.addEventListener('unhandledrejection', e => {
 
 const ready = (async () => {
     const started = performance.now();
-    importScripts('/wasm_exec.js');
+    if (!self.serveLoadWasm) importScripts('/wasm_exec.js');
     const go = new Go();
     /* cap the Go heap: high-resolution frames cost multi-MB
        allocations per decode, and an uncapped wasm heap only grows
@@ -40,7 +40,9 @@ const ready = (async () => {
         wlog('wasm runtime exited code=' + code);
         if (exit) exit.call(go, code);
     };
-    const r = await WebAssembly.instantiateStreaming(fetch('/jabstream.wasm'), go.importObject);
+    const r = self.serveLoadWasm
+        ? await self.serveLoadWasm(go.importObject)
+        : await WebAssembly.instantiateStreaming(fetch('/jabstream.wasm'), go.importObject);
     go.run(r.instance);
     wlog('wasm ready ms=' + Math.round(performance.now() - started));
 })();

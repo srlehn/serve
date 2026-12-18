@@ -19,6 +19,8 @@ GOEXPERIMENT ?= simd
 export GOEXPERIMENT
 
 UPX ?= upx
+WASM_OPT ?= wasm-opt
+export WASM_OPT
 
 # Flags for every final/release Go build: strip the symbol table and
 # DWARF debug info (-s -w) and drop absolute build paths for a
@@ -46,7 +48,7 @@ JAB_WASM_SRC := go.mod go.sum generate_iso.go generate_high_color.go \
                 $(filter-out %_test.go,$(wildcard jabstream/receive/*.go)) \
                 $(filter-out %_test.go,$(wildcard internal/barcodestream/*.go))
 
-.PHONY: all build build-high-color run run-high-color test test-high-color clean
+.PHONY: all build build-high-color run run-high-color test test-high-color static clean
 
 all: build
 
@@ -93,5 +95,12 @@ test-high-color:
 	$(GO) vet -tags=jabcode_non_iso_encode,jabcode_high_color ./...
 	$(GO) test -tags=jabcode_non_iso_encode,jabcode_high_color ./...
 
+# Offline release: regenerate the ISO decoders and matching Go loader,
+# then build the browser-side sender and pack all assets into one HTML.
+static:
+	$(GO) run -tags=generate ./wasm all
+	GOOS=js GOARCH=wasm CGO_ENABLED=0 $(GO) build $(GOFLAGS_RELEASE) -o wasm/send.wasm ./wasm/sendshim
+	$(GO) run ./internal/standalone
+
 clean:
-	rm -f -- serve serve.upx serve.[0-9][0-9][0-9] $(WASM) $(WASM_EXEC)
+	rm -f -- serve serve.upx serve.[0-9][0-9][0-9] $(WASM) $(WASM_EXEC) wasm/send.wasm serve.html

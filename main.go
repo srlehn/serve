@@ -40,6 +40,7 @@ import (
 	"github.com/srlehn/serve/filebrowser"
 	"github.com/srlehn/serve/internal/payload"
 	"github.com/srlehn/serve/internal/unixarchive"
+	"github.com/srlehn/serve/internal/webui"
 	"github.com/srlehn/serve/jabstream"
 	"github.com/srlehn/serve/qrstream"
 )
@@ -1005,55 +1006,10 @@ type pageAction struct {
 	IconID         string
 }
 
-type scannerBackend struct {
-	ID string
-	// IconID names the sprite symbol used both for this backend's
-	// listing transfer action and for its button in the camera
-	// symbology chooser, so the two share one drawing.
-	IconID        string
-	WorkerURL     string
-	DialogTitle   string
-	IdlePrompt    string
-	TransferLabel string
-	// BurstFrames is how many camera frames the page captures in
-	// quick succession before decoding them as one sequence. A
-	// decoder that accumulates evidence across frames of one symbol
-	// (jabcode Stream) needs several captures of the same displayed
-	// frame; a single-shot decoder wants 1.
-	BurstFrames int
-}
+type scannerBackend = webui.ScannerBackend
 
-func qrScannerBackend(browserLogging bool) scannerBackend {
-	workerURL := `/qrworker.js`
-	if browserLogging {
-		workerURL += `?log=1`
-	}
-	return scannerBackend{
-		ID:            `qr`,
-		IconID:        `action-icon-qr`,
-		WorkerURL:     workerURL,
-		DialogTitle:   `receive QR stream`,
-		IdlePrompt:    `point the camera at the QR codes`,
-		TransferLabel: `QR`,
-		BurstFrames:   1,
-	}
-}
-
-func jabScannerBackend(browserLogging bool) scannerBackend {
-	workerURL := `/jabworker.js`
-	if browserLogging {
-		workerURL += `?log=1`
-	}
-	return scannerBackend{
-		ID:            `jab`,
-		IconID:        `action-icon-jab`,
-		WorkerURL:     workerURL,
-		DialogTitle:   `receive JAB Code stream`,
-		IdlePrompt:    `point the camera at the JAB Code stream`,
-		TransferLabel: `JAB Code`,
-		BurstFrames:   4,
-	}
-}
+func qrScannerBackend(logging bool) scannerBackend  { return webui.QRScannerBackend(logging) }
+func jabScannerBackend(logging bool) scannerBackend { return webui.JABScannerBackend(logging) }
 
 type transferBackend struct {
 	ID               string
@@ -1145,6 +1101,7 @@ type pageCrumb struct {
 }
 
 type pageData struct {
+	Offline        bool // standalone HTML uses the same camera and sender UI
 	UploadLimit    int64
 	CurrentPath    string
 	Breadcrumbs    []pageCrumb

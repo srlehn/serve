@@ -810,6 +810,8 @@ func TestResponsiveDirectoryPage(t *testing.T) {
 		`data-size="1536"`,
 		`title="1536 bytes">1.5 KiB`,
 		`id="sortSize"`,
+		`id="archiveNotices"`,
+		`href="/style.css"`,
 		`id="connectAddress" href="http://serve.test:8000/a%20&amp;%20b/"`,
 		`id="closeSenderButton" title="Close sender" aria-label="Close sender"`,
 		`data-module-px="8"`,
@@ -823,6 +825,11 @@ func TestResponsiveDirectoryPage(t *testing.T) {
 	}
 	if strings.Contains(body, `class="split left"`) {
 		t.Error("page still reserves a separate upload pane")
+	}
+	for _, unwanted := range []string{`id="localFile"`, `const offlineAssets =`, `function offlineWorker(`} {
+		if strings.Contains(body, unwanted) {
+			t.Errorf("server page contains standalone-only UI: %q", unwanted)
+		}
 	}
 }
 
