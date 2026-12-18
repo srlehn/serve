@@ -212,7 +212,6 @@
                 <button class="close" type="button" title="close" aria-label="close scanner">&times;</button>
             </header>
             {{if gt (len .Scanners) 1}}<div class="scanner-choice" hidden>
-                <p class="scanner-choice-prompt">Which code are you scanning?</p>
                 <div class="scanner-choice-grid">{{range .Scanners}}
                     <button class="scanner-choice-button" type="button" data-scanner-id="{{.ID}}"
                         data-worker-url="{{.WorkerURL}}" data-dialog-title="{{.DialogTitle}}"
@@ -687,6 +686,7 @@
         ? [...scannerChoice.querySelectorAll('.scanner-choice-button')] : [];
     const scannerChange = camDialog.querySelector('.scanner-change');
     const cameraTitle = camDialog.querySelector('#camera-title');
+    const cameraClose = camDialog.querySelector('.close');
     const video = camDialog.querySelector('video');
     const camProgress = camDialog.querySelector('.progress');
     const frameProgress = camDialog.querySelector('.frame-progress');
@@ -918,8 +918,10 @@
         zoomControls.hidden = true;
         cameraActions.hidden = true;
         if (scannerChange) scannerChange.hidden = true;
-        cameraTitle.textContent = 'choose barcode type';
+        cameraTitle.textContent = 'Choose barcode type';
         camProgress.textContent = '';
+        if (!camDialog.open) camDialog.showModal();
+        scannerButtons[0].focus();
     }
     function selectScanner(button) {
         scannerBackend = Object.freeze({
@@ -936,6 +938,7 @@
         scannerChoice.hidden = true;
         stage.hidden = false;
         if (scannerChange) scannerChange.hidden = false;
+        cameraClose.focus();
         startCamera();
     }
     for (const button of scannerButtons) {
@@ -1084,13 +1087,16 @@
             }
             {{end}}
             qlog('camera API unavailable');
+            if (scannerChoice) scannerChoice.hidden = true;
+            if (scannerChange) scannerChange.hidden = true;
+            stage.hidden = false;
+            cameraTitle.textContent = 'Receive ' + scannerBackend.transferLabel;
             camDialog.showModal();
             camProgress.textContent = 'camera API unavailable in this browser';
             return;
         }
         if (scannerButtons.length > 1) {
             showChooser();
-            camDialog.showModal();
             return;
         }
         startCamera();
@@ -1228,11 +1234,26 @@
         }, 100);
     }
     cameraButton.addEventListener('click', openScanner);
-    camDialog.querySelector('.close').addEventListener('click', closeCamera);
+    cameraClose.addEventListener('click', closeCamera);
     camDialog.addEventListener('cancel', e => { e.preventDefault(); closeCamera(); });
-    /* tap on the backdrop (the dialog element itself) closes, like
-       the sender dialog; Esc is built in */
-    camDialog.addEventListener('click', e => { if (e.target === camDialog) closeCamera(); });
+    // Light-dismiss only the chooser. Require a pointer press and a
+    // click on the backdrop, not a drag from inside the dialog.
+    function onChooserBackdrop(e) {
+        if (!scannerChoice || scannerChoice.hidden || e.target !== camDialog) return false;
+        const rect = camDialog.getBoundingClientRect();
+        return e.clientX < rect.left || e.clientX >= rect.right ||
+            e.clientY < rect.top || e.clientY >= rect.bottom;
+    }
+    let chooserBackdropPressed = false;
+    camDialog.addEventListener('pointerdown', e => {
+        chooserBackdropPressed = e.isPrimary && e.button === 0 && onChooserBackdrop(e);
+    });
+    camDialog.addEventListener('pointercancel', () => { chooserBackdropPressed = false; });
+    camDialog.addEventListener('click', e => {
+        const dismiss = chooserBackdropPressed && onChooserBackdrop(e);
+        chooserBackdropPressed = false;
+        if (dismiss) closeCamera();
+    });
     saveButton.addEventListener('click', saveReceived);
     restartButton.addEventListener('click', restartDecoder);
     /* a tap on the preview re-fires the save sheet for the pending
@@ -1246,7 +1267,9 @@
         stopScanning();
         restartButton.hidden = true;
         renderCameraActions();
+        chooserBackdropPressed = false;
         camDialog.close();
+        if (scannerChoice) scannerChoice.hidden = true;
     }
     </script>
 </body>
