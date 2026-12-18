@@ -34,6 +34,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	qrcode "github.com/skip2/go-qrcode"
@@ -170,10 +171,13 @@ type server struct {
 	browserLogging  bool
 	uploadLimit     int64
 	frameStore      *frameStore
+	diag            *decoderDiag // nil unless -decoder-diag is set
 	archiveStatuses archiveStatusStore
+	seeds           seedMemory
+	jabStreams      atomic.Int64 // numbers the /jab/ streams
 }
 
-func newServer(files fs.FS, uploadRoot *os.Root, logger *log.Logger, browserLogging bool, uploadLimit int64, frameStorePrefix string) (*server, error) {
+func newServer(files fs.FS, uploadRoot *os.Root, logger *log.Logger, browserLogging bool, uploadLimit int64, frameStorePrefix, decoderDiagPrefix string) (*server, error) {
 	if uploadLimit < 0 {
 		return nil, errors.New(`upload limit must not be negative`)
 	}
@@ -194,6 +198,12 @@ func newServer(files fs.FS, uploadRoot *os.Root, logger *log.Logger, browserLogg
 	}
 	if frameStorePrefix != `` {
 		s.frameStore, err = newFrameStore(frameStorePrefix)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if decoderDiagPrefix != `` {
+		s.diag, err = newDecoderDiag(decoderDiagPrefix, logger)
 		if err != nil {
 			return nil, err
 		}
@@ -227,6 +237,9 @@ func (s *server) mux() *http.ServeMux {
 	if s.frameStore != nil {
 		mux.HandleFunc(frameStorePath, s.storeFrame)
 	}
+	if s.diag != nil {
+		mux.HandleFunc(decoderDiagPath, s.decoderRecords)
+	}
 	// instantiateStreaming requires the exact wasm content type.
 	mux.HandleFunc("/qrstream.wasm", serveStatic(`application/wasm`, qrWASM))
 	mux.HandleFunc("/jabstream.wasm", serveStatic(`application/wasm`, jabWASM))
@@ -240,6 +253,7 @@ func (s *server) mux() *http.ServeMux {
 func main() {
 	browserLogging := flag.Bool(`browser-log`, false, `log browser scanner diagnostics`)
 	storeFrames := flag.String(`store-frames`, ``, `store scanned camera frames as PNGs with this filename prefix, plus a metadata log (trailing / stores into a directory)`)
+	decoderDiag := flag.String(`decoder-diag`, ``, `take a receiving decoder's records at `+decoderDiagPath+`, log each JAB symbol sent, and steer the rate of JAB streams that set none; the logs get this filename prefix (trailing / stores into a directory)`)
 	var uploadLimit byteSizeValue
 	flag.Var(&uploadLimit, `upload-limit`, `maximum multipart upload request size, e.g. 500MB or 2GiB (0 is unlimited)`)
 	flag.Parse()
@@ -249,7 +263,7 @@ func main() {
 		log.Fatal(err)
 	}
 	defer root.Close()
-	srv, err := newServer(root.FS(), root, log.Default(), *browserLogging, int64(uploadLimit), *storeFrames)
+	srv, err := newServer(root.FS(), root, log.Default(), *browserLogging, int64(uploadLimit), *storeFrames, *decoderDiag)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -926,13 +940,18 @@ func jabOptions(query url.Values) (*jabstream.Options, error) {
 // jab serves the file or directory archive named after /jab/ as an
 // endless stream of JAB Code symbols, the higher-density color peer of
 // the QR sender with the same per-request guarantees. The query may
-// choose the stream's settings, see jabOptions. The start and the end
-// of a stream are logged with all of them, because the fileID alone
-// does not tell two streams of one file apart, and with the time in
-// Unix milliseconds: symbol n goes out n/fps after the start, so a
-// camera frame can be matched to the symbol on screen. This holds while
-// the CPU renders symbols at least as fast as fps; beyond that the
-// stream falls behind and shows each symbol until the next is ready.
+// choose the stream's settings, see jabOptions. A stream goes on with
+// the fountain codes after the last one sent of the same file and
+// plan, see seedMemory. The start and the end of a stream are logged
+// with its number, its first seq and all its settings, because the
+// fileID alone does not tell two streams of one file apart, and with
+// the time in Unix milliseconds: the symbol n after the first goes out
+// n/fps after the start, so a camera frame can be matched to the
+// symbol on screen. This holds while the CPU renders symbols at least
+// as fast as fps; beyond that the stream falls behind and shows each
+// symbol until the next is ready. With -decoder-diag each symbol is
+// logged as it goes out, and a stream whose request sets no fps is
+// steered, see decoderDiag.
 func (s *server) jab(w http.ResponseWriter, req *http.Request) {
 	if req.Method != http.MethodGet {
 		methodNotAllowed(w, http.MethodGet)
@@ -962,10 +981,29 @@ func (s *server) jab(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	used := st.Options()
-	stream := fmt.Sprintf("path=%q file_id=%08x colors=%d ecc=%d version=%d module=%d fps=%g",
-		req.URL.Path, st.FileID(), used.Plan.Colors, used.Plan.ECC, used.Plan.Version, used.ModulePx, used.FPS)
+	id := s.jabStreams.Add(1)
+	key := seedKey{st.FileID(), used.Plan}
+	total := st.NumFrames()
+	sender := &jabstream.Sender{Stream: st, First: s.seeds.first(key)}
+	var live *liveStream
+	if s.diag != nil {
+		steered := req.URL.Query().Get(`fps`) == ``
+		if steered {
+			sender.MaxFPS = maxJABFPS
+		}
+		live = s.diag.open(id, req.URL.Path, st, sender, steered, time.Now())
+		defer func() { s.diag.close(live, time.Now()) }()
+	}
+	sender.Sent = func(seq int, at time.Time) {
+		s.seeds.sent(key, seq, total)
+		if live != nil {
+			s.diag.sent(live, seq, at)
+		}
+	}
+	stream := fmt.Sprintf("stream=%d first=%d path=%q file_id=%08x colors=%d ecc=%d version=%d module=%d fps=%g",
+		id, sender.First, req.URL.Path, st.FileID(), used.Plan.Colors, used.Plan.ECC, used.Plan.Version, used.ModulePx, used.FPS)
 	s.logger.Printf(`jab stream start t=%d %s`, time.Now().UnixMilli(), stream)
-	st.ServeHTTP(w, req)
+	sender.ServeHTTP(w, req)
 	s.logger.Printf(`jab stream end t=%d %s`, time.Now().UnixMilli(), stream)
 }
 
@@ -1119,6 +1157,7 @@ type pageData struct {
 	ShowQR         bool
 	BrowserLogging bool
 	FrameStoreURL  string // empty unless -store-frames is set
+	DecoderDiag    bool   // -decoder-diag steers streams without a rate
 }
 
 func (s *server) page(w http.ResponseWriter, req *http.Request) {
@@ -1207,6 +1246,7 @@ func (s *server) renderDirectory(w io.Writer, req *http.Request, directory fileb
 		ShowQR:         connectURL != ``,
 		BrowserLogging: s.browserLogging,
 		FrameStoreURL:  frameStoreURL,
+		DecoderDiag:    s.diag != nil,
 	}
 	return s.template.Execute(w, data)
 }

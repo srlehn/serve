@@ -18,6 +18,9 @@ Flags:
 - `-upload-limit` maximum upload size, e.g. `500MB`, `2GiB` (`0` = unlimited)
 - `-browser-log` log browser scanner diagnostics
 - `-store-frames` store scanned camera frames as lossless PNGs plus a `frames.jsonl` metadata log; the value is a filename prefix (trailing `/` for a directory)
+- `-decoder-diag` take a receiving decoder's records and steer JAB streams,
+  see [Decoder diagnostics](#decoder-diagnostics); the value is a filename
+  prefix as for `-store-frames`
 
 Browser diagnostics and frame storage require enabling Developer mode in the
 page settings as well as the corresponding server flag. The setting is stored
@@ -56,8 +59,39 @@ defaults; opened by its URL it takes these query parameters, for example
   on several CPU cores, and a rate beyond what the cores keep up with sends
   each symbol as soon as it is ready
 
-The start and the end of each stream are logged with its settings and the time
-in Unix milliseconds.
+A new stream of a file goes on with the fountain codes after the last one an
+earlier stream of it sent with the same `colors`, `ecc` and `version`, so a
+receiver that saw the earlier stream gets new codes. The start and the end of
+each stream are logged with its number, the seq of its first symbol, its
+settings and the time in Unix milliseconds.
+
+## Decoder diagnostics
+
+With `-decoder-diag`, a receiver posts its decoder's records to `/diag` in a
+debug session: JSON lines, one object per camera frame tried, gzip-compressed
+with `Content-Encoding: gzip` if it likes. A batch with a malformed record is
+refused whole. Serve stores the records as sent in `<prefix><start>-decoder.jsonl`
+and reads these keys:
+
+- `file_id` and `seq`, the stream's file ID as 8 lowercase hex digits and the
+  symbol's seq, on a read symbol
+- `capture_ms`, the camera frame's time in Unix milliseconds
+- `outcome`, on a frame that was not read, where its decode stopped
+
+Beside them, `<prefix><start>-display.jsonl` logs every JAB stream's `start`
+with its settings, each `symbol` with its seq as it goes out, each `rate`
+change and the `end`, all with the time `t` in Unix milliseconds.
+
+Serve matches the reads to the symbols it sent and logs for each stream, per
+measured window, the symbols shown, the reads, the new parts read a second and
+in KiB/s, where unread frames stopped, and `offset_ms`, the least capture time
+minus send time: the receiver's clock against serve's, plus the delay to the
+screen.
+
+A JAB stream whose request sets no `fps` is steered: it starts at the default
+rate and rises while the new parts read a second rise, then settles on the
+best rate and logs it as its limit. In the page's developer settings an empty
+Symbols/s field leaves the rate to serve.
 
 ## License
 

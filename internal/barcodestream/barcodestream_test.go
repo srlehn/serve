@@ -158,6 +158,35 @@ func TestFountainGoesOnPastItsFirstCodes(t *testing.T) {
 	}
 }
 
+func TestFrameBytesFromRotatesTheLoop(t *testing.T) {
+	data := make([]byte, 3000)
+	rand.New(rand.NewSource(3)).Read(data)
+	for _, options := range [][]Option{nil, {WithFountain(2)}} {
+		stream, err := Encode("noise.bin", data, 84, options...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var loop [][]byte
+		for frame := range stream.FrameBytes() {
+			loop = append(loop, frame)
+		}
+		n := len(loop)
+		for _, first := range []int{0, 1, n - 1, n, n + 2, -1} {
+			i := 0
+			for frame := range stream.FrameBytesFrom(first) {
+				want := loop[((first+i)%n+n)%n]
+				if !bytes.Equal(frame, want) {
+					t.Fatalf("fountain %v, first %d: frame %d differs from loop frame %d", options != nil, first, i, ((first+i)%n+n)%n)
+				}
+				i++
+			}
+			if i != n {
+				t.Fatalf("fountain %v, first %d: yielded %d frames, want %d", options != nil, first, i, n)
+			}
+		}
+	}
+}
+
 func fingerprint(stream *Stream) string {
 	hash := sha256.New()
 	for frame := range stream.FrameBytes() {

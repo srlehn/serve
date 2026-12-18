@@ -1,0 +1,273 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"compress/gzip"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/srlehn/serve/jabstream"
+)
+
+func testServerWithDiag(t *testing.T, logger *log.Logger) (srv *server, dir, diagDir string) {
+	t.Helper()
+	dir = t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { root.Close() })
+	diagDir = t.TempDir()
+	srv, err = newServer(root.FS(), root, logger, false, 0, ``, diagDir+`/`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return srv, dir, diagDir
+}
+
+// A restarted stream goes on with the fountain codes after the last
+// one sent, so its receiver gets new codes instead of the first ones
+// again; a stream of another block size starts on its own.
+func TestJABStreamsGoOnWithTheirSeeds(t *testing.T) {
+	first := regexp.MustCompile(`(?m)^jab stream start t=\d+ stream=\d+ first=(\d+) `)
+	var logged bytes.Buffer
+	srv, dir := testServerWithLogging(t, log.New(&logged, ``, 0), false)
+	if err := os.WriteFile(filepath.Join(dir, `f.bin`), []byte(`payload`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		query  string
+		frames int
+		first  int
+	}{
+		{`?fps=60`, 3, 0},
+		{`?fps=60`, 2, 3},
+		{`?fps=60&ecc=10`, 1, 0},
+		{`?fps=60&module=3`, 1, 5},
+	} {
+		logged.Reset()
+		barcodeStreamFrames(t, srv.jab, `/jab/f.bin`+tt.query, tt.frames)
+		m := first.FindStringSubmatch(logged.String())
+		if m == nil {
+			t.Fatalf("%s logged %q, want a start line", tt.query, logged.String())
+		}
+		if got, _ := strconv.Atoi(m[1]); got != tt.first {
+			t.Errorf("%s started at seq %d, want %d", tt.query, got, tt.first)
+		}
+	}
+}
+
+func readJSONLines(t *testing.T, path string) []map[string]any {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	var out []map[string]any
+	scanner := bufio.NewScanner(f)
+	for scanner.Scan() {
+		var line map[string]any
+		if err := json.Unmarshal(scanner.Bytes(), &line); err != nil {
+			t.Fatalf("%s: %v in %q", path, err, scanner.Text())
+		}
+		out = append(out, line)
+	}
+	if err := scanner.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func TestDecoderDiagLogsEachSymbol(t *testing.T) {
+	srv, dir, _ := testServerWithDiag(t, log.New(io.Discard, ``, 0))
+	if err := os.WriteFile(filepath.Join(dir, `f.bin`), []byte(`payload`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	barcodeStreamFrames(t, srv.jab, `/jab/f.bin?fps=60`, 3)
+	barcodeStreamFrames(t, srv.jab, `/jab/f.bin`, 1)
+	events := readJSONLines(t, srv.diag.displayPath)
+	var got []string
+	for _, e := range events {
+		switch e[`event`] {
+		case `start`:
+			got = append(got, fmt.Sprintf(`start %v first=%v steered=%v`, e[`stream`], e[`first`], e[`steered`]))
+		case `symbol`:
+			got = append(got, fmt.Sprintf(`symbol %v seq=%v`, e[`stream`], e[`seq`]))
+		default:
+			got = append(got, fmt.Sprintf(`%v %v`, e[`event`], e[`stream`]))
+		}
+		if _, ok := e[`t`].(float64); !ok {
+			t.Errorf("event %v has no time", e)
+		}
+	}
+	want := []string{
+		`start 1 first=0 steered=false`, `symbol 1 seq=0`, `symbol 1 seq=1`, `symbol 1 seq=2`, `end 1`,
+		`start 2 first=3 steered=true`, `symbol 2 seq=3`, `end 2`,
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("display log:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestDecoderRecordsIntake(t *testing.T) {
+	srv, _, _ := testServerWithDiag(t, log.New(io.Discard, ``, 0))
+	mux := srv.mux()
+	post := func(body []byte, header map[string]string) int {
+		req := httptest.NewRequest(http.MethodPost, decoderDiagPath, bytes.NewReader(body))
+		for k, v := range header {
+			req.Header.Set(k, v)
+		}
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	gzipped := func(s string) []byte {
+		var buf bytes.Buffer
+		w := gzip.NewWriter(&buf)
+		io.WriteString(w, s)
+		w.Close()
+		return buf.Bytes()
+	}
+
+	plain := "{\"v\":1,\"frame\":7,\"file_id\":\"46b77308\",\"seq\":5,\"capture_ms\":1700000000000}\n\n  {\"v\":1,\"frame\":8,\"outcome\":\"finder\"}  \n"
+	if code := post([]byte(plain), nil); code != http.StatusNoContent {
+		t.Fatalf("plain batch status = %d", code)
+	}
+	if code := post(gzipped(`{"v":1,"frame":9}`), map[string]string{`Content-Encoding`: `gzip`}); code != http.StatusNoContent {
+		t.Fatalf("gzip batch status = %d", code)
+	}
+	for name, tt := range map[string]struct {
+		body   []byte
+		header map[string]string
+		code   int
+	}{
+		`not json`:      {[]byte("{\"v\":1}\n{\"v\":"), nil, http.StatusBadRequest},
+		`not an object`: {[]byte(`[1]`), nil, http.StatusBadRequest},
+		`null`:          {[]byte(`null`), nil, http.StatusBadRequest},
+		`seq text`:      {[]byte(`{"seq":"5"}`), nil, http.StatusBadRequest},
+		`seq range`:     {[]byte(`{"file_id":"46b77308","seq":65536}`), nil, http.StatusBadRequest},
+		`file_id upper`: {[]byte(`{"file_id":"46B77308","seq":1}`), nil, http.StatusBadRequest},
+		`not gzip`:      {[]byte(`{"v":1}`), map[string]string{`Content-Encoding`: `gzip`}, http.StatusBadRequest},
+		`brotli`:        {[]byte(`{"v":1}`), map[string]string{`Content-Encoding`: `br`}, http.StatusUnsupportedMediaType},
+		`too large`:     {bytes.Repeat([]byte(`x`), maxDiagBatch+1), nil, http.StatusRequestEntityTooLarge},
+		`gzip bomb`:     {gzipped(strings.Repeat(` `, maxDiagBatch+1)), map[string]string{`Content-Encoding`: `gzip`}, http.StatusRequestEntityTooLarge},
+		`cross origin`:  {[]byte(`{"v":1}`), map[string]string{`Origin`: `https://other.test`}, http.StatusForbidden},
+	} {
+		if code := post(tt.body, tt.header); code != tt.code {
+			t.Errorf("%s: status = %d, want %d", name, code, tt.code)
+		}
+	}
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, decoderDiagPath, nil))
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Errorf("GET status = %d, want 405", rec.Code)
+	}
+
+	stored, err := os.ReadFile(srv.diag.decoderPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "{\"v\":1,\"frame\":7,\"file_id\":\"46b77308\",\"seq\":5,\"capture_ms\":1700000000000}\n" +
+		"{\"v\":1,\"frame\":8,\"outcome\":\"finder\"}\n" +
+		"{\"v\":1,\"frame\":9}\n"
+	if string(stored) != want {
+		t.Errorf("stored records:\n%s\nwant:\n%s", stored, want)
+	}
+
+	plainSrv, _ := testServer(t)
+	rec = httptest.NewRecorder()
+	plainSrv.mux().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, decoderDiagPath, strings.NewReader(`{}`)))
+	if rec.Code == http.StatusNoContent {
+		t.Error("records were taken without -decoder-diag")
+	}
+}
+
+// The simulated receiver reads every symbol up to 8 a second and none
+// above, so steering climbs from the default rate in steps of
+// steerStep and settles on the last rate below 8.
+func TestSteeringSettlesOnTheBestRate(t *testing.T) {
+	var logged bytes.Buffer
+	d, err := newDecoderDiag(t.TempDir()+`/`, log.New(&logged, ``, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := jabstream.Encode(`f.bin`, []byte(`payload`), &jabstream.Options{Fountain: true, Redundancy: everyCode})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fileID := fmt.Sprintf(`%08x`, st.FileID())
+	run := func(id int64, steered bool, levels int) *jabstream.Sender {
+		sender := &jabstream.Sender{Stream: st}
+		now := time.UnixMilli(1_800_000_000_000)
+		ls := d.open(id, `/jab/f.bin`, st, sender, steered, now)
+		defer d.close(ls, now)
+		end := now.Add(time.Duration(levels) * (steerSettle + steerWindow + steerLag))
+		for seq := 0; now.Before(end); seq++ {
+			fps := sender.FPS()
+			d.sent(ls, seq, now)
+			if fps <= 8 {
+				d.records([]decoderRecord{{FileID: fileID, Seq: &seq, CaptureMS: now.Add(40 * time.Millisecond).UnixMilli()}})
+			} else {
+				d.records([]decoderRecord{{Outcome: `finder`}, {Outcome: "two\nlines"}})
+			}
+			now = now.Add(time.Duration(float64(time.Second) / sender.FPS()))
+		}
+		return sender
+	}
+
+	steered := run(1, true, 6)
+	if got := steered.FPS(); got != 7.8125 {
+		t.Errorf("steered rate = %g, want 7.8125\n%s", got, logged.String())
+	}
+	out := logged.String()
+	for _, want := range []string{
+		`jab diag stream=1 fps=5 `, ` next_fps=6.25`, ` next_fps=7.8125`, ` next_fps=9.765625`,
+		`offset_ms=40`, ` misses=finder:`, `,other:`,
+		`jab steer stream=1 limit fps=7.8125 `,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("log lacks %q:\n%s", want, out)
+		}
+	}
+	if n := strings.Count(out, `jab steer stream=1 limit`); n != 1 {
+		t.Errorf("logged the limit %d times, want once", n)
+	}
+
+	logged.Reset()
+	fixed := run(2, false, 3)
+	if got := fixed.FPS(); got != 5 {
+		t.Errorf("fixed rate changed to %g", got)
+	}
+	if !strings.Contains(logged.String(), `jab diag stream=2 fps=5 shown=15 `) || strings.Contains(logged.String(), `next_fps`) {
+		t.Errorf("fixed stream log:\n%s", logged.String())
+	}
+}
+
+func TestPageNamesTheSteeredRate(t *testing.T) {
+	for _, tt := range []struct {
+		srv  *server
+		want string
+	}{
+		{func() *server { s, _ := testServer(t); return s }(), `placeholder="5"`},
+		{func() *server { s, _, _ := testServerWithDiag(t, log.New(io.Discard, ``, 0)); return s }(), `placeholder="auto"`},
+	} {
+		rec := httptest.NewRecorder()
+		tt.srv.mux().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, `/`, nil))
+		if !strings.Contains(rec.Body.String(), tt.want) {
+			t.Errorf("page lacks %s", tt.want)
+		}
+	}
+}

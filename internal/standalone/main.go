@@ -34,6 +34,7 @@ type pageData struct {
 	Scanners                []webui.ScannerBackend
 	JABColors               []int
 	HTTPSURL, FrameStoreURL string
+	DecoderDiag             bool
 }
 
 func main() {

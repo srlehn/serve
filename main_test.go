@@ -36,7 +36,7 @@ func testServerWithOptions(t *testing.T, logger *log.Logger, browserLogging bool
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { root.Close() })
-	srv, err := newServer(root.FS(), root, logger, browserLogging, uploadLimit, frameStorePrefix)
+	srv, err := newServer(root.FS(), root, logger, browserLogging, uploadLimit, frameStorePrefix, ``)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -367,7 +367,7 @@ func TestNewServerRejectsNegativeUploadLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	if _, err := newServer(root.FS(), root, log.New(io.Discard, ``, 0), false, -1, ``); err == nil {
+	if _, err := newServer(root.FS(), root, log.New(io.Discard, ``, 0), false, -1, ``, ``); err == nil {
 		t.Fatal("newServer accepted a negative upload limit")
 	}
 }
@@ -549,6 +549,7 @@ func TestServerReadSideUsesProvidedFS(t *testing.T) {
 		false,
 		0,
 		``,
+		``,
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -576,6 +577,7 @@ func TestServerWithoutUploadRootIsReadOnly(t *testing.T) {
 		log.New(io.Discard, ``, 0),
 		false,
 		0,
+		``,
 		``,
 	)
 	if err != nil {
@@ -1510,7 +1512,7 @@ func TestJABSenderRejectsBadSettings(t *testing.T) {
 // they carry what the encoder resolved rather than what was asked, and
 // the geometry through the rendered frame.
 func TestJABSenderSettings(t *testing.T) {
-	logLine := regexp.MustCompile(`(?m)^jab stream (start|end) t=(\d+) (path="/jab/f\.bin" file_id=[0-9a-f]{8}) (.*)$`)
+	logLine := regexp.MustCompile(`(?m)^jab stream (start|end) t=(\d+) (stream=\d+ first=\d+ path="/jab/f\.bin" file_id=[0-9a-f]{8}) (.*)$`)
 	var logged bytes.Buffer
 	srv, dir := testServerWithLogging(t, log.New(&logged, ``, 0), false)
 	if err := os.WriteFile(filepath.Join(dir, `f.bin`), []byte(`payload`), 0o644); err != nil {

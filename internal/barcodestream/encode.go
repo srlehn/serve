@@ -130,52 +130,57 @@ func (s *Stream) NumFrames() int { return s.total }
 // and to verify the reassembled payload.
 func (s *Stream) FileID() uint32 { return s.fileID }
 
+// BlockLen returns the payload bytes each frame carries: a chunk of
+// the container, or in fountain mode one coded block.
+func (s *Stream) BlockLen() int { return s.per }
+
 // FrameBytes yields the raw symbol content of each frame in loop
 // order (header + chunk). Every yielded slice is freshly allocated,
 // so callers may retain them. In fountain mode each frame is the LT
 // code block for seed 0, 1, 2, ... (seq carries the seed, total the
 // source-block count).
 func (s *Stream) FrameBytes() iter.Seq[[]byte] {
-	if s.flags&flagFountain != 0 {
-		return s.fountainFrameBytes()
-	}
+	return s.FrameBytesFrom(0)
+}
+
+// FrameBytesFrom yields one loop like FrameBytes, but starting at the
+// frame whose seq is first, taken modulo the loop length, and wrapping
+// round to the frames before it. A restarted sender can so go on with
+// frames a receiver has not seen yet.
+func (s *Stream) FrameBytesFrom(first int) iter.Seq[[]byte] {
 	return func(yield func([]byte) bool) {
-		for i := 0; i < s.total; i++ {
-			lo := i * s.per
-			hi := min(lo+s.per, len(s.payload))
-			raw := make([]byte, headerLen+hi-lo)
-			header{
-				flags:  s.flags,
-				fileID: s.fileID,
-				seq:    uint16(i),
-				total:  uint16(s.total),
-			}.marshal(raw)
-			copy(raw[headerLen:], s.payload[lo:hi])
-			if !yield(raw) {
+		if s.total == 0 {
+			return
+		}
+		var picker *ltPicker
+		if s.flags&flagFountain != 0 {
+			picker = newLTPicker(s.k)
+		}
+		first = (first%s.total + s.total) % s.total
+		for n := range s.total {
+			if !yield(s.frame((first+n)%s.total, picker)) {
 				return
 			}
 		}
 	}
 }
 
-func (s *Stream) fountainFrameBytes() iter.Seq[[]byte] {
-	return func(yield func([]byte) bool) {
-		p := newLTPicker(s.k)
-		for seed := 0; seed < s.total; seed++ {
-			raw := make([]byte, headerLen+s.per)
-			header{
-				flags:  s.flags,
-				fileID: s.fileID,
-				seq:    uint16(seed),
-				total:  uint16(s.k),
-			}.marshal(raw)
-			chunk := raw[headerLen:]
-			for _, idx := range p.indices(int64(seed)) {
-				xorBytes(chunk, s.message[idx*s.per:(idx+1)*s.per])
-			}
-			if !yield(raw) {
-				return
-			}
-		}
+// frame builds the frame whose seq is i; picker is nil unless the
+// stream is in fountain mode.
+func (s *Stream) frame(i int, picker *ltPicker) []byte {
+	if picker == nil {
+		lo := i * s.per
+		hi := min(lo+s.per, len(s.payload))
+		raw := make([]byte, headerLen+hi-lo)
+		header{flags: s.flags, fileID: s.fileID, seq: uint16(i), total: uint16(s.total)}.marshal(raw)
+		copy(raw[headerLen:], s.payload[lo:hi])
+		return raw
 	}
+	raw := make([]byte, headerLen+s.per)
+	header{flags: s.flags, fileID: s.fileID, seq: uint16(i), total: uint16(s.k)}.marshal(raw)
+	chunk := raw[headerLen:]
+	for _, idx := range picker.indices(int64(i)) {
+		xorBytes(chunk, s.message[idx*s.per:(idx+1)*s.per])
+	}
+	return raw
 }

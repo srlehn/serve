@@ -201,11 +201,23 @@ func (s *Stream) FileID() uint32 {
 // order: the raw qS frame followed by its envelope checksum. Every
 // yielded slice is freshly allocated, so callers may retain them.
 func (s *Stream) FrameBytes() iter.Seq[[]byte] {
+	return s.FrameBytesFrom(0)
+}
+
+// FrameBytesFrom yields one loop like FrameBytes, starting at the
+// frame whose seq is first, modulo the loop length.
+func (s *Stream) FrameBytesFrom(first int) iter.Seq[[]byte] {
 	return func(yield func([]byte) bool) {
-		for raw := range s.core.FrameBytes() {
+		for raw := range s.core.FrameBytesFrom(first) {
 			if !yield(receive.Seal(raw)) {
 				return
 			}
 		}
 	}
+}
+
+// BlockLen returns the payload bytes each frame carries, in fountain
+// mode one coded block.
+func (s *Stream) BlockLen() int {
+	return s.core.BlockLen()
 }
