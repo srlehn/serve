@@ -90,8 +90,31 @@ button:not(:disabled):hover { background: var(--hover); }
 .row-actions a:hover, .row-actions a:focus-visible { background: var(--page-bg); box-shadow: inset 0 0 0 1px var(--border); }
 .row-actions svg { width: 20px; height: 20px; }
 .file-entry[data-directory="0"] .jab-transfer svg { background: #fff; }
-.archive-status, .empty { margin: 0; padding: 8px 12px; color: var(--muted); overflow-wrap: anywhere; }
-.archive-status { border-bottom: 1px solid var(--border); }
+.empty { margin: 0; padding: 8px 12px; color: var(--muted); overflow-wrap: anywhere; }
+.archive-notices {
+    position: fixed;
+    right: max(8px, env(safe-area-inset-right, 0px));
+    bottom: max(8px, env(safe-area-inset-bottom, 0px));
+    z-index: 1;
+    display: grid;
+    gap: 6px;
+    width: min(420px, calc(100% - 16px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)));
+    max-height: 50vh;
+    overflow: auto;
+}
+.archive-notices:empty { display: none; }
+.archive-notice {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    background: var(--surface-bg);
+    border: 1px solid var(--border);
+    border-radius: 3px;
+    box-shadow: 0 2px 6px #0002;
+}
+.archive-notice span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.archive-notice .close { flex: none; font-size: 24px; line-height: 1; min-width: 34px; padding: 0; }
 dialog { border: 1px solid var(--border); border-radius: 4px; background: var(--page-bg); color: var(--page-fg); }
 dialog::backdrop { background: var(--backdrop); }
 .utility-dialog { width: min(460px, calc(100% - 24px)); max-height: calc(100% - 24px); padding: 12px; overflow: auto; }
@@ -165,6 +188,7 @@ dialog::backdrop { background: var(--backdrop); }
 .camera-actions .save { font-weight: 600; }
 @media (max-width: 600px), (pointer: coarse) {
     button { min-height: 44px; }
+    .archive-notice .close { min-width: 44px; }
     .toolbar { padding-inline: 8px; gap: 4px; }
     .toolbar-actions { gap: 4px; }
     .toolbar-actions button { padding-inline: 8px; min-width: 44px; }
