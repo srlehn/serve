@@ -170,7 +170,7 @@ dialog::backdrop { background: var(--backdrop); }
     inset: 0 auto auto 0;
     margin: 0;
     width: max-content;
-    min-width: 84px;
+    min-width: 60px;
     max-width: calc(100% - 8px);
     max-height: calc(100% - 8px);
     padding: 2px;
@@ -181,10 +181,6 @@ dialog::backdrop { background: var(--backdrop); }
 .color-picker::backdrop { background: transparent; }
 .color-picker-choices { display: grid; }
 .color-picker-choices button {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
     min-height: 26px;
     padding: 2px 8px;
     border: 0;
@@ -193,17 +189,7 @@ dialog::backdrop { background: var(--backdrop); }
     font-variant-numeric: tabular-nums;
     text-align: left;
 }
-.color-picker-choices button::after {
-    content: '';
-    width: 8px;
-    height: 4px;
-    border: solid var(--link);
-    border-width: 0 0 2px 2px;
-    transform: translateY(-2px) rotate(-45deg);
-    visibility: hidden;
-}
-.color-picker-choices button[aria-pressed="true"] { background: var(--hover); }
-.color-picker-choices button[aria-pressed="true"]::after { visibility: visible; }
+.color-picker-choices button[aria-pressed="true"] { color: var(--link); font-weight: 600; }
 .color-picker-choices button:focus-visible { outline-offset: -2px; }
 @media (pointer: coarse) {
     .color-picker-choices button { min-height: 44px; }
