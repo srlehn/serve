@@ -63,7 +63,7 @@ const (
 	maxJABECC      = 10
 	maxJABModulePx = 16
 	minJABFPS      = 0.1
-	maxJABFPS      = 10
+	maxJABFPS      = 60
 
 	// everyCode is the redundancy that makes a stream go through all
 	// fountain codes of the format, one for each 16-bit seed, before it
@@ -931,8 +931,8 @@ func jabOptions(query url.Values) (*jabstream.Options, error) {
 // does not tell two streams of one file apart, and with the time in
 // Unix milliseconds: symbol n goes out n/fps after the start, so a
 // camera frame can be matched to the symbol on screen. This holds while
-// a symbol is encoded within 1/fps; beyond that the stream falls behind
-// and shows each symbol for as long as the next one takes.
+// the CPU renders symbols at least as fast as fps; beyond that the
+// stream falls behind and shows each symbol until the next is ready.
 func (s *server) jab(w http.ResponseWriter, req *http.Request) {
 	if req.Method != http.MethodGet {
 		methodNotAllowed(w, http.MethodGet)

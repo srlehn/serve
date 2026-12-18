@@ -856,13 +856,18 @@ func TestUploadPageUsesControlledSubmission(t *testing.T) {
 			t.Errorf("page still contains %q", unwanted)
 		}
 	}
+	for _, want := range []string{`id="jabOptions"`, `id="jabFPS"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("page does not contain %q", want)
+		}
+	}
 	if len(jabstream.SupportedColors()) > 2 {
-		for _, want := range []string{`id="jabOptions"`, `id="jabColors"`, `JAB Code colors`, `id="jabColorPicker" class="color-picker"`, `aria-haspopup="dialog"`} {
+		for _, want := range []string{`id="jabColors"`, `JAB Code colors`, `id="jabColorPicker" class="color-picker"`, `aria-haspopup="dialog"`} {
 			if !strings.Contains(body, want) {
 				t.Errorf("high-color page does not contain %q", want)
 			}
 		}
-	} else if strings.Contains(body, `id="jabOptions"`) {
+	} else if strings.Contains(body, `id="jabColors"`) {
 		t.Error("ISO-only page contains the high-color selector")
 	}
 }
@@ -1488,7 +1493,7 @@ func TestJABSenderRejectsBadSettings(t *testing.T) {
 		`ecc=0`, `ecc=11`, `ecc=-1`, `ecc=3.5`, `ecc=high`, `ecc=99999999999999999999`,
 		`version=0`, `version=33`, `version=-20`, `version=x`,
 		`module=0`, `module=17`, `module=-8`, `module=8px`,
-		`fps=0`, `fps=-1`, `fps=0.09`, `fps=10.1`, `fps=1e-300`, `fps=1e999`, `fps=NaN`, `fps=Inf`, `fps=fast`,
+		`fps=0`, `fps=-1`, `fps=0.09`, `fps=60.1`, `fps=1e-300`, `fps=1e999`, `fps=NaN`, `fps=Inf`, `fps=fast`,
 		`ecc=6&version=33`,
 		// each value is allowed, but the symbol cannot hold a frame
 		`colors=4&version=1&ecc=10`,

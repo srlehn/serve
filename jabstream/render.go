@@ -15,21 +15,30 @@ import (
 // geometry and finder positions stay static for a scanning camera.
 // The white margin around the symbol is the quiet zone.
 func (s *Stream) Frames() iter.Seq2[image.Image, error] {
-	margin := s.opt.MarginModules * s.opt.ModulePx
 	return func(yield func(image.Image, error) bool) {
 		i := 0
 		for sealed := range s.FrameBytes() {
-			symbol, err := s.plan.Encode(sealed)
+			img, err := s.render(sealed)
 			if err != nil {
 				yield(nil, fmt.Errorf(`jabstream: frame %d: %w`, i, err))
 				return
 			}
-			if !yield(withMargin(symbol, margin), nil) {
+			if !yield(img, nil) {
 				return
 			}
 			i++
 		}
 	}
+}
+
+// render draws one sealed frame as a symbol inside its quiet zone. It
+// is safe for concurrent use: the plan is immutable.
+func (s *Stream) render(sealed []byte) (image.Image, error) {
+	symbol, err := s.plan.Encode(sealed)
+	if err != nil {
+		return nil, err
+	}
+	return withMargin(symbol, s.opt.MarginModules*s.opt.ModulePx), nil
 }
 
 // ImageDimensions returns the fixed pixel size every rendered frame

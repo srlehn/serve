@@ -105,11 +105,13 @@ async function startOfflineSender(file, button) {
                 frameURL = url;
                 pendingFrameURL = null;
                 frameReady();
-                // Same nominal 2 fps as the server, with at least 500 ms
-                // of display time per generated frame. No reception assumed.
+                // The server's nominal rate, 2 fps unless developer mode
+                // sets one, as display time per generated frame; the
+                // worker's encoding comes on top. No reception assumed.
+                const rate = developerMode && backend === 'jab' && jabRate() ? jabRate() : 2;
                 senderTimer = setTimeout(() => {
                     if (generation === sendGeneration) worker.postMessage({type: 'frame'});
-                }, 500);
+                }, 1000 / rate);
             } catch (err) { fail(err.message); }
         };
         worker.postMessage({type: 'prepare', backend, name: file.name, buffer,
