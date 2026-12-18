@@ -82,7 +82,7 @@ func TestStandalone(t *testing.T) {
 		t.Fatal(err)
 	}
 	html := string(raw)
-	if strings.Count(html, "</script>") != 1 {
+	if strings.Count(html, "</script>") != 2 {
 		t.Fatal("embedded assets broke the script element")
 	}
 	for _, unwanted := range []string{
@@ -95,6 +95,7 @@ func TestStandalone(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
+		`class="receive-files">Send a file`, `Receive a file`, `Scan JAB Code`,
 		`id="localFile"`, `class="offline-send" type="button" data-transport-id="qr" data-module-px="1"`,
 		`class="offline-send" type="button" data-transport-id="jab" data-module-px="1"`,
 		`id="closeSenderButton"`, `class="qr-stage"`, `id="senderFullscreen"`,

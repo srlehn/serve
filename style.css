@@ -196,9 +196,34 @@ dialog::backdrop { background: var(--backdrop); }
 }
 
 .camera-shell { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; height: 100%; }
-/* Only the barcode chooser is a compact modal; the preview and
-   received-file view still occupy the viewport. */
-.camera-dialog:has(.scanner-choice:not([hidden])) {
+.receive-start .browser, .receive-files { display: none; }
+.receive-start .camera-dialog:has(.scanner-choice:not([hidden])) {
+    overflow: auto;
+}
+.receive-start .camera-shell:has(.scanner-choice:not([hidden])) {
+    height: auto;
+    min-height: 100%;
+    grid-template-rows: auto auto;
+    align-content: center;
+}
+.receive-start .camera-shell:has(.scanner-choice:not([hidden])) .camera-header {
+    justify-content: center;
+    padding: 0;
+    background: transparent;
+    font-size: 20px;
+}
+.receive-start .camera-shell:has(.scanner-choice:not([hidden])) .camera-header strong { font-size: inherit; }
+.receive-start .camera-shell:has(.scanner-choice:not([hidden])) .close { display: none; }
+.receive-start .receive-files {
+    display: block;
+    margin: 12px auto 0;
+    min-height: 44px;
+    background: transparent;
+    border: 0;
+    color: var(--link);
+}
+/* Opening Receive from Files still uses a dismissible compact dialog. */
+html:not(.receive-start) .camera-dialog:has(.scanner-choice:not([hidden])) {
     margin: auto;
     width: min(320px, calc(100% - 24px));
     height: fit-content;
@@ -208,7 +233,7 @@ dialog::backdrop { background: var(--backdrop); }
     border-radius: 3px;
     overflow: auto;
 }
-.camera-dialog:has(.scanner-choice:not([hidden])) .camera-shell {
+html:not(.receive-start) .camera-dialog:has(.scanner-choice:not([hidden])) .camera-shell {
     height: auto;
     grid-template-rows: auto auto;
 }

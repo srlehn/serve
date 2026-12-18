@@ -5,6 +5,20 @@
     <title>{{if .Offline}}serve{{else}}{{.CurrentPath}} - serve{{end}}</title>
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="color-scheme" content="light dark">
+    {{if gt (len .Scanners) 1}}<script>
+    // Decide before the directory is painted, even for long listings.
+    function startsInReceive() {
+        if (!navigator.mediaDevices?.getUserMedia ||
+            !window.matchMedia('(pointer: coarse) and (hover: none) and (max-width: 600px), (pointer: coarse) and (hover: none) and (max-height: 500px)').matches) return false;
+        try {
+            if (sessionStorage.getItem('serve.visited')) return false;
+            sessionStorage.setItem('serve.visited', '1');
+        } catch { return false; }
+        return !location.search && !location.hash &&
+            (location.protocol === 'file:' || location.pathname === '/');
+    }
+    if (startsInReceive()) document.documentElement.classList.add('receive-start');
+    </script>{{end}}
     {{if .Offline}}<style>{{.OfflineCSS}}</style>{{else}}<link rel="stylesheet" href="/style.css">{{end}}
 </head>
 <body>
@@ -223,9 +237,10 @@
                         data-idle-prompt="{{.IdlePrompt}}" data-transfer-label="{{.TransferLabel}}"
                         data-burst-frames="{{.BurstFrames}}" aria-label="scan {{.TransferLabel}} stream">
                         <span class="scanner-choice-icon"><svg viewBox="0 0 16 16" aria-hidden="true"><use href="#{{.IconID}}"/></svg></span>
-                        <span class="scanner-choice-label">{{.TransferLabel}}</span>
+                        <span class="scanner-choice-label">Scan {{.TransferLabel}}</span>
                     </button>{{end}}
                 </div>
+                <button type="button" class="receive-files">{{if .Offline}}Send a file{{else}}Browse files{{end}}</button>
             </div>{{end}}
             <div class="camera-stage">
                 <video playsinline webkit-playsinline muted aria-label="camera preview"></video>
@@ -1009,7 +1024,7 @@
         zoomControls.hidden = true;
         cameraActions.hidden = true;
         if (scannerChange) scannerChange.hidden = true;
-        cameraTitle.textContent = 'Choose barcode type';
+        cameraTitle.textContent = 'Receive a file';
         camProgress.textContent = '';
         if (!camDialog.open) camDialog.showModal();
         scannerButtons[0].focus();
@@ -1334,12 +1349,14 @@
         }, 100);
     }
     cameraButton.addEventListener('click', openScanner);
+    if (scannerChoice) scannerChoice.querySelector('.receive-files').addEventListener('click', closeCamera);
     cameraClose.addEventListener('click', closeCamera);
     camDialog.addEventListener('cancel', e => { e.preventDefault(); closeCamera(); });
     // Light-dismiss only the chooser. Require a pointer press and a
     // click on the backdrop, not a drag from inside the dialog.
     function onChooserBackdrop(e) {
-        if (!scannerChoice || scannerChoice.hidden || e.target !== camDialog) return false;
+        if (document.documentElement.classList.contains('receive-start') ||
+            !scannerChoice || scannerChoice.hidden || e.target !== camDialog) return false;
         const rect = camDialog.getBoundingClientRect();
         return e.clientX < rect.left || e.clientX >= rect.right ||
             e.clientY < rect.top || e.clientY >= rect.bottom;
@@ -1370,22 +1387,13 @@
         chooserBackdropPressed = false;
         camDialog.close();
         if (scannerChoice) scannerChoice.hidden = true;
+        if (document.documentElement.classList.contains('receive-start')) {
+            document.documentElement.classList.remove('receive-start');
+            cameraButton.focus({preventScroll: true});
+        }
     }
 
-    // Offer Receive once on phone-sized touch screens. A deep link,
-    // reload or return from a folder should leave the file browser alone.
-    function offerReceive() {
-        if (scannerButtons.length < 2 || !navigator.mediaDevices?.getUserMedia ||
-            !window.matchMedia('(pointer: coarse) and (hover: none) and (max-width: 600px), (pointer: coarse) and (hover: none) and (max-height: 500px)').matches) return;
-        try {
-            if (sessionStorage.getItem('serve.visited')) return;
-            sessionStorage.setItem('serve.visited', '1');
-        } catch { return; }
-        if (location.search || location.hash) return;
-        if (location.protocol !== 'file:' && location.pathname !== '/') return;
-        showChooser();
-    }
-    offerReceive();
+    if (document.documentElement.classList.contains('receive-start')) showChooser();
     </script>
 </body>
 </html>
