@@ -26,9 +26,33 @@ self.addEventListener('unhandledrejection', e => {
     wlog('unhandled rejection ' + reason);
 });
 
+// An exit can occur inside the scan callback. Report it once, before
+// another frame can obscure the original failure by calling a dead VM.
+let stopped = false;
+let stderr = '';
+function fail(detail) {
+    if (stopped) return;
+    stopped = true;
+    const message = (detail + ' ' + stderr.trim()).trim();
+    wlog(message);
+    postMessage({ error: 'JAB decoder stopped.', detail: message, recoverable: false });
+}
+
 const ready = (async () => {
     const started = performance.now();
     if (!self.serveLoadWasm) importScripts('/wasm_exec.js');
+    // Keep only the start of Go's panic output. The page displays it
+    // in developer mode and server logging still requires both opt-ins.
+    if (self.fs && self.fs.writeSync) {
+        const write = self.fs.writeSync.bind(self.fs);
+        const decoder = new TextDecoder();
+        self.fs.writeSync = (fd, bytes) => {
+            if (fd === 2 && stderr.length < 1024) {
+                stderr += decoder.decode(bytes.subarray(0, 1024 - stderr.length), {stream: true});
+            }
+            return write(fd, bytes);
+        };
+    }
     const go = new Go();
     /* cap the Go heap: high-resolution frames cost multi-MB
        allocations per decode, and an uncapped wasm heap only grows
@@ -37,15 +61,19 @@ const ready = (async () => {
     go.env.GOMEMLIMIT = '512MiB';
     const exit = go.exit;
     go.exit = code => {
-        wlog('wasm runtime exited code=' + code);
+        fail('JAB runtime exited (' + code + ').');
         if (exit) exit.call(go, code);
     };
     const r = self.serveLoadWasm
         ? await self.serveLoadWasm(go.importObject)
         : await WebAssembly.instantiateStreaming(fetch('/jabstream.wasm'), go.importObject);
-    go.run(r.instance);
+    go.run(r.instance).then(
+        () => fail('JAB runtime ended.'),
+        err => fail('JAB runtime failed: ' + String(err))
+    );
+    if (stopped) return;
     wlog('wasm ready ms=' + Math.round(performance.now() - started));
-})();
+})().catch(err => fail('JAB decoder failed to load: ' + String(err)));
 
 let scans = 0;
 let hits = 0;
@@ -64,23 +92,18 @@ function reportStats(force) {
 }
 
 onmessage = async e => {
-    try {
-        await ready;
-    } catch (err) {
-        wlog('wasm load failed ' + err.name + ': ' + err.message);
-        postMessage({ error: 'decoder failed to load: ' + err.message, recoverable: false });
-        return;
-    }
+    await ready;
+    if (stopped) return;
     const { width, height, buffer } = e.data;
     let result;
     const started = performance.now();
     try {
         result = jabstreamScanFrame({ width, height, data: new Uint8Array(buffer) });
     } catch (err) {
-        wlog('decode failed ' + err.name + ': ' + err.message);
-        postMessage({ error: 'decode error: ' + err.message, recoverable: false });
+        fail('JAB decode failed: ' + String(err));
         return;
     }
+    if (stopped) return;
     scans++;
     const elapsed = performance.now() - started;
     decodeMillis += elapsed;

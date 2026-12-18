@@ -167,7 +167,7 @@
     </main>
     {{if not .Offline}}<div id="archiveNotices" class="archive-notices"></div>
     {{if .UploadURL}}<dialog id="uploadDialog" class="utility-dialog" aria-labelledby="uploadTitle">
-        <header><strong id="uploadTitle">Upload to {{.CurrentPath}}</strong><button type="button" data-close>Close</button></header>
+        <header><strong id="uploadTitle">Upload to {{.CurrentPath}}</strong><button type="button" class="close" data-close aria-label="Close upload" title="Close upload">&times;</button></header>
         <form id="uploadForm" method="post" action="{{.UploadURL}}" enctype="multipart/form-data">
             <label for="file">Choose files</label>
             <input type="file" id="file" name="file" multiple>
@@ -178,13 +178,13 @@
         </form>
     </dialog>{{end}}
     {{if .ShowQR}}<dialog id="connectDialog" class="utility-dialog" aria-labelledby="connectTitle">
-        <header><strong id="connectTitle">Open on another device</strong><button type="button" data-close>Close</button></header>
+        <header><strong id="connectTitle">Open on another device</strong><button type="button" class="close" data-close aria-label="Close connection details" title="Close">&times;</button></header>
         <img class="connect-code" data-src="{{.QRURL}}" alt="QR code containing the directory URL">
         <p><a id="connectAddress" href="{{.ConnectURL}}">{{.ConnectURL}}</a></p>
         <small>The other device must be able to reach this address. Camera access may require HTTPS.</small>
     </dialog>{{end}}{{end}}
     <dialog id="settingsDialog" class="utility-dialog" aria-labelledby="settingsTitle">
-        <header><strong id="settingsTitle">Settings</strong><button type="button" data-close>Close</button></header>
+        <header><strong id="settingsTitle">Settings</strong><button type="button" class="close" data-close aria-label="Close settings" title="Close settings">&times;</button></header>
         <label><input type="checkbox" id="developerMode"> Developer mode</label>
         <p class="muted">{{if .Offline}}Enable diagnostic logging and experimental controls.{{else}}Enable diagnostic logging and experimental controls where supported by the server. Frame storage, if enabled on the server, sends camera images to it.{{end}}</p>
         <p id="settingsStatus" role="status"></p>
@@ -212,7 +212,7 @@
             <header class="camera-header">
                 <strong id="camera-title">{{.Scanner.DialogTitle}}</strong>
                 {{if gt (len .Scanners) 1}}<button class="scanner-change" type="button" hidden
-                    title="change barcode type" aria-label="change barcode type">change</button>{{end}}
+                    title="Change barcode type" aria-label="Change barcode type">Change</button>{{end}}
                 <div class="zoom-controls" hidden><button type="button" id="zoomOut" aria-label="Zoom out">−</button><output id="zoomLevel">1×</output><button type="button" id="zoomIn" aria-label="Zoom in">+</button></div>
                 <button class="close" type="button" title="close" aria-label="close scanner">&times;</button>
             </header>
@@ -806,6 +806,17 @@
     camDialog.querySelector('#zoomOut').addEventListener('click', () => { camZoom /= 1.25; applyZoom(); });
     camDialog.querySelector('#zoomIn').addEventListener('click', () => { camZoom *= 1.25; applyZoom(); });
     const stage = camDialog.querySelector('.camera-stage');
+    // The preview uses object-fit: contain. Keep the square guide inside
+    // the actual video, including when a phone rotates.
+    function fitGuide() {
+        const w = video.videoWidth, h = video.videoHeight;
+        if (!w || !h) return;
+        const scale = Math.min(stage.clientWidth / w, stage.clientHeight / h);
+        stage.style.setProperty('--guide-size', Math.floor(Math.min(w, h) * scale) + 'px');
+    }
+    video.addEventListener('resize', fitGuide);
+    if (window.ResizeObserver) new ResizeObserver(fitGuide).observe(stage);
+    window.addEventListener('resize', fitGuide);
     stage.addEventListener('wheel', e => {
         e.preventDefault();
         camZoom *= e.deltaY < 0 ? 1.15 : 1 / 1.15;
@@ -849,6 +860,9 @@
     }
     function decoderFailed(message) {
         qlog('scanner stopped ' + message);
+        // A worker can fail before getUserMedia or video.play settles.
+        // Invalidate that pending start so it cannot clear this error.
+        if (openingCamera) stopScanning();
         scanning = false;
         dropBurst();
         stopDecoder();
@@ -1014,7 +1028,11 @@
         qlog('scanner selected ' + scannerBackend.id);
         scannerChoice.hidden = true;
         stage.hidden = false;
-        if (scannerChange) scannerChange.hidden = false;
+        if (scannerChange) {
+            scannerChange.textContent = scannerBackend.transferLabel;
+            scannerChange.setAttribute('aria-label', scannerBackend.transferLabel + ', change barcode type');
+            scannerChange.hidden = false;
+        }
         cameraClose.focus();
         startCamera();
     }
@@ -1038,7 +1056,7 @@
                 camProgress.textContent = 'stream reset: ' + result.error;
                 return;
             }
-            decoderFailed(result.error);
+            decoderFailed(developerMode && result.detail ? result.detail : result.error);
             return;
         }
         /* the just-completed stream is still in view - ignore it (the
@@ -1260,6 +1278,7 @@
             return;
         }
         scanning = Boolean(scanWorker);
+        fitGuide();
         zoomControls.hidden = false;
         openingCamera = false;
         cameraButton.disabled = false;
@@ -1272,9 +1291,13 @@
             const sh = video.videoHeight / cropZoom;
             const sx = (video.videoWidth - sw) / 2;
             const sy = (video.videoHeight - sh) / 2;
-            const scale = Math.min(1, 1024 / sw);
-            canvas.width = Math.round(sw * scale);
-            canvas.height = Math.round(sh * scale);
+            // A width-only limit makes portrait bursts much larger than
+            // landscape bursts. Keep the whole frame and bound both axes.
+            const scale = Math.min(1, 1024 / (scannerBackend.id === 'jab' ? Math.max(sw, sh) : sw));
+            const width = Math.max(1, Math.round(sw * scale));
+            const height = Math.max(1, Math.round(sh * scale));
+            if (canvas.width !== width) canvas.width = width;
+            if (canvas.height !== height) canvas.height = height;
             ctx.drawImage(video, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
             const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
             storeFrame(img);
@@ -1348,6 +1371,21 @@
         camDialog.close();
         if (scannerChoice) scannerChoice.hidden = true;
     }
+
+    // Offer Receive once on phone-sized touch screens. A deep link,
+    // reload or return from a folder should leave the file browser alone.
+    function offerReceive() {
+        if (scannerButtons.length < 2 || !navigator.mediaDevices?.getUserMedia ||
+            !window.matchMedia('(pointer: coarse) and (hover: none) and (max-width: 600px), (pointer: coarse) and (hover: none) and (max-height: 500px)').matches) return;
+        try {
+            if (sessionStorage.getItem('serve.visited')) return;
+            sessionStorage.setItem('serve.visited', '1');
+        } catch { return; }
+        if (location.search || location.hash) return;
+        if (location.protocol !== 'file:' && location.pathname !== '/') return;
+        showChooser();
+    }
+    offerReceive();
     </script>
 </body>
 </html>

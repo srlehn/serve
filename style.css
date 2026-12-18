@@ -118,7 +118,7 @@ button:not(:disabled):hover { background: var(--hover); }
 dialog { border: 1px solid var(--border); border-radius: 4px; background: var(--page-bg); color: var(--page-fg); }
 dialog::backdrop { background: var(--backdrop); }
 .utility-dialog { width: min(460px, calc(100% - 24px)); max-height: calc(100% - 24px); padding: 12px; overflow: auto; }
-.utility-dialog header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 14px; }
+.utility-dialog header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: -12px -12px 10px 0; }
 .utility-dialog strong, .utility-dialog p { overflow-wrap: anywhere; min-width: 0; }
 .utility-dialog header button { flex: none; }
 .utility-dialog p { margin: 10px 0; }
@@ -150,7 +150,7 @@ dialog::backdrop { background: var(--backdrop); }
     align-items: center;
     gap: 8px;
     min-width: 0;
-    padding: 0 8px;
+    padding: 0 0 0 8px;
     background: var(--surface-bg);
 }
 .sender-header strong { flex: none; }
@@ -214,7 +214,32 @@ dialog::backdrop { background: var(--backdrop); }
 }
 .camera-header { min-height: 44px; }
 .camera-header strong { min-width: 0; overflow-wrap: anywhere; }
-.sender-header .close, .camera-header .close { margin-left: auto; flex: none; font-size: 24px; line-height: 1; padding: 0; width: 34px; min-height: 34px; }
+.utility-dialog header .close, .sender-header .close, .camera-header .close {
+    display: grid;
+    place-items: center;
+    align-self: flex-start;
+    flex: none;
+    margin-left: auto;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    font-size: 24px;
+    line-height: 1;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    outline-offset: -3px;
+}
+.camera-header:has(.scanner-change:not([hidden])) strong {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+}
+.scanner-change { white-space: nowrap; border: 0; }
+.scanner-change::after { content: ' ▾'; }
+.zoom-controls output { min-width: 4ch; text-align: center; font-variant-numeric: tabular-nums; }
 .zoom-controls { display: flex; align-items: center; gap: 4px; margin-left: auto; white-space: nowrap; }
 .zoom-controls button { padding: 0 8px; min-width: 32px; }
 .scanner-choice, .received-summary { grid-row: 2; align-self: center; justify-self: center; padding: 12px; max-width: 100%; text-align: center; overflow-wrap: anywhere; }
@@ -225,7 +250,7 @@ dialog::backdrop { background: var(--backdrop); }
 .scanner-choice-label { font-weight: 600; }
 .camera-stage { grid-row: 2; position: relative; min-height: 0; overflow: hidden; background: #000; touch-action: none; }
 .camera-stage video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
-.scan-guide { position: absolute; inset: 0; width: 100%; height: 100%; color: #fff; filter: drop-shadow(0 0 2px #000); pointer-events: none; }
+.scan-guide { position: absolute; inset: 0; margin: auto; width: var(--guide-size, 0px); height: var(--guide-size, 0px); color: #fff; filter: drop-shadow(0 0 2px #000); pointer-events: none; }
 .scan-guide path { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: square; vector-effect: non-scaling-stroke; }
 .camera-status { position: absolute; right: 8px; bottom: 8px; left: 8px; color: #fff; pointer-events: none; text-align: center; }
 .camera-status p { display: inline-block; margin: 0; padding: 4px 8px; background: #000b; overflow-wrap: anywhere; }
@@ -247,17 +272,17 @@ dialog::backdrop { background: var(--backdrop); }
     .file-name a, .file-name > span { min-height: 44px; display: grid; align-content: center; padding-block: 5px; }
     .qr-dialog[open] { grid-template-rows: 48px minmax(0, 1fr) auto; }
     .qr-caption-row { min-height: 44px; }
-    .sender-header, .camera-header { gap: 4px; padding-inline: 4px; }
+    .sender-header, .camera-header { gap: 4px; padding-inline: 4px 0; }
     .sender-header button { padding-inline: 6px; }
     .camera-header .scanner-change { padding-inline: 6px; }
-    .sender-header .close, .camera-header .close { width: 44px; min-height: 44px; padding: 0; }
+    .sender-header .close { height: 48px; }
     .zoom-controls button { min-width: 44px; }
 }
 @media (max-width: 360px) {
     .toolbar-actions .connect-label { display: none; }
     .camera-header strong { font-size: 12px; }
     .zoom-controls { gap: 2px; }
-    .zoom-controls button { min-width: 32px; }
+    .camera-header .scanner-change { padding-inline: 3px; }
 }
 
 /* On a wide viewport, the controls fit in the area beside the symbol. */
@@ -265,7 +290,7 @@ dialog::backdrop { background: var(--backdrop); }
     .qr-dialog[open] { grid-template-columns: minmax(0, 1fr) clamp(120px, 18vw, 200px); grid-template-rows: minmax(0, 1fr) auto; }
     .qr-stage { grid-column: 1; grid-row: 1 / 3; }
     .sender-header { grid-column: 2; grid-row: 1; flex-direction: column; align-items: stretch; justify-content: flex-start; padding: 8px; }
-    .sender-header .close { order: -1; align-self: flex-end; }
+    .sender-header .close { order: -1; align-self: flex-end; margin: -8px -8px 0 0; }
     .qr-caption { flex: 0 1 auto; white-space: normal; overflow-wrap: anywhere; }
     .qr-caption-row { grid-column: 2; grid-row: 2; align-items: stretch; flex-direction: column; padding: 8px; }
     .qr-status { white-space: normal; overflow-wrap: anywhere; }
