@@ -288,8 +288,8 @@ func TestDirectoryListingOffersArchiveDownloads(t *testing.T) {
 		`href="/.serve/archive?path=folder"`,
 		`id="action-icon-archive"`,
 		`class="file-action archive-download"`,
-		`pollArchiveStatus(token, name)`,
-		`alert(message + '; see the error report inside the archive')`,
+		`pollArchiveStatus(token, name, archiveNotice(link, name))`,
+		`notice.problem(message + '; see the error report inside the archive')`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("listing does not contain %q", want)
