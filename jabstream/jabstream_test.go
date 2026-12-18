@@ -167,7 +167,7 @@ func TestOptionsAreResolved(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Options{Plan: Plan{Colors: 8, Version: 20, ECC: 3}, ModulePx: 8, MarginModules: 2, FPS: 2, Redundancy: 2}
+	want := Options{Plan: Plan{Colors: 8, Version: 20, ECC: 3}, ModulePx: 8, MarginModules: 2, FPS: 5, Redundancy: 2}
 	if got := st.Options(); got != want {
 		t.Errorf("default options = %+v, want %+v", got, want)
 	}

@@ -52,7 +52,7 @@ defaults; opened by its URL it takes these query parameters, for example
 - `version` symbol size, `1` to `32` (default `20`); a lower version has fewer
   modules, which are larger at the same size on screen
 - `module` pixels per module, `1` to `16` (default `8`)
-- `fps` symbols per second, `0.1` to `60` (default `2`); symbols are rendered
+- `fps` symbols per second, `0.1` to `60` (default `5`); symbols are rendered
   on several CPU cores, and a rate beyond what the cores keep up with sends
   each symbol as soon as it is ready
 

@@ -102,7 +102,7 @@ type Options struct {
 	// MarginModules is the white quiet zone around the symbol, in
 	// modules per side; default 2.
 	MarginModules int
-	// FPS is frames per second for the motion stream; default 2.
+	// FPS is frames per second for the motion stream; default 5.
 	FPS float64
 
 	// Fountain selects rateless LT coding exactly as in qrstream:
@@ -123,7 +123,7 @@ func (o Options) withDefaults() (Options, error) {
 		o.MarginModules = 2
 	}
 	if o.FPS == 0 {
-		o.FPS = 2
+		o.FPS = 5
 	}
 	if o.Redundancy == 0 {
 		o.Redundancy = 2

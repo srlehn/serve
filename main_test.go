@@ -1521,11 +1521,11 @@ func TestJABSenderSettings(t *testing.T) {
 		size     int // side in pixels, 2 margin modules per side included
 		settings string
 	}{
-		{``, (97 + 4) * 8, `colors=8 ecc=3 version=20 module=8 fps=2`},
-		{`?ecc=&version=&module=&fps=`, (97 + 4) * 8, `colors=8 ecc=3 version=20 module=8 fps=2`},
-		{`?ecc=10`, (97 + 4) * 8, `colors=8 ecc=10 version=20 module=8 fps=2`},
-		{`?version=8`, (49 + 4) * 8, `colors=8 ecc=3 version=8 module=8 fps=2`},
-		{`?module=3`, (97 + 4) * 3, `colors=8 ecc=3 version=20 module=3 fps=2`},
+		{``, (97 + 4) * 8, `colors=8 ecc=3 version=20 module=8 fps=5`},
+		{`?ecc=&version=&module=&fps=`, (97 + 4) * 8, `colors=8 ecc=3 version=20 module=8 fps=5`},
+		{`?ecc=10`, (97 + 4) * 8, `colors=8 ecc=10 version=20 module=8 fps=5`},
+		{`?version=8`, (49 + 4) * 8, `colors=8 ecc=3 version=8 module=8 fps=5`},
+		{`?module=3`, (97 + 4) * 3, `colors=8 ecc=3 version=20 module=3 fps=5`},
 		{`?fps=0.5`, (97 + 4) * 8, `colors=8 ecc=3 version=20 module=8 fps=0.5`},
 		{`?colors=4&ecc=6&version=12&module=16&fps=10`, (65 + 4) * 16, `colors=4 ecc=6 version=12 module=16 fps=10`},
 	} {
