@@ -163,6 +163,23 @@ dialog::backdrop { background: var(--backdrop); }
 .qr-caption-row { min-height: 36px; }
 .qr-caption-row:not(:has(> :not([hidden]))) { display: none; }
 .qr-options { display: flex; align-items: center; gap: 6px; flex: none; margin-left: auto; }
+.color-picker-trigger { display: inline-flex; gap: 6px; align-items: center; }
+.color-picker-trigger::after { content: ''; border: 4px solid transparent; border-bottom: 0; border-top-color: currentColor; }
+.color-picker {
+    position: fixed;
+    inset: 0 auto auto 0;
+    margin: 0;
+    width: max-content;
+    min-width: 64px;
+    max-width: calc(100% - 8px);
+    max-height: calc(100% - 8px);
+    padding: 4px;
+    overflow: auto;
+}
+.color-picker::backdrop { background: transparent; }
+.color-picker-choices { display: grid; gap: 2px; }
+.color-picker-choices button[aria-pressed="true"] { border-color: var(--link); font-weight: 600; }
+
 .camera-shell { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; height: 100%; }
 /* Only the barcode chooser is a compact modal; the preview and
    received-file view still occupy the viewport. */

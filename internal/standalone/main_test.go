@@ -99,6 +99,7 @@ func TestStandalone(t *testing.T) {
 		`class="offline-send" type="button" data-transport-id="jab" data-module-px="1"`,
 		`id="closeSenderButton"`, `class="qr-stage"`, `id="senderFullscreen"`,
 		`id="developerMode"`, `id="jabOptions" hidden`, `class="camera-open"`,
+		`id="jabColorPicker" class="color-picker"`, `aria-haspopup="dialog"`,
 		`function fitFrame()`, `worker = offlineWorker(scannerBackend.id);`,
 		`stopOfflineSender();`, `frameReady();`,
 	} {

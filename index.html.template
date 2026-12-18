@@ -198,10 +198,15 @@
             <p class="qr-status" role="status" aria-live="polite" hidden></p>
             {{if or .Offline (gt (len .JABColors) 2)}}<div class="qr-options" id="jabOptions" hidden>
                 <label for="jabColors">JAB Code colors</label>
-                <select id="jabColors">{{range .JABColors}}<option value="{{.}}"{{if eq . 8}} selected{{end}}>{{.}}</option>{{end}}</select>
+                <button id="jabColors" class="color-picker-trigger" type="button" value="8" aria-label="JAB Code colors: 8" aria-haspopup="dialog" aria-controls="jabColorPicker" aria-expanded="false">8</button>
             </div>{{end}}
         </div>
     </dialog>
+    {{if or .Offline (gt (len .JABColors) 2)}}<dialog id="jabColorPicker" class="color-picker" aria-label="JAB Code colors">
+        <div class="color-picker-choices">{{range .JABColors}}
+            <button type="button" value="{{.}}" aria-pressed="{{if eq . 8}}true{{else}}false{{end}}">{{.}}</button>{{end}}
+        </div>
+    </dialog>{{end}}
     <dialog class="camera-dialog" aria-labelledby="camera-title">
         <div class="camera-shell">
             <header class="camera-header">
@@ -504,6 +509,74 @@
     const qrStatus = qrDialog.querySelector('.qr-status');
     const jabOptions = qrDialog.querySelector('#jabOptions');
     const jabColors = qrDialog.querySelector('#jabColors');
+    const colorPicker = document.querySelector('#jabColorPicker');
+    const colorChoices = colorPicker ? [...colorPicker.querySelectorAll('button')] : [];
+    function closeColorPicker() {
+        if (!colorPicker || !colorPicker.open) return;
+        colorPicker.close();
+        jabColors.setAttribute('aria-expanded', 'false');
+    }
+    function positionColorPicker() {
+        if (!colorPicker || !colorPicker.open) return;
+        const anchor = jabColors.getBoundingClientRect();
+        const popup = colorPicker.getBoundingClientRect();
+        const gap = 4;
+        const above = anchor.top - popup.height - gap;
+        const below = anchor.bottom + gap;
+        const y = above >= gap || anchor.top > window.innerHeight - anchor.bottom ? above : below;
+        colorPicker.style.left = Math.max(gap, Math.min(anchor.right - popup.width, window.innerWidth - popup.width - gap)) + 'px';
+        colorPicker.style.top = Math.max(gap, Math.min(y, window.innerHeight - popup.height - gap)) + 'px';
+    }
+    if (colorPicker) {
+        // A separate top-layer modal owns the entire dismissal gesture.
+        // The sender is inert while it is open, including its backdrop.
+        jabColors.addEventListener('click', () => {
+            if (colorPicker.open) return;
+            colorPicker.showModal();
+            jabColors.setAttribute('aria-expanded', 'true');
+            positionColorPicker();
+            const selected = colorChoices.find(choice => choice.value === jabColors.value);
+            if (selected) selected.focus();
+        });
+        colorPicker.addEventListener('cancel', e => {
+            e.preventDefault();
+            closeColorPicker();
+        });
+        colorPicker.addEventListener('click', e => {
+            if (e.target !== colorPicker) return;
+            const rect = colorPicker.getBoundingClientRect();
+            if (e.clientX < rect.left || e.clientX >= rect.right ||
+                e.clientY < rect.top || e.clientY >= rect.bottom) closeColorPicker();
+        });
+        for (const choice of colorChoices) {
+            choice.addEventListener('click', () => {
+                const changed = choice.value !== jabColors.value;
+                if (changed) {
+                    jabColors.value = choice.value;
+                    jabColors.textContent = choice.value;
+                    jabColors.setAttribute('aria-label', 'JAB Code colors: ' + choice.value);
+                    for (const option of colorChoices) option.setAttribute('aria-pressed', String(option === choice));
+                }
+                closeColorPicker();
+                // Both the HTTP and standalone sender already use this event.
+                if (changed) jabColors.dispatchEvent(new Event('change'));
+            });
+        }
+        colorPicker.addEventListener('keydown', e => {
+            const index = colorChoices.indexOf(document.activeElement);
+            let next;
+            switch (e.key) {
+            case 'ArrowDown': next = (index + 1) % colorChoices.length; break;
+            case 'ArrowUp': next = index < 0 ? colorChoices.length - 1 : (index + colorChoices.length - 1) % colorChoices.length; break;
+            case 'Home': next = 0; break;
+            case 'End': next = colorChoices.length - 1; break;
+            default: return;
+            }
+            e.preventDefault();
+            colorChoices[next].focus();
+        });
+        window.addEventListener('resize', positionColorPicker);
+    }
     const senderFullscreen = document.querySelector('#senderFullscreen');
     const senderStage = qrDialog.querySelector('.qr-stage');
     const fullScreenRoot = document.documentElement;
@@ -653,10 +726,14 @@
         next.src = barcodeURL(link);
     }
     {{end}}
-    /* click on the backdrop (the dialog element itself) closes; Esc is built in */
-    qrDialog.addEventListener('click', e => { if (e.target === qrDialog) closeSender(); });
+    // Ordinary sender backdrop clicks still dismiss it, unless a
+    // separate color picker owns the interaction.
+    qrDialog.addEventListener('click', e => {
+        if (e.target === qrDialog && !(colorPicker && colorPicker.open)) closeSender();
+    });
     /* swap in a blank image on close so the browser aborts the stream */
     function closeSender() {
+        closeColorPicker();
         {{if .Offline}}stopOfflineSender();{{end}}
         stopQrPreparing();
         activeBarcodeLink = null;

@@ -857,7 +857,7 @@ func TestUploadPageUsesControlledSubmission(t *testing.T) {
 		}
 	}
 	if len(jabstream.SupportedColors()) > 2 {
-		for _, want := range []string{`id="jabOptions"`, `id="jabColors"`, `JAB Code colors`} {
+		for _, want := range []string{`id="jabOptions"`, `id="jabColors"`, `JAB Code colors`, `id="jabColorPicker" class="color-picker"`, `aria-haspopup="dialog"`} {
 			if !strings.Contains(body, want) {
 				t.Errorf("high-color page does not contain %q", want)
 			}
