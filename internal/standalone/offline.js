@@ -116,13 +116,14 @@ async function startOfflineSender(file, button) {
             } catch (err) { fail(err.message); }
         };
         worker.postMessage({type: 'prepare', backend, name: file.name, buffer,
-            colors: developerMode ? Number(jabColors.value) : 8}, [buffer]);
+            colors: developerMode ? Number(jabColors.value) : 8,
+            ecc: developerMode ? Number(jabECC.value) : 0}, [buffer]);
     } catch (err) { fail(err.message); }
 }
 for (const button of sendButtons) button.addEventListener('click', () => {
     if (localFile.files.length) startOfflineSender(localFile.files[0], button);
 });
-jabColors.addEventListener('change', () => {
+for (const control of [jabColors, jabECC]) control.addEventListener('change', () => {
     if (qrDialog.open && activeFile && activeBarcodeLink.dataset.transportId === 'jab') {
         startOfflineSender(activeFile, activeBarcodeLink);
     }

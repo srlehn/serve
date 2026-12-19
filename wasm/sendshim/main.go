@@ -40,7 +40,7 @@ func prepare(_ js.Value, args []js.Value) any {
 		}
 		frames = s.Frames()
 	case "jab":
-		s, err := jabstream.Encode(args[1].String(), data, &jabstream.Options{Fountain: true, Redundancy: redundancy, ModulePx: 1, Plan: jabstream.Plan{Colors: args[3].Int()}})
+		s, err := jabstream.Encode(args[1].String(), data, &jabstream.Options{Fountain: true, Redundancy: redundancy, ModulePx: 1, Plan: jabstream.Plan{Colors: args[3].Int(), ECC: args[4].Int()}})
 		if err != nil {
 			return err.Error()
 		}

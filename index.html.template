@@ -213,6 +213,8 @@
             {{if .JABColors}}<div class="qr-options" id="jabOptions" hidden>
                 {{if or .Offline (gt (len .JABColors) 2)}}<label for="jabColors">JAB Code colors</label>
                 <button id="jabColors" class="color-picker-trigger" type="button" value="8" aria-label="JAB Code colors: 8" aria-haspopup="dialog" aria-controls="jabColorPicker" aria-expanded="false">8</button>{{end}}
+                <label for="jabECC">ECC</label>
+                <select id="jabECC"><option value="">default</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option></select>
                 <label for="jabFPS">Symbols/s</label>
                 <input id="jabFPS" type="number" min="1" max="60" step="1" placeholder="{{if .DecoderDiag}}auto{{else}}5{{end}}" inputmode="decimal">
             </div>{{end}}
@@ -527,6 +529,7 @@
     const jabOptions = qrDialog.querySelector('#jabOptions');
     const jabColors = qrDialog.querySelector('#jabColors');
     const jabFPS = qrDialog.querySelector('#jabFPS');
+    const jabECC = qrDialog.querySelector('#jabECC');
     // An empty or out-of-range entry keeps the sender's default rate. The
     // field steps by whole numbers, but a typed rate down to the sender's
     // 0.1 counts too, so its step and min validity are not consulted.
@@ -691,6 +694,7 @@
         const target = new URL(link.href, location.href);
         if (developerMode && link.dataset.transportId === 'jab') {
             if (jabColors) target.searchParams.set('colors', jabColors.value);
+            if (jabECC && jabECC.value) target.searchParams.set('ecc', jabECC.value);
             if (jabRate()) target.searchParams.set('fps', String(jabRate()));
         }
         return target.href;
@@ -730,6 +734,7 @@
         qrPollTimer = setInterval(frameReady, 120);
     }
     if (jabColors) jabColors.addEventListener('change', restartJABStream);
+    if (jabECC) jabECC.addEventListener('change', restartJABStream);
     if (jabFPS) jabFPS.addEventListener('change', () => { if (!jabFPS.validity.badInput && (!jabFPS.value || jabRate())) restartJABStream(); });
     /* a load event (one per replaced frame) is the fast path; the poll
        above is the fallback for browsers that render the multipart

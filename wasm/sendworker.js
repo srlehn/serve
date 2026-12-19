@@ -8,7 +8,7 @@ onmessage = async e => {
     try {
         await ready;
         if (e.data.type === 'prepare') {
-            const err = servePrepare(e.data.backend, e.data.name, new Uint8Array(e.data.buffer), e.data.colors);
+            const err = servePrepare(e.data.backend, e.data.name, new Uint8Array(e.data.buffer), e.data.colors, e.data.ecc);
             if (err) throw new Error(err);
             postMessage({ready: true});
         } else {
