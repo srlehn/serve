@@ -4,9 +4,9 @@ import (
 	"github.com/srlehn/serve/internal/barcodestream"
 )
 
-// Progress reports collection state after a frame was added. In
-// sequential mode Have counts the frames held of Total; in fountain
-// mode it counts the source blocks recovered of Total.
+// Progress reports collection state after a frame was added: Have of
+// the message's Total parts are held, or in fountain mode as many coded
+// parts, counted up to each source block's size.
 type Progress = barcodestream.Progress
 
 // Limits bounds what a Collector holds: frame bytes across all streams
@@ -16,9 +16,11 @@ type Progress = barcodestream.Progress
 // window, which the collector bounds at the 8 MiB the sender uses.
 type Limits = barcodestream.Limits
 
-// Collector reassembles files from sealed frames supplied in any order;
-// duplicates, as a repeating loop produces, are free. It is safe for
-// concurrent use.
+// Collector reassembles files from sealed frames supplied in any order
+// and of any symbol plan, so a transfer goes on when the sender changes
+// colors or error correction; duplicates, as a repeating loop or a
+// camera reading one symbol several times produce, are free. It is safe
+// for concurrent use.
 type Collector struct {
 	core *barcodestream.Collector
 }
@@ -40,8 +42,8 @@ func (c *Collector) AddBytes(sealed []byte) (Progress, error) {
 	return c.core.AddBytes(frame)
 }
 
-// Missing lists the frame indices still needed for a sequential stream.
-// A fountain stream needs no particular frame, so it returns nil.
+// Missing lists the part indices still needed for a sequential stream.
+// A fountain stream needs no particular part, so it returns nil.
 func (c *Collector) Missing(fileID uint32) []int {
 	return c.core.Missing(fileID)
 }

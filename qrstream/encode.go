@@ -16,14 +16,14 @@ type Options struct {
 	ModulePx int     // rendered pixels per module; default 8
 	FPS      float64 // frames per second for the motion stream; default 2
 
-	// Fountain selects rateless fountain coding (FORMAT.md, flags bit 0):
-	// frames are random XOR combinations of the source blocks, so any
-	// sufficiently large subset reconstructs the file - a receiver
-	// that misses a frame never waits a full loop for it.
+	// Fountain selects fountain coding (FORMAT.md, flags bit 0): frames
+	// carry coded parts, of which any slightly more than the message's
+	// parts reconstruct the file - a receiver that misses a frame never
+	// waits a full loop for it.
 	Fountain bool
-	// Redundancy is the loop length as a multiple of the source-block
-	// count in fountain mode; default 2 (the factor txqr validated on
-	// real cameras).
+	// Redundancy is the coded parts of one loop as a multiple of the
+	// message's parts in fountain mode; default 2 (the factor txqr
+	// validated on real cameras).
 	Redundancy float64
 }
 
@@ -52,8 +52,8 @@ func (o Options) withDefaults() (Options, error) {
 	if o.FPS <= 0 || math.IsNaN(o.FPS) || math.IsInf(o.FPS, 0) || o.FPS > 1000 {
 		return Options{}, fmt.Errorf("qrstream: frame rate must be finite and in (0,1000], got %g", o.FPS)
 	}
-	if o.Redundancy < 1 || math.IsNaN(o.Redundancy) || math.IsInf(o.Redundancy, 0) {
-		return Options{}, fmt.Errorf("qrstream: redundancy must be finite and at least 1, got %g", o.Redundancy)
+	if o.Redundancy < 1 || math.IsNaN(o.Redundancy) {
+		return Options{}, fmt.Errorf("qrstream: redundancy must be at least 1, got %g", o.Redundancy)
 	}
 	return o, nil
 }
@@ -82,21 +82,24 @@ func Encode(name string, data []byte, options *Options) (*Stream, error) {
 	if configured.Fountain {
 		streamOptions = append(streamOptions, barcodestream.WithFountain(configured.Redundancy))
 	}
-	core, err := barcodestream.Encode(
-		name,
-		data,
-		Capacity(configured.Version, configured.Level),
-		streamOptions...,
-	)
+	if _, err := barcodestream.PartsPerFrame(Capacity(configured.Version, configured.Level)); err != nil {
+		return nil, err
+	}
+	core, err := barcodestream.Encode(name, data, streamOptions...)
 	if err != nil {
 		return nil, err
 	}
 	return &Stream{core: core, opt: configured}, nil
 }
 
+func (s *Stream) capacity() int {
+	return Capacity(s.opt.Version, s.opt.Level)
+}
+
 // NumFrames returns the number of QR symbols in one loop iteration.
 func (s *Stream) NumFrames() int {
-	return s.core.NumFrames()
+	n, _ := s.core.NumFrames(s.capacity())
+	return n
 }
 
 // FileID identifies this stream; the decoder uses it to group frames
@@ -107,5 +110,11 @@ func (s *Stream) FileID() uint32 {
 
 // FrameBytes yields the raw symbol content of each frame in loop order.
 func (s *Stream) FrameBytes() iter.Seq[[]byte] {
-	return s.core.FrameBytes()
+	return func(yield func([]byte) bool) {
+		for _, raw := range s.core.Frames(s.capacity(), 0) {
+			if !yield(raw) {
+				return
+			}
+		}
+	}
 }

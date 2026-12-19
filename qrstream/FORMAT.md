@@ -1,142 +1,166 @@
-# qrstream wire format, version 3
+# qrstream wire format, version 4
 
 Normative description; enough to write an independent implementation.
+The same frames travel in QR symbols (`/qr/`) and, sealed, in JAB Code
+symbols (`/jab/`).
 
 ## Symbol
 
-Each frame is one QR symbol (ISO/IEC 18004), any version 1-40, any EC
-level. All frames of a stream use the same version and EC level (keeps
-finder-pattern geometry static for a scanning camera). The frame bytes
-are carried in 8-bit byte mode; the symbol is filled to its exact
-byte-mode data capacity except for the final frame, which may be
-shorter. Standard 4-module quiet zone.
+Each frame is one QR symbol (ISO/IEC 18004) whose byte-mode data
+capacity holds the 14-byte header and at least one 8-byte part:
+version 2 or above at level M, for instance. All frames of a stream
+use the same version and EC level (keeps finder-pattern geometry
+static for a scanning camera). The frame bytes are carried in 8-bit
+byte mode. A frame carries as many whole parts as the symbol holds,
+so less than one part of its capacity goes unused; the last frame of
+a loop may carry fewer. Standard 4-module quiet zone.
 
 ## Frame
 
 ```text
 offset length field
 0      2      magic: 0x71 0x53 ("qS")
-2      1      high nibble: format version = 3
+2      1      high nibble: format version = 4
               low nibble: flags
 3      4      fileID, big endian: CRC-32C (Castagnoli) of the
               complete payload (the possibly-compressed container)
-7      2      seq, big endian: 0-based frame index
-9      2      total, big endian: frame count; 0 is invalid
-11     ...    payload chunk: payload[seq*per : (seq+1)*per] where
-              per = capacity(version, level) - 11
+7      4      part, big endian: index of the frame's first part
+11     3      K, big endian: the message's part count; 0 is invalid
+14     8*n    n >= 1 parts of 8 bytes: parts part, part+1, ...,
+              part+n-1
 ```
 
 Flags:
 
-- Bit 0 enables fountain mode, where seq/total are reinterpreted as
-  block seed and source-block count. See "Fountain mode".
+- Bit 0 enables fountain mode, where parts are coded parts. See
+  "Fountain mode".
 - Bit 1 stores the container without compression.
 - Bits 2-3 are reserved and must be zero.
 
 A decoder must reject frames whose magic or format version differ,
-and treat fileID as the stream key: frames with different fileIDs
-belong to different streams; frames with the same fileID but
-conflicting total or flags are corrupt.
+whose reserved flags are set, whose length after the header is not a
+positive multiple of 8, or whose parts pass index 2^32 - 1, and in
+sequential mode index K - 1. fileID is the stream key: frames with
+different fileIDs belong to different streams; frames with the same
+fileID but conflicting K or flags are corrupt.
+
+Parts do not depend on the symbol: a frame of any version, level or
+JAB plan carries the same part under the same index. A sender may so
+change its symbol plan mid-stream and go on with the parts after the
+last it sent, and the receiver keeps what it holds.
 
 ## Container
 
-The payload, after concatenating chunks in seq order and verifying
-CRC-32C(payload) == fileID, is:
-
-```text
-zstd(container)          if flags bit 1 clear
-container                if flags bit 1 set
-```
-
-with
-
 ```text
 container = uvarint(len(name)) ‖ name ‖ file bytes
+payload   = zstd(container)    if flags bit 1 clear
+            container          if flags bit 1 set
+message   = uvarint(len(payload)) ‖ payload ‖ zero padding
 ```
 
 `uvarint` is Go's `encoding/binary` unsigned varint. `name` is the
 file name as UTF-8, no path. `zstd()` is a single zstd frame (RFC
-8878) at the encoder's highest compression level, without the
-optional frame checksum - whole-file integrity is the fileID. Its
-window is at most 8 MiB; a receiver may reject a frame that declares
-a larger one, which bounds its decompression memory independently of
-the sender. The
-encoder sets the store flag when compression does not shrink the
-container ("store if bigger").
+8878) without the optional frame checksum: whole-file integrity is
+the fileID. Its window is at most 8 MiB; a receiver may reject a frame
+that declares a larger one, which bounds its decompression memory
+independently of the sender. The encoder sets the store flag when
+compression does not shrink the container ("store if bigger").
 
-End of stream: there is no terminator frame; `total` in every frame is
-the end signal. Collection is complete when all seq 0..total-1 are
-held (sequential mode) or all source blocks are recovered (fountain
-mode). Whole-file integrity is the fileID check; per-frame integrity
-is the QR symbol's own Reed-Solomon coding (a frame either decodes
-correctly or not at all).
+The message is padded to K parts of 8 bytes, K the smallest count
+that holds it, so it carries the payload's length. Message part i is
+`message[8i : 8i+8]`. K is at most 2^24 - 1. A receiver verifies
+CRC-32C(payload) == fileID once it holds the message.
+
+End of stream: there is no terminator frame; K in every frame is the
+end signal. Collection is complete when all K message parts are held
+(sequential mode) or all source blocks are solved (fountain mode).
+Per-frame integrity is the symbol's own Reed-Solomon coding: a frame
+either decodes correctly or not at all.
 
 Determinism: no timestamps or randomness anywhere; identical
 name+data+options produce identical frames and fileID.
 
-## Fountain mode (flags bit 0)
+## Sequential mode (flags bit 0 clear)
 
-Rateless random linear coding over GF(2): every frame is the XOR of a
-seed-determined subset of K fixed source blocks, so a receiver
-reconstructs from *any* frame subset that spans the K blocks, which
-takes barely more than K frames - no specific frame is ever "the
-missing one".
+Part i is message part i, for i < K.
 
-Frame reinterpretation: `seq` carries the **block seed**, `total`
-carries **K**, the source-block count. The `seq < total` rule of
-sequential mode does not apply; seeds are arbitrary uint16 values and
-duplicates are free. Every chunk has exactly `per` bytes (frames
-always fill the symbol).
+## Fountain mode (flags bit 0 set)
 
-Message construction: because the padding to whole blocks is not
-recoverable from K alone, the payload carries its own length:
+Parts are coded parts of a Raptor-style code over GF(2), in the
+manner of RFC 5053: any set of barely more than K coded parts rebuilds
+the message, so no specific frame is ever "the missing one". Part
+indices run from 0 to 2^32 - 1, and every index names a different
+coded part.
 
-```text
-message = uvarint(len(payload)) ‖ payload ‖ zero padding to K*per
-```
+All arithmetic is on unsigned 64-bit integers, wrapping. SplitMix64
+with a state s: each output adds 0x9e3779b97f4a7c15 to s, then takes
+z = s, z = (z ^ z>>30) * 0xbf58476d1ce4e5b9,
+z = (z ^ z>>27) * 0x94d049bb133111eb, and returns z ^ z>>31.
 
-K is the smallest count such that `K*per >= len(uvarint ‖ payload)`.
-The K source blocks are `message[i*per : (i+1)*per]`. `fileID` remains
-CRC-32C of the (unpadded) payload.
+### Source blocks
 
-Groups: the K source blocks are split into `G = ceil(K / 4096)`
-groups, and each frame mixes blocks of one group only, so that a
-receiver solves at most 4096 blocks together. The frame with seed s
-belongs to group `g = s mod G`, which holds the blocks
-`[floor(K*g/G), floor(K*(g+1)/G))`; let n be their count and lo the
-first.
+The K message parts are split into `Z = ceil(K / 32768)` source blocks;
+block b holds the parts `[floor(K*b/Z), floor(K*(b+1)/Z))`.
 
-Block composition for a seed, in unsigned 64-bit integer arithmetic
-that wraps:
+Stream part n belongs to block `(n mod Z + h(r) mod Z) mod Z`, where
+`r = floor(n / Z)` and h(r) is the first SplitMix64 output from state
+r, and is that block's coded part with index e = r. Each run of Z
+parts so holds one coded part of every block, and the hash rotates the
+runs, so that a receiver reading symbols at a steady interval still
+feeds every block.
 
-1. Let `bitlen(n)` be the number of bits of n, and
-   `w = max(1, min(2*bitlen(n), floor(n/2)))`. Each block is
-   included with probability w/n, which is close to 3 ln n / n.
-1. Start a SplitMix64 generator with state = seed. Each output adds
-   0x9e3779b97f4a7c15 to the state, then takes z = state,
-   z = (z ^ z>>30) * 0xbf58476d1ce4e5b9,
-   z = (z ^ z>>27) * 0x94d049bb133111eb, and returns z ^ z>>31.
-1. For i = 0, 1, ..., n-1 in order, draw one output r; block lo+i is
-   selected if `r mod n < w`.
-1. If no block was selected, repeat the previous step with the same
-   generator, which goes on from where it stopped.
-1. The chunk is the XOR of the selected source blocks.
+### Code of one block
 
-`internal/barcodestream/fountain.go` is the reference implementation.
-The receiver solves each group's frames by Gaussian elimination over
-GF(2); the file is complete once every group is solved.
+For a block of k source parts:
 
-The encoder emits one loop of ceil(K * redundancy) frames with seeds
-0,1,2,… (redundancy 2 by default, the factor txqr validated on real
-cameras); this is an encoder choice, not part of the format - a
-decoder accepts any seeds in any order. A live stream need not repeat a
-short loop: serve's goes on through all 65536 seeds, so that a frame
-which a camera cannot read does not come back in every pass.
-Determinism is preserved: the seed fully determines each frame.
+1. X is the smallest integer x >= 1 with x(x-1) >= 2k.
+1. S is the smallest prime >= ceil(k/100) + X.
+1. H is the smallest integer h >= 1 with binomial(h, ceil(h/2)) >=
+   k + S.
+1. L = k + S + H, and L' is the smallest prime >= L.
+
+The L intermediate parts C[0..L-1] are:
+
+1. C[i] = source part i, for i < k.
+1. LDPC parts C[k..k+S-1], zero to start. For each i < k, with
+   `a = 1 + floor(i/S) mod (S-1)` and `b = i mod S`, XOR C[i] into
+   C[k+b], C[k+(b+a) mod S] and C[k+(b+2a) mod S].
+1. Half-weight parts C[k+S..L-1]. Let g_0, g_1, ... be the values
+   `m ^ floor(m/2)` for m = 0, 1, 2, ... that have exactly ceil(H/2)
+   bits set, in order. C[k+S+h] is the XOR of the C[j], j < k+S,
+   whose g_j has bit h set.
+
+The coded part with index e of block z is the XOR of the intermediate
+parts at the columns this draws, from SplitMix64 started at state
+`z<<32 | e`:
+
+1. v = (first output) >> 44. The degree d is 1, 2, 3, 4, 10, 11 or 40
+   for the first of the bounds 10241, 491582, 712794, 831695, 948446,
+   1032189, 2^20 that v is below.
+1. a = 1 + (second output) mod (L'-1); b = (third output) mod L'.
+1. While b >= L: b = (b+a) mod L'. Column b is the first.
+1. min(d, L) - 1 times: b = (b+a) mod L', then while b >= L:
+   b = (b+a) mod L'; column b is the next.
+
+The columns are distinct. A receiver solves a block from its coded
+parts and the LDPC and half-weight relations, L unknowns over GF(2),
+with any method; inactivation decoding takes time close to linear in
+k. `internal/barcodestream/raptor.go` is the reference implementation.
+
+### Loops
+
+The sender's loop is a choice of the encoder, not part of the format:
+a decoder accepts any part indices in any order. serve's live streams
+send all 2^32 part indices before one repeats. A finite loop, such as
+an animated GIF, holds ceil(K * redundancy) parts from index 0
+(redundancy 2 by default, the factor txqr validated on real cameras),
+extended until its parts solve every block, so that a receiver that
+holds the whole loop always rebuilds the file.
 
 ## Defaults and rationale
 
 Default symbol: version 25, EC level Q (715 data bytes, 25%
-correction). Camera robustness degrades sharply above ~v30 because
-pixels per module shrink. Header overhead is 11 bytes/frame ≈ 1.5% at
-v25-Q.
+correction), so a frame carries 87 parts in 710 bytes. Camera
+robustness degrades sharply above ~v30 because pixels per module
+shrink. Parts are 8 bytes so that what a symbol of any plan cannot
+use stays below one part, and a part is small next to the header.

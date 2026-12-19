@@ -10,6 +10,7 @@ import (
 	"image"
 	"image/png"
 	"iter"
+	"math"
 	"syscall/js"
 
 	"github.com/srlehn/serve/jabstream"
@@ -28,8 +29,9 @@ func prepare(_ js.Value, args []js.Value) any {
 	frames = nil
 	data := make([]byte, args[2].Get("byteLength").Int())
 	js.CopyBytesToGo(data, args[2])
-	// The HTTP sender also loops through all uint16 fountain seeds.
-	const redundancy = 65536
+	// Like the HTTP sender, send all 2^32 part indices before one
+	// repeats.
+	const redundancy = math.MaxFloat64
 	switch args[0].String() {
 	case "qr":
 		s, err := qrstream.Encode(args[1].String(), data, &qrstream.Options{Fountain: true, Redundancy: redundancy, ModulePx: 1})

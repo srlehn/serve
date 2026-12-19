@@ -105,12 +105,12 @@ type Options struct {
 	// FPS is frames per second for the motion stream; default 5.
 	FPS float64
 
-	// Fountain selects rateless fountain coding exactly as in qrstream:
-	// frames are random XOR combinations of the source blocks, so any
-	// sufficiently large subset reconstructs the file.
+	// Fountain selects fountain coding exactly as in qrstream: frames
+	// carry coded parts, of which any slightly more than the message's
+	// parts reconstruct the file.
 	Fountain bool
-	// Redundancy is the loop length as a multiple of the source-block
-	// count in fountain mode; default 2.
+	// Redundancy is the coded parts of one loop as a multiple of the
+	// message's parts in fountain mode; default 2.
 	Redundancy float64
 }
 
@@ -137,18 +137,21 @@ func (o Options) withDefaults() (Options, error) {
 	if o.FPS <= 0 || math.IsNaN(o.FPS) || math.IsInf(o.FPS, 0) || o.FPS > 1000 {
 		return Options{}, fmt.Errorf(`jabstream: frame rate must be finite and in (0,1000], got %g`, o.FPS)
 	}
-	if o.Redundancy < 1 || math.IsNaN(o.Redundancy) || math.IsInf(o.Redundancy, 0) {
-		return Options{}, fmt.Errorf(`jabstream: redundancy must be finite and at least 1, got %g`, o.Redundancy)
+	if o.Redundancy < 1 || math.IsNaN(o.Redundancy) {
+		return Options{}, fmt.Errorf(`jabstream: redundancy must be at least 1, got %g`, o.Redundancy)
 	}
 	return o, nil
 }
 
-// Stream is an encoded file: a fixed sequence of JAB Code frames
-// meant to be displayed in a repeating loop.
+// Stream is an encoded file framed for one symbol plan: a loop of JAB
+// Code frames. Streams of one file for different plans carry parts of
+// the same message, so a receiver keeps its progress when a sender
+// changes plan and goes on with the parts after the last it sent.
 type Stream struct {
 	core *barcodestream.Stream
 	plan *jabenc.OpaquePlan
 	opt  Options
+	per  int // parts per frame
 }
 
 // Encode prepares name and data as a JAB Code frame sequence. The
@@ -173,11 +176,15 @@ func Encode(name string, data []byte, options *Options) (*Stream, error) {
 	if configured.Fountain {
 		streamOptions = append(streamOptions, barcodestream.WithFountain(configured.Redundancy))
 	}
-	core, err := barcodestream.Encode(name, data, plan.Capacity()-receive.SealLen, streamOptions...)
+	per, err := barcodestream.PartsPerFrame(plan.Capacity() - receive.SealLen)
 	if err != nil {
 		return nil, err
 	}
-	return &Stream{core: core, plan: plan, opt: configured}, nil
+	core, err := barcodestream.Encode(name, data, streamOptions...)
+	if err != nil {
+		return nil, err
+	}
+	return &Stream{core: core, plan: plan, opt: configured, per: per}, nil
 }
 
 // Options returns the settings the stream was encoded with, every
@@ -188,7 +195,13 @@ func (s *Stream) Options() Options {
 
 // NumFrames returns the number of JAB symbols in one loop iteration.
 func (s *Stream) NumFrames() int {
-	return s.core.NumFrames()
+	n, _ := s.core.NumFrames(s.plan.Capacity() - receive.SealLen)
+	return n
+}
+
+// PartsPerFrame returns the message or coded parts one frame carries.
+func (s *Stream) PartsPerFrame() int {
+	return s.per
 }
 
 // FileID identifies this stream; the decoder uses it to group frames
@@ -201,23 +214,24 @@ func (s *Stream) FileID() uint32 {
 // order: the raw qS frame followed by its envelope checksum. Every
 // yielded slice is freshly allocated, so callers may retain them.
 func (s *Stream) FrameBytes() iter.Seq[[]byte] {
-	return s.FrameBytesFrom(0)
-}
-
-// FrameBytesFrom yields one loop like FrameBytes, starting at the
-// frame whose seq is first, modulo the loop length.
-func (s *Stream) FrameBytesFrom(first int) iter.Seq[[]byte] {
 	return func(yield func([]byte) bool) {
-		for raw := range s.core.FrameBytesFrom(first) {
-			if !yield(receive.Seal(raw)) {
+		for _, sealed := range s.FrameBytesFrom(0) {
+			if !yield(sealed) {
 				return
 			}
 		}
 	}
 }
 
-// BlockLen returns the payload bytes each frame carries, in fountain
-// mode one coded block.
-func (s *Stream) BlockLen() int {
-	return s.core.BlockLen()
+// FrameBytesFrom yields one loop like FrameBytes, each frame with the
+// index of its first part, starting at the part first, modulo the
+// loop's parts.
+func (s *Stream) FrameBytesFrom(first uint64) iter.Seq2[uint64, []byte] {
+	return func(yield func(uint64, []byte) bool) {
+		for part, raw := range s.core.Frames(s.plan.Capacity()-receive.SealLen, first) {
+			if !yield(part, receive.Seal(raw)) {
+				return
+			}
+		}
+	}
 }

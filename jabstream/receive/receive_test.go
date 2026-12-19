@@ -17,12 +17,12 @@ const frameCapacity = 84
 // sender does, without a JAB symbol around them.
 func sealedStream(t *testing.T, name string, data []byte, options ...barcodestream.Option) (uint32, [][]byte) {
 	t.Helper()
-	st, err := barcodestream.Encode(name, data, frameCapacity-SealLen, options...)
+	st, err := barcodestream.Encode(name, data, options...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var frames [][]byte
-	for raw := range st.FrameBytes() {
+	for _, raw := range st.Frames(frameCapacity-SealLen, 0) {
 		frames = append(frames, Seal(raw))
 	}
 	return st.FileID(), frames
@@ -93,13 +93,17 @@ func TestOpenFrameTruncationAndCorruption(t *testing.T) {
 	}
 }
 
+// FrameSeq names a frame by its first part, so consecutive frames
+// advance by the parts each carries.
 func TestFrameSeqNumbersTheStream(t *testing.T) {
 	for _, options := range [][]barcodestream.Option{nil, {barcodestream.WithFountain(3)}} {
 		_, frames := sealedStream(t, `f.bin`, noise(300), options...)
-		for i, sealed := range frames {
-			if got, ok := FrameSeq(sealed); !ok || int(got) != i {
-				t.Fatalf("fountain=%t: FrameSeq = %d/%t, want %d/true", options != nil, got, ok, i)
+		var want uint32
+		for _, sealed := range frames {
+			if got, ok := FrameSeq(sealed); !ok || got != want {
+				t.Fatalf("fountain=%t: FrameSeq = %d/%t, want %d/true", options != nil, got, ok, want)
 			}
+			want += uint32(barcodestream.FrameParts(sealed[:len(sealed)-SealLen]))
 		}
 	}
 }

@@ -3,9 +3,9 @@
 Serve a file as a looping video stream of QR codes; decode it back from
 GIFs, photos, or video stills. Pure Go - no cgo, no external tools.
 
-- file → zstd-compressed container (filename inside) → chunks that
-  exactly fill the QR symbol's byte-mode capacity → frames with an
-  11-byte binary header (`fileID`, `seq`, `total`)
+- file → zstd-compressed container (filename inside) → 8-byte parts,
+  as many as fill the QR symbol's byte-mode capacity → frames with a
+  14-byte binary header (`fileID`, first part, part count)
 - decoder collects frames in any order, duplicates are free, progress
   and missing-frame reporting included, CRC-32C-verified reassembly
 - robust symbol extraction: binarizer ladder + multi-triple

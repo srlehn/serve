@@ -6,6 +6,8 @@ import (
 	"math"
 	"math/rand"
 	"testing"
+
+	"github.com/srlehn/serve/internal/barcodestream"
 )
 
 // collectFrames drains the FrameBytes iterator; the shuffled-order
@@ -70,8 +72,9 @@ func TestRoundTripUnicodeNameAndTinyFile(t *testing.T) {
 	roundTripBytes(t, "café-文件.txt", []byte("x"), &Options{Version: 5, Level: H})
 }
 
+// the smallest symbol that holds a part
 func TestRoundTripEmptyFile(t *testing.T) {
-	roundTripBytes(t, "empty", nil, &Options{Version: 1, Level: L})
+	roundTripBytes(t, "empty", nil, &Options{Version: 2, Level: M})
 }
 
 func TestDefaultOptionsUseQLevel(t *testing.T) {
@@ -144,8 +147,8 @@ func TestFramesFillCapacity(t *testing.T) {
 	want := Capacity(opt.Version, opt.Level)
 	raws := collectFrames(st)
 	for i, raw := range raws[:len(raws)-1] {
-		if len(raw) != want {
-			t.Errorf("frame %d: %d bytes, want full capacity %d", i, len(raw), want)
+		if len(raw) > want || want-len(raw) >= barcodestream.PartLen {
+			t.Errorf("frame %d: %d bytes, want within a part of the capacity %d", i, len(raw), want)
 		}
 	}
 }
@@ -188,9 +191,9 @@ func TestFountainRoundTripWithLoss(t *testing.T) {
 		t.Fatalf("loop has %d frames, want %d", len(raws), st.NumFrames())
 	}
 	want := Capacity(15, M)
-	for i, raw := range raws {
-		if len(raw) != want {
-			t.Fatalf("fountain frame %d: %d bytes, want full capacity %d", i, len(raw), want)
+	for i, raw := range raws[:len(raws)-1] {
+		if len(raw) > want || want-len(raw) >= barcodestream.PartLen {
+			t.Fatalf("fountain frame %d: %d bytes, want within a part of the capacity %d", i, len(raw), want)
 		}
 	}
 	// drop 30% and shuffle the rest: any sufficient subset decodes

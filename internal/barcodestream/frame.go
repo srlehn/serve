@@ -7,22 +7,29 @@ import (
 	"hash/crc32"
 )
 
-// Frame layout: [header headerLen bytes][payload, raw bytes filling the
-// remaining byte-mode capacity of the symbol].
+// PartLen is the size of every part. A symbol carries as many as it
+// holds, so what it cannot use is less than one part, whatever its
+// capacity: the parts of a file fit every symbol plan alike.
+const PartLen = 8
+
+// Frame layout: [header headerLen bytes][parts of PartLen bytes, as many
+// as the symbol holds]. FORMAT.md is normative.
 //
 //	off len field
 //	0   2   magic "qS"
 //	2   1   format version (high nibble) | flags (low nibble)
 //	3   4   fileID: CRC-32C of the complete (compressed) container
-//	7   2   seq, 0-based frame index (big endian)
-//	9   2   total frame count; doubles as the end marker
+//	7   4   part: index of the frame's first part (big endian)
+//	11  3   k: the message's part count (big endian)
 const (
 	magic0, magic1 = 'q', 'S'
-	formatVersion  = 3
-	headerLen      = 11
+	formatVersion  = 4
+	headerLen      = 14
+	maxParts       = 1<<24 - 1
 
-	flagFountain = 1 << 0 // fountain mode: seq/total become seed/k
+	flagFountain = 1 << 0 // fountain mode: parts are coded parts
 	flagStore    = 1 << 1 // container stored uncompressed
+	flagReserved = 0b1100
 
 	// maxZstdWindow is the largest zstd window the encoder writes and
 	// the collector accepts, so a receiver's decompression memory does
@@ -40,16 +47,16 @@ var (
 type header struct {
 	flags  byte
 	fileID uint32
-	seq    uint16
-	total  uint16
+	part   uint32
+	k      int
 }
 
 func (h header) marshal(dst []byte) {
 	dst[0], dst[1] = magic0, magic1
 	dst[2] = formatVersion<<4 | h.flags&0x0f
 	binary.BigEndian.PutUint32(dst[3:7], h.fileID)
-	binary.BigEndian.PutUint16(dst[7:9], h.seq)
-	binary.BigEndian.PutUint16(dst[9:11], h.total)
+	binary.BigEndian.PutUint32(dst[7:11], h.part)
+	dst[11], dst[12], dst[13] = byte(h.k>>16), byte(h.k>>8), byte(h.k)
 }
 
 // FrameID returns the stream fileID in a raw frame's header without
@@ -63,18 +70,25 @@ func FrameID(raw []byte) (fileID uint32, ok bool) {
 	return h.fileID, true
 }
 
-// FrameSeq returns the number in a raw frame's header, which names the
-// frame within its stream: the index in a sequential stream, the seed
-// of the code in a fountain stream. ok is false if raw is not a
+// FrameSeq returns the index of the frame's first part, which names the
+// frame within its stream: a sender never sends one part index twice
+// in a loop, whatever its symbol plan. ok is false if raw is not a
 // qrstream frame.
-func FrameSeq(raw []byte) (seq uint16, ok bool) {
+func FrameSeq(raw []byte) (part uint32, ok bool) {
 	h, _, err := parseFrame(raw)
 	if err != nil {
 		return 0, false
 	}
-	return h.seq, true
+	return h.part, true
 }
 
+// FrameParts returns how many parts a raw frame of this stream format
+// carries.
+func FrameParts(raw []byte) int {
+	return max(len(raw)-headerLen, 0) / PartLen
+}
+
+// parseFrame returns the header and the parts of a frame.
 func parseFrame(raw []byte) (header, []byte, error) {
 	var h header
 	if len(raw) < headerLen || raw[0] != magic0 || raw[1] != magic1 {
@@ -85,11 +99,21 @@ func parseFrame(raw []byte) (header, []byte, error) {
 	}
 	h.flags = raw[2] & 0x0f
 	h.fileID = binary.BigEndian.Uint32(raw[3:7])
-	h.seq = binary.BigEndian.Uint16(raw[7:9])
-	h.total = binary.BigEndian.Uint16(raw[9:11])
-	// fountain seeds routinely exceed the source-block count
-	if h.total == 0 || (h.flags&flagFountain == 0 && h.seq >= h.total) {
-		return h, nil, fmt.Errorf("qrstream: bad frame index %d/%d", h.seq, h.total)
+	h.part = binary.BigEndian.Uint32(raw[7:11])
+	h.k = int(raw[11])<<16 | int(raw[12])<<8 | int(raw[13])
+	parts := raw[headerLen:]
+	n := len(parts) / PartLen
+	switch {
+	case h.flags&flagReserved != 0:
+		return h, nil, fmt.Errorf("qrstream: reserved flags %#x set", h.flags&flagReserved)
+	case h.k == 0:
+		return h, nil, errors.New("qrstream: frame names no parts")
+	case n == 0 || len(parts)%PartLen != 0:
+		return h, nil, fmt.Errorf("qrstream: %d frame bytes after the header are not whole parts", len(parts))
+	case h.flags&flagFountain == 0 && uint64(h.part)+uint64(n) > uint64(h.k):
+		return h, nil, fmt.Errorf("qrstream: parts %d to %d of %d", h.part, uint64(h.part)+uint64(n)-1, h.k)
+	case uint64(h.part)+uint64(n) > 1<<32:
+		return h, nil, fmt.Errorf("qrstream: parts %d to %d pass the last part index", h.part, uint64(h.part)+uint64(n)-1)
 	}
-	return h, raw[headerLen:], nil
+	return h, parts, nil
 }

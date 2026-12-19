@@ -59,11 +59,12 @@ defaults; opened by its URL it takes these query parameters, for example
   on several CPU cores, and a rate beyond what the cores keep up with sends
   each symbol as soon as it is ready
 
-A new stream of a file goes on with the fountain codes after the last one an
-earlier stream of it sent with the same `colors`, `ecc` and `version`, so a
-receiver that saw the earlier stream gets new codes. The start and the end of
-each stream are logged with its number, the seq of its first symbol, its
-settings and the time in Unix milliseconds.
+A new stream of a file goes on with the parts after the last one an earlier
+stream of it sent, whatever its `colors`, `ecc` and `version`: every symbol
+plan carries the same parts, so a receiver that saw the earlier stream keeps
+what it holds and gets new parts. The start and the end of each stream are
+logged with its number, the index of its first part, its settings and the time
+in Unix milliseconds.
 
 ## Decoder diagnostics
 
@@ -74,13 +75,14 @@ refused whole. Serve stores the records as sent in `<prefix><start>-decoder.json
 and reads these keys:
 
 - `file_id` and `seq`, the stream's file ID as 8 lowercase hex digits and the
-  symbol's seq, on a read symbol
+  index of the symbol's first part, on a read symbol
 - `capture_ms`, the camera frame's time in Unix milliseconds
 - `outcome`, on a frame that was not read, where its decode stopped
 
 Beside them, `<prefix><start>-display.jsonl` logs every JAB stream's `start`
-with its settings, each `symbol` with its seq as it goes out, each `rate`
-change and the `end`, all with the time `t` in Unix milliseconds.
+with its settings, each `symbol` with the index of its first part as it goes
+out, each `rate` change and the `end`, all with the time `t` in Unix
+milliseconds.
 
 Serve matches the reads to the symbols it sent and logs for each stream, per
 measured window, the symbols shown, the reads, the new parts read a second and

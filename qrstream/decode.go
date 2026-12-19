@@ -14,8 +14,9 @@ type Progress struct {
 	Done   bool
 }
 
-// Collector reassembles a file from QR frames supplied in any order,
-// with duplicates (as a repeating video loop produces) being free.
+// Collector reassembles a file from QR frames supplied in any order and
+// of any symbol version, with duplicates (as a repeating video loop
+// produces) being free.
 // Symbol extraction runs outside the core collector's lock, so callers
 // can parallelize image decoding across goroutines.
 type Collector struct {
@@ -54,7 +55,8 @@ func (c *Collector) AddBytes(raw []byte) (Progress, error) {
 	return Progress(progress), err
 }
 
-// Missing lists the frame indices still needed for the given stream.
+// Missing lists the part indices still needed for the given sequential
+// stream.
 func (c *Collector) Missing(fileID uint32) []int {
 	return c.core.Missing(fileID)
 }

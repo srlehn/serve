@@ -37,10 +37,21 @@ func testServerWithDiag(t *testing.T, logger *log.Logger) (srv *server, dir, dia
 	return srv, dir, diagDir
 }
 
-// A restarted stream goes on with the fountain codes after the last
-// one sent, so its receiver gets new codes instead of the first ones
-// again; a stream of another block size starts on its own.
-func TestJABStreamsGoOnWithTheirSeeds(t *testing.T) {
+// jabPartsPerFrame returns the parts a /jab/ symbol of plan carries.
+func jabPartsPerFrame(t *testing.T, plan jabstream.Plan) int {
+	t.Helper()
+	st, err := jabstream.Encode(`f.bin`, []byte(`payload`), &jabstream.Options{Plan: plan, Fountain: true, Redundancy: everyCode})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st.PartsPerFrame()
+}
+
+// A restarted stream goes on with the parts after the last one sent,
+// so its receiver gets new parts instead of the first ones again,
+// whatever symbol plan the new request asks for.
+func TestJABStreamsGoOnWithTheirParts(t *testing.T) {
+	base, ecc10 := jabPartsPerFrame(t, jabstream.Plan{}), jabPartsPerFrame(t, jabstream.Plan{ECC: 10})
 	first := regexp.MustCompile(`(?m)^jab stream start t=\d+ stream=\d+ first=(\d+) `)
 	var logged bytes.Buffer
 	srv, dir := testServerWithLogging(t, log.New(&logged, ``, 0), false)
@@ -53,9 +64,9 @@ func TestJABStreamsGoOnWithTheirSeeds(t *testing.T) {
 		first  int
 	}{
 		{`?fps=60`, 3, 0},
-		{`?fps=60`, 2, 3},
-		{`?fps=60&ecc=10`, 1, 0},
-		{`?fps=60&module=3`, 1, 5},
+		{`?fps=60`, 2, 3 * base},
+		{`?fps=60&ecc=10`, 1, 5 * base},
+		{`?fps=60&module=3`, 1, 5*base + ecc10},
 	} {
 		logged.Reset()
 		barcodeStreamFrames(t, srv.jab, `/jab/f.bin`+tt.query, tt.frames)
@@ -64,7 +75,7 @@ func TestJABStreamsGoOnWithTheirSeeds(t *testing.T) {
 			t.Fatalf("%s logged %q, want a start line", tt.query, logged.String())
 		}
 		if got, _ := strconv.Atoi(m[1]); got != tt.first {
-			t.Errorf("%s started at seq %d, want %d", tt.query, got, tt.first)
+			t.Errorf("%s started at part %d, want %d", tt.query, got, tt.first)
 		}
 	}
 }
@@ -113,9 +124,11 @@ func TestDecoderDiagLogsEachSymbol(t *testing.T) {
 			t.Errorf("event %v has no time", e)
 		}
 	}
+	base := jabPartsPerFrame(t, jabstream.Plan{})
 	want := []string{
-		`start 1 first=0 steered=false`, `symbol 1 seq=0`, `symbol 1 seq=1`, `symbol 1 seq=2`, `end 1`,
-		`start 2 first=3 steered=true`, `symbol 2 seq=3`, `end 2`,
+		`start 1 first=0 steered=false`, `symbol 1 seq=0`,
+		fmt.Sprintf(`symbol 1 seq=%d`, base), fmt.Sprintf(`symbol 1 seq=%d`, 2*base), `end 1`,
+		fmt.Sprintf(`start 2 first=%d steered=true`, 3*base), fmt.Sprintf(`symbol 2 seq=%d`, 3*base), `end 2`,
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("display log:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -158,7 +171,7 @@ func TestDecoderRecordsIntake(t *testing.T) {
 		`not an object`: {[]byte(`[1]`), nil, http.StatusBadRequest},
 		`null`:          {[]byte(`null`), nil, http.StatusBadRequest},
 		`seq text`:      {[]byte(`{"seq":"5"}`), nil, http.StatusBadRequest},
-		`seq range`:     {[]byte(`{"file_id":"46b77308","seq":65536}`), nil, http.StatusBadRequest},
+		`seq range`:     {[]byte(`{"file_id":"46b77308","seq":4294967296}`), nil, http.StatusBadRequest},
 		`file_id upper`: {[]byte(`{"file_id":"46B77308","seq":1}`), nil, http.StatusBadRequest},
 		`not gzip`:      {[]byte(`{"v":1}`), map[string]string{`Content-Encoding`: `gzip`}, http.StatusBadRequest},
 		`brotli`:        {[]byte(`{"v":1}`), map[string]string{`Content-Encoding`: `br`}, http.StatusUnsupportedMediaType},
@@ -215,7 +228,7 @@ func TestSteeringSettlesOnTheBestRate(t *testing.T) {
 		ls := d.open(id, `/jab/f.bin`, st, sender, steered, now)
 		defer d.close(ls, now)
 		end := now.Add(time.Duration(levels) * (steerSettle + steerWindow + steerLag))
-		for seq := 0; now.Before(end); seq++ {
+		for seq := int64(0); now.Before(end); seq++ {
 			fps := sender.FPS()
 			d.sent(ls, seq, now)
 			if fps <= 8 {

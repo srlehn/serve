@@ -18,6 +18,9 @@ import (
 	"strconv"
 	"sync/atomic"
 	"time"
+
+	"github.com/srlehn/serve/internal/barcodestream"
+	"github.com/srlehn/serve/jabstream/receive"
 )
 
 // ServeHTTP streams the frame loop as a multipart/x-mixed-replace
@@ -32,19 +35,20 @@ func (s *Stream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // Sender sends one viewer's motion stream of a Stream. Beyond
 // Stream.ServeHTTP it can start anywhere in the loop, report each
 // symbol it sends, and change its rate while it runs, so that a
-// server can go on where an earlier stream of the file stopped and
-// steer the rate from what a receiver reads.
+// server can go on where an earlier stream of the file stopped, for
+// this or another symbol plan, and steer the rate from what a receiver
+// reads.
 type Sender struct {
 	Stream *Stream
-	// First is the seq of the first frame sent, modulo the loop
-	// length.
-	First int
+	// First is the index of the first part sent, modulo the loop's
+	// parts.
+	First uint64
 	// MaxFPS sizes the rendering for the highest rate SetFPS will
 	// set; below the stream's own rate it has no effect.
 	MaxFPS float64
 	// Sent, if set, is called after each frame is written and
-	// flushed, with the frame's seq.
-	Sent func(seq int, at time.Time)
+	// flushed, with the index of its first part and its part count.
+	Sent func(part uint64, parts int, at time.Time)
 
 	fps atomic.Uint64 // math.Float64bits; zero is the stream's rate
 }
@@ -111,7 +115,7 @@ func (s *Sender) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		now := time.Now()
 		if s.Sent != nil {
-			s.Sent(frame.seq, now)
+			s.Sent(frame.part, frame.parts, now)
 		}
 		// the next frame is due one interval of the current rate
 		// after this one was due; a stream that fell behind does not
@@ -143,23 +147,23 @@ func (s *Sender) parallelism() int {
 }
 
 type renderedFrame struct {
-	seq int
-	png []byte
-	err error
+	part  uint64
+	parts int
+	png   []byte
+	err   error
 }
 
 type renderJob struct {
-	seq    int
+	part   uint64
 	sealed []byte
 	done   chan<- renderedFrame
 }
 
-// renderAhead renders the frame loop from the frame whose seq is
-// first, repeated until ctx ends, on parallel goroutines. It yields
-// one channel per frame in loop order, each receiving that frame once
-// it is rendered, and runs at most parallel frames ahead of the
-// reader.
-func (s *Stream) renderAhead(ctx context.Context, first, parallel int) <-chan chan renderedFrame {
+// renderAhead renders the frame loop from the part first, repeated
+// until ctx ends, on parallel goroutines. It yields one channel per
+// frame in loop order, each receiving that frame once it is rendered,
+// and runs at most parallel frames ahead of the reader.
+func (s *Stream) renderAhead(ctx context.Context, first uint64, parallel int) <-chan chan renderedFrame {
 	order := make(chan chan renderedFrame, parallel)
 	jobs := make(chan renderJob)
 	for range parallel {
@@ -167,7 +171,8 @@ func (s *Stream) renderAhead(ctx context.Context, first, parallel int) <-chan ch
 			var buf bytes.Buffer
 			for job := range jobs {
 				frame := s.renderPNG(ctx, job.sealed, &buf)
-				frame.seq = job.seq
+				frame.part = job.part
+				frame.parts = barcodestream.FrameParts(job.sealed[:len(job.sealed)-receive.SealLen])
 				job.done <- frame
 			}
 		}()
@@ -175,14 +180,11 @@ func (s *Stream) renderAhead(ctx context.Context, first, parallel int) <-chan ch
 	go func() {
 		defer close(order)
 		defer close(jobs)
-		total := s.NumFrames()
-		if total == 0 {
+		if s.NumFrames() == 0 {
 			return
 		}
-		first = (first%total + total) % total
 		for {
-			seq := first
-			for sealed := range s.FrameBytesFrom(first) {
+			for part, sealed := range s.FrameBytesFrom(first) {
 				done := make(chan renderedFrame, 1)
 				// queue the result slot first: it bounds the lookahead
 				// before the frame is handed to a worker
@@ -192,11 +194,10 @@ func (s *Stream) renderAhead(ctx context.Context, first, parallel int) <-chan ch
 					return
 				}
 				select {
-				case jobs <- renderJob{seq, sealed, done}:
+				case jobs <- renderJob{part, sealed, done}:
 				case <-ctx.Done():
 					return
 				}
-				seq = (seq + 1) % total
 			}
 		}
 	}()

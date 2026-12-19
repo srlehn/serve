@@ -1,11 +1,13 @@
 package barcodestream
 
 import (
-	"bytes"
+	"cmp"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"hash/crc32"
+	"math/bits"
+	"slices"
 	"sync"
 
 	"github.com/klauspost/compress/zstd"
@@ -16,16 +18,32 @@ const (
 	defaultMaxPayloadBytes   = 128 << 20
 	defaultMaxDecodedBytes   = 128 << 20
 	defaultMaxStreams        = 16
-	defaultMaxFrames         = 1 << 16
+
+	// codedPartCost is what a held coded part costs: its bytes and its
+	// index in its block.
+	codedPartCost = PartLen + 4
 )
+
+// collectCost returns what the collector reserves for a stream of k
+// parts: in sequential mode the message and its bitset; in fountain
+// mode a coded part with its index for each part, and room for the few
+// parts beyond its size a source block may take to solve. Encode
+// refuses a stream that costs more than the default limits, so a
+// receiver with those takes every stream a sender starts.
+func collectCost(k int, fountain bool) int64 {
+	if !fountain {
+		return int64(k)*PartLen + 8*int64((k+63)/64)
+	}
+	return int64(k+k/16+64*blocks(k)) * codedPartCost
+}
 
 // Limits bounds what a Collector holds. A field that is zero or
 // negative selects its default.
 type Limits struct {
-	// CollectedBytes bounds the frame bytes held across all streams in
-	// progress; default 128 MiB.
+	// CollectedBytes bounds the parts held across all streams in
+	// progress, with what holding them costs; default 128 MiB.
 	CollectedBytes int64
-	// PayloadBytes bounds one stream's assembled payload, the possibly
+	// PayloadBytes bounds one stream's assembled message, the possibly
 	// compressed container; default 128 MiB.
 	PayloadBytes int64
 	// DecodedBytes bounds one stream's decompressed container, name and
@@ -51,7 +69,9 @@ func (l Limits) withDefaults() Limits {
 	return l
 }
 
-// Progress reports collection state after a frame was added.
+// Progress reports collection state after a frame was added: Have of
+// the message's Total parts are held, or in fountain mode as many
+// coded parts, counted up to each source block's size.
 type Progress struct {
 	FileID uint32
 	Have   int
@@ -59,146 +79,223 @@ type Progress struct {
 	Done   bool
 }
 
-// Collector reassembles a file from frame payloads supplied in any order,
-// with duplicates (as a repeating video loop produces) being free.
-// It is barcode-agnostic and safe for concurrent use.
+// Collector reassembles a file from frames supplied in any order and of
+// any symbol plan, with duplicates (as a repeating loop and a camera
+// reading one symbol several times produce) being free. It is
+// barcode-agnostic and safe for concurrent use.
 type Collector struct {
-	mu              sync.Mutex
-	streams         map[uint32]*partial
-	collectedBytes  int64
-	collectedFrames int
-	limits          Limits
-	maxFrames       int
+	mu             sync.Mutex
+	streams        map[uint32]*partial
+	collectedBytes int64
+	limits         Limits
 }
 
 type partial struct {
-	flags  byte
-	total  uint16            // sequential: frame count; fountain: source-block count
-	chunks map[uint16][]byte // sequential mode: chunk per seq
+	flags byte
+	k     int   // parts of the message
+	bytes int64 // reserved against Limits.CollectedBytes
+
+	// sequential mode
+	msg  []byte
+	held []uint64 // bitset of the parts held
+	have int
 
 	// fountain mode
-	blockLen int
-	solvers  []*solver       // one for each group of source blocks
-	have     int             // solver rows set across the groups
-	seen     map[uint16]bool // seeds already added
-	bytes    int64
-	frames   int
+	used   int64         // what the held parts cost, within bytes while they fit
+	recent [32]frameSpan // the last frames taken, to skip a symbol read again
+	slot   int           // where recent takes the next frame
+	blocks []*collectBlock
+	solved int
+}
+
+// frameSpan names a frame by its parts: a sender of any symbol plan
+// sends each span of parts once per loop.
+type frameSpan struct{ part, parts uint32 }
+
+// collectBlock holds the coded parts of one source block until they
+// solve it.
+type collectBlock struct {
+	z     uint64 // the block's index
+	k     int
+	index []uint32 // in-block index of each part held
+	parts []byte
+	out   []byte // the block's message parts once solved
+	next  int    // parts held at which to try solving next
 }
 
 // NewCollector returns a collector bounded by limits. Call Forget after
 // consuming a stream to release its share of the collector's limits.
 func NewCollector(limits Limits) *Collector {
 	return &Collector{
-		streams:   make(map[uint32]*partial),
-		limits:    limits.withDefaults(),
-		maxFrames: defaultMaxFrames,
+		streams: make(map[uint32]*partial),
+		limits:  limits.withDefaults(),
 	}
 }
 
 // AddBytes registers a frame from its raw symbol content.
 func (c *Collector) AddBytes(raw []byte) (Progress, error) {
-	h, chunk, err := parseFrame(raw)
+	h, parts, err := parseFrame(raw)
 	if err != nil {
 		return Progress{}, err
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	p := c.streams[h.fileID]
-	newStream := p == nil
 	if p == nil {
-		if len(c.streams) >= c.limits.Streams {
-			return Progress{}, fmt.Errorf("qrstream: active stream limit of %d reached", c.limits.Streams)
-		}
-		blockLen := max(len(chunk), 1)
-		// a fountain stream also holds a solver row for each code
-		cost := blockLen
-		if h.flags&flagFountain != 0 {
-			cost += rowBytes(min(int(h.total), maxGroupBlocks))
-		}
-		if int64(cost) > c.limits.CollectedBytes/int64(h.total) {
-			return Progress{}, fmt.Errorf("qrstream: stream %08x frame geometry exceeds %d-byte collection limit", h.fileID, c.limits.CollectedBytes)
-		}
-		if int64(blockLen) > c.limits.PayloadBytes/int64(h.total) {
-			return Progress{}, fmt.Errorf("qrstream: stream %08x frame geometry exceeds %d-byte payload limit", h.fileID, c.limits.PayloadBytes)
-		}
-		p = &partial{flags: h.flags, total: h.total, chunks: make(map[uint16][]byte)}
-	} else if p.total != h.total || p.flags != h.flags {
-		return Progress{}, fmt.Errorf("qrstream: frame %d/%d inconsistent with stream %08x", h.seq, h.total, h.fileID)
-	}
-	if h.flags&flagFountain != 0 {
-		k := int(p.total)
-		if p.solvers == nil {
-			p.blockLen = len(chunk)
-			p.solvers = make([]*solver, groups(k))
-			for i := range p.solvers {
-				_, lo, hi := group(uint16(i), k)
-				p.solvers[i] = newSolver(hi - lo)
-			}
-			p.seen = make(map[uint16]bool)
-		}
-		if len(chunk) != p.blockLen {
-			return Progress{}, fmt.Errorf("qrstream: fountain block length %d inconsistent with stream %08x", len(chunk), h.fileID)
-		}
-		if !p.seen[h.seq] {
-			g, lo, hi := group(h.seq, k)
-			if err := c.reserve(p, len(chunk)+rowBytes(hi-lo)); err != nil {
-				return Progress{}, err
-			}
-			p.seen[h.seq] = true
-			if p.solvers[g].add(composition(h.seq, hi-lo), bytes.Clone(chunk)) {
-				p.have++
-			}
-		}
-		if newStream {
-			c.streams[h.fileID] = p
-		}
-		return Progress{
-			FileID: h.fileID,
-			Have:   p.have,
-			Total:  k,
-			Done:   p.have == k,
-		}, nil
-	}
-	if _, dup := p.chunks[h.seq]; !dup {
-		// a sequential payload is the concatenation of its chunks, so
-		// the chunks held are the payload; chunk lengths may differ
-		if int64(len(chunk)) > c.limits.PayloadBytes-p.bytes {
-			return Progress{}, fmt.Errorf("qrstream: stream %08x payload exceeds %d-byte limit", h.fileID, c.limits.PayloadBytes)
-		}
-		if err := c.reserve(p, len(chunk)); err != nil {
+		if p, err = c.open(h); err != nil {
 			return Progress{}, err
 		}
-		p.chunks[h.seq] = bytes.Clone(chunk)
+	} else if p.k != h.k || p.flags != h.flags {
+		return Progress{}, fmt.Errorf("qrstream: frame of %d parts inconsistent with stream %08x", h.k, h.fileID)
 	}
-	if newStream {
-		c.streams[h.fileID] = p
+	n := len(parts) / PartLen
+	if p.flags&flagFountain == 0 {
+		for i := range n {
+			j := int(h.part) + i
+			if p.held[j/64]&(1<<(j%64)) != 0 {
+				continue
+			}
+			p.held[j/64] |= 1 << (j % 64)
+			copy(p.msg[j*PartLen:], parts[i*PartLen:(i+1)*PartLen])
+			p.have++
+		}
+		return Progress{FileID: h.fileID, Have: p.have, Total: p.k, Done: p.have == p.k}, nil
 	}
-	return Progress{
-		FileID: h.fileID,
-		Have:   len(p.chunks),
-		Total:  int(p.total),
-		Done:   len(p.chunks) == int(p.total),
-	}, nil
+	// a frame read again is skipped here; one that overlaps others is
+	// taken whole, and solve drops the parts it repeats
+	span := frameSpan{h.part, uint32(n)}
+	if p.solved < len(p.blocks) && !slices.Contains(p.recent[:], span) {
+		p.recent[p.slot] = span
+		p.slot = (p.slot + 1) % len(p.recent)
+		for i := range n {
+			z, e := partBlock(uint64(h.part)+uint64(i), len(p.blocks))
+			b := p.blocks[z]
+			if b.out != nil {
+				continue
+			}
+			if err := c.hold(p, codedPartCost); err != nil {
+				return Progress{}, err
+			}
+			b.index = append(b.index, e)
+			b.parts = append(b.parts, parts[i*PartLen:(i+1)*PartLen]...)
+			if len(b.index) >= b.next {
+				c.solve(p, b)
+			}
+		}
+	}
+	have := 0
+	for _, b := range p.blocks {
+		if b.out != nil {
+			have += b.k
+		} else {
+			have += min(len(b.index), b.k)
+		}
+	}
+	return Progress{FileID: h.fileID, Have: have, Total: p.k, Done: p.solved == len(p.blocks)}, nil
 }
 
-func (c *Collector) reserve(p *partial, size int) error {
-	if c.collectedFrames >= c.maxFrames {
-		return fmt.Errorf("qrstream: collected frame limit of %d reached", c.maxFrames)
+// open starts collecting the stream of a first frame, if the limits
+// leave room for what it will hold at the least.
+func (c *Collector) open(h header) (*partial, error) {
+	if len(c.streams) >= c.limits.Streams {
+		return nil, fmt.Errorf("qrstream: active stream limit of %d reached", c.limits.Streams)
 	}
-	n := int64(size)
+	if int64(h.k)*PartLen > c.limits.PayloadBytes {
+		return nil, fmt.Errorf("qrstream: stream %08x of %d parts exceeds the %d-byte payload limit", h.fileID, h.k, c.limits.PayloadBytes)
+	}
+	p := &partial{flags: h.flags, k: h.k}
+	// reserving the whole stream up front keeps a later stream from
+	// taking the room this one still needs
+	if c.reserve(p, collectCost(h.k, h.flags&flagFountain != 0)) != nil {
+		return nil, fmt.Errorf("qrstream: stream %08x of %d parts exceeds the %d-byte collection limit", h.fileID, h.k, c.limits.CollectedBytes)
+	}
+	if h.flags&flagFountain != 0 {
+		z := blocks(h.k)
+		p.blocks = make([]*collectBlock, z)
+		for i := range z {
+			lo, hi := blockRange(h.k, z, i)
+			p.blocks[i] = &collectBlock{z: uint64(i), k: hi - lo, next: hi - lo}
+		}
+	} else {
+		p.held = make([]uint64, (h.k+63)/64)
+		p.msg = make([]byte, h.k*PartLen)
+	}
+	c.streams[h.fileID] = p
+	return p, nil
+}
+
+// solve tries to decode block b from the parts it holds. Short of
+// enough independent parts it waits for a few more before the next try,
+// so that the tries stay a small multiple of one decode.
+func (c *Collector) solve(p *partial, b *collectBlock) {
+	p.used -= int64(b.dropRepeats()) * codedPartCost
+	if len(b.index) < b.k {
+		b.next = b.k
+		return
+	}
+	parts := make([][]byte, len(b.index))
+	for i := range parts {
+		parts[i] = b.parts[i*PartLen : (i+1)*PartLen]
+	}
+	out, ok := newCode(b.k).decode(PartLen, b.z, b.index, parts)
+	if !ok {
+		b.next = len(b.index) + b.k/1024 + 1
+		return
+	}
+	p.used += int64(len(out)) - int64(len(b.index))*codedPartCost
+	b.out, b.index, b.parts = out, nil, nil
+	if p.solved++; p.solved == len(p.blocks) {
+		c.collectedBytes -= p.bytes - p.used
+		p.bytes = p.used
+	}
+}
+
+// dropRepeats sorts the parts b holds by index and drops those held
+// twice, returning how many it dropped.
+func (b *collectBlock) dropRepeats() int {
+	order := make([]int, len(b.index))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortFunc(order, func(x, y int) int { return cmp.Compare(b.index[x], b.index[y]) })
+	index := make([]uint32, 0, len(order))
+	parts := make([]byte, 0, len(b.parts))
+	for _, i := range order {
+		if len(index) > 0 && index[len(index)-1] == b.index[i] {
+			continue
+		}
+		index = append(index, b.index[i])
+		parts = append(parts, b.parts[i*PartLen:(i+1)*PartLen]...)
+	}
+	dropped := len(b.index) - len(index)
+	b.index, b.parts = index, parts
+	return dropped
+}
+
+func (c *Collector) reserve(p *partial, n int64) error {
 	if n > c.limits.CollectedBytes-c.collectedBytes {
-		return fmt.Errorf("qrstream: collected frame data exceeds %d-byte limit", c.limits.CollectedBytes)
+		return fmt.Errorf("qrstream: collected parts exceed the %d-byte limit", c.limits.CollectedBytes)
 	}
 	p.bytes += n
-	p.frames++
 	c.collectedBytes += n
-	c.collectedFrames++
 	return nil
 }
 
-// Missing lists the frame indices still needed for the given stream.
-// For a fountain stream it returns nil: no specific frame is missing,
-// any fresh code blocks help.
+// hold counts n more bytes held by the fountain stream p, from its
+// reservation while that lasts.
+func (c *Collector) hold(p *partial, n int64) error {
+	if over := p.used + n - p.bytes; over > 0 {
+		if err := c.reserve(p, over); err != nil {
+			return err
+		}
+	}
+	p.used += n
+	return nil
+}
+
+// Missing lists the part indices still needed for the given stream.
+// For a fountain stream it returns nil: no specific part is missing,
+// any fresh coded parts help.
 func (c *Collector) Missing(fileID uint32) []int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -207,15 +304,17 @@ func (c *Collector) Missing(fileID uint32) []int {
 		return nil
 	}
 	var out []int
-	for i := uint16(0); i < p.total; i++ {
-		if _, ok := p.chunks[i]; !ok {
-			out = append(out, int(i))
+	for w, held := range p.held {
+		for missing := ^held; missing != 0; missing &= missing - 1 {
+			if j := w*64 + bits.TrailingZeros64(missing); j < p.k {
+				out = append(out, j)
+			}
 		}
 	}
 	return out
 }
 
-// Forget drops a stream's collected frames, freeing their memory. A
+// Forget drops a stream's collected parts, freeing their memory. A
 // long-running receiver calls it after pulling a completed file so
 // finished streams do not accumulate; the stream's fileID is enough
 // to recognize and skip its later frames without re-collecting.
@@ -223,7 +322,6 @@ func (c *Collector) Forget(fileID uint32) {
 	c.mu.Lock()
 	if p := c.streams[fileID]; p != nil {
 		c.collectedBytes -= p.bytes
-		c.collectedFrames -= p.frames
 	}
 	delete(c.streams, fileID)
 	c.mu.Unlock()
@@ -243,16 +341,12 @@ func (c *Collector) Done() bool {
 
 func (c *Collector) complete(fileID uint32) *partial {
 	p := c.streams[fileID]
-	if p == nil {
+	switch {
+	case p == nil:
 		return nil
-	}
-	if p.flags&flagFountain != 0 {
-		if p.solvers != nil && p.have == int(p.total) {
-			return p
-		}
-		return nil
-	}
-	if len(p.chunks) == int(p.total) {
+	case p.flags&flagFountain != 0 && p.solved == len(p.blocks):
+		return p
+	case p.flags&flagFountain == 0 && p.have == p.k:
 		return p
 	}
 	return nil
@@ -263,12 +357,23 @@ func (c *Collector) complete(fileID uint32) *partial {
 func (c *Collector) File() (name string, data []byte, err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for id := range c.streams {
-		if c.complete(id) != nil {
+	for id, p := range c.streams {
+		if c.settle(p); c.complete(id) != nil {
 			return c.fileLocked(id)
 		}
 	}
 	return "", nil, errors.New("qrstream: no complete stream collected yet")
+}
+
+// settle tries to solve the blocks of a fountain stream that hold
+// enough parts but wait for more before their next try, since the end
+// of a recording brings no more.
+func (c *Collector) settle(p *partial) {
+	for _, b := range p.blocks {
+		if b.out == nil && len(b.index) >= b.k {
+			c.solve(p, b)
+		}
+	}
 }
 
 // FileByID returns a specific completed stream by its fileID. A
@@ -279,6 +384,9 @@ func (c *Collector) File() (name string, data []byte, err error) {
 func (c *Collector) FileByID(fileID uint32) (name string, data []byte, err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if p := c.streams[fileID]; p != nil {
+		c.settle(p)
+	}
 	if c.complete(fileID) == nil {
 		return "", nil, fmt.Errorf("qrstream: stream %08x not complete", fileID)
 	}
@@ -288,25 +396,18 @@ func (c *Collector) FileByID(fileID uint32) (name string, data []byte, err error
 // fileLocked reconstructs the completed stream id; caller holds mu.
 func (c *Collector) fileLocked(id uint32) (name string, data []byte, err error) {
 	p := c.streams[id]
-	var payload []byte
+	msg := p.msg
 	if p.flags&flagFountain != 0 {
-		msg := make([]byte, 0, int(p.total)*p.blockLen)
-		for _, s := range p.solvers {
-			s.reduce()
-			for _, b := range s.v {
-				msg = append(msg, b...)
-			}
-		}
-		plen, n := binary.Uvarint(msg)
-		if n <= 0 || uint64(len(msg)-n) < plen {
-			return "", nil, fmt.Errorf("qrstream: stream %08x: corrupt fountain message length", id)
-		}
-		payload = msg[n : n+int(plen)]
-	} else {
-		for i := uint16(0); i < p.total; i++ {
-			payload = append(payload, p.chunks[i]...)
+		msg = make([]byte, 0, p.k*PartLen)
+		for _, b := range p.blocks {
+			msg = append(msg, b.out...)
 		}
 	}
+	plen, n := binary.Uvarint(msg)
+	if n <= 0 || uint64(len(msg)-n) < plen {
+		return "", nil, fmt.Errorf("qrstream: stream %08x: corrupt message length", id)
+	}
+	payload := msg[n : n+int(plen)]
 	if crc32.Checksum(payload, crcTable) != id {
 		return "", nil, fmt.Errorf("qrstream: stream %08x checksum mismatch", id)
 	}

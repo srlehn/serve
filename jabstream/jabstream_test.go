@@ -6,7 +6,6 @@ import (
 	"image/color"
 	"math"
 	"math/rand/v2"
-	"strings"
 	"testing"
 
 	"github.com/srlehn/serve/jabstream/receive"
@@ -145,20 +144,6 @@ func TestRenderingHonorsCancellation(t *testing.T) {
 	})
 	if yields != 1 {
 		t.Fatalf("iterator yielded %d frames after cancellation, want 1", yields)
-	}
-}
-
-func TestFrameCountOverflow(t *testing.T) {
-	plan := Plan{Colors: 4, Version: 1}
-	per := Capacity(plan) - 11 // qS header
-	// incompressible data guarantees the stored container needs more
-	// than 65535 frames
-	data := make([]byte, per*(math.MaxUint16+1))
-	r := rand.NewChaCha8([32]byte{1})
-	r.Read(data)
-	if _, err := Encode(`big.bin`, data, &Options{Plan: plan}); err == nil ||
-		!strings.Contains(err.Error(), `exceed`) {
-		t.Fatalf("oversized stream err = %v", err)
 	}
 }
 

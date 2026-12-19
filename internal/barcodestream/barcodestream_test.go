@@ -8,42 +8,37 @@ import (
 	"hash/crc32"
 	"math"
 	"math/rand"
+	"sort"
 	"testing"
 )
 
 func TestRejectsInvalidEncodingOptions(t *testing.T) {
-	tests := []struct {
-		name     string
-		capacity int
-		options  []Option
-	}{
-		{name: "capacity", capacity: headerLen},
-		{name: "nil option", capacity: 84, options: []Option{nil}},
-		{name: "redundancy", capacity: 84, options: []Option{WithFountain(0.5)}},
-		{name: "nan redundancy", capacity: 84, options: []Option{WithFountain(math.NaN())}},
+	for name, options := range map[string][]Option{
+		"nil option":     {nil},
+		"redundancy":     {WithFountain(0.5)},
+		"nan redundancy": {WithFountain(math.NaN())},
+	} {
+		if _, err := Encode("file", nil, options...); err == nil {
+			t.Errorf("%s: Encode accepted invalid options", name)
+		}
 	}
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			if _, err := Encode("file", nil, test.capacity, test.options...); err == nil {
-				t.Fatal("Encode accepted invalid options")
-			}
-		})
+	if _, err := PartsPerFrame(headerLen + PartLen - 1); err == nil {
+		t.Error("PartsPerFrame accepted a capacity without room for a part")
 	}
 }
 
 func TestStoredContainerRoundTrip(t *testing.T) {
 	data := make([]byte, 3000)
 	rand.New(rand.NewSource(1)).Read(data)
-	stream, err := Encode("noise.bin", data, 84)
+	stream, err := Encode("noise.bin", data)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if stream.flags&flagStore == 0 {
 		t.Fatal("expected store flag for incompressible data")
 	}
-
 	collector := NewCollector(Limits{})
-	for frame := range stream.FrameBytes() {
+	for _, frame := range stream.Frames(84, 0) {
 		if _, err := collector.AddBytes(frame); err != nil {
 			t.Fatal(err)
 		}
@@ -60,7 +55,7 @@ func TestStoredContainerRoundTrip(t *testing.T) {
 func TestWireFingerprint(t *testing.T) {
 	data := make([]byte, 512)
 	rand.New(rand.NewSource(23)).Read(data)
-	// more source blocks than one group holds
+	// more parts than one source block holds
 	large := make([]byte, 300<<10)
 	rand.New(rand.NewSource(24)).Read(large)
 	tests := []struct {
@@ -77,8 +72,8 @@ func TestWireFingerprint(t *testing.T) {
 			storedName: "wire.bin",
 			data:       data,
 			fileID:     0xb3b858c5,
-			frames:     8,
-			hash:       "3657bd0f05972f06432fdb31bafd0b8d9f559104ecd186c349d27508948fec2e",
+			frames:     9,
+			hash:       "ad211267d33c84b3d9bce94966aff59d5c0153a84149533121c8bfd66ba12f30",
 		},
 		{
 			name:       "compressed",
@@ -86,7 +81,7 @@ func TestWireFingerprint(t *testing.T) {
 			data:       make([]byte, 4096),
 			fileID:     0xdaba7ddb,
 			frames:     1,
-			hash:       "1696f5125bedc7e87acba6803bb577fe2a794c27f0ce84c8c6b34ff60495faeb",
+			hash:       "bacc30b734d04a7e271f437c9de5b9e9389303194dd78f00736a8ad2a7ea1a99",
 		},
 		{
 			name:       "fountain",
@@ -94,30 +89,30 @@ func TestWireFingerprint(t *testing.T) {
 			data:       data,
 			options:    []Option{WithFountain(2)},
 			fileID:     0xb3b858c5,
-			frames:     16,
-			hash:       "6a143934daa01c35176a1e5df834445f646445ff19a092c6474cb0a57d90f108",
+			frames:     17,
+			hash:       "0cba4d5b93f010a81dc1f32ed19b29c60a3c43075b94614ca2818cb63ce6c514",
 		},
 		{
-			name:       "fountain groups",
-			storedName: "groups.bin",
+			name:       "fountain blocks",
+			storedName: "blocks.bin",
 			data:       large,
 			options:    []Option{WithFountain(2)},
-			fileID:     0xfa77ec35,
-			frames:     8418,
-			hash:       "f3ae98cf0c2d26799e7d528bb90a4816e7cae0849b2b7c01a079a1aa50644484",
+			fileID:     0x8289ee01,
+			frames:     9601,
+			hash:       "4f22f99280ea3c203e618ccc88186d6d928f15a8bbec2a83adfc28d133854efb",
 		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			stream, err := Encode(test.storedName, test.data, 84, test.options...)
+			stream, err := Encode(test.storedName, test.data, test.options...)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if stream.FileID() != test.fileID {
 				t.Fatalf("file ID = %08x, want %08x", stream.FileID(), test.fileID)
 			}
-			if stream.NumFrames() != test.frames {
-				t.Fatalf("frames = %d, want %d", stream.NumFrames(), test.frames)
+			if frames, _ := stream.NumFrames(84); frames != test.frames {
+				t.Fatalf("frames = %d, want %d", frames, test.frames)
 			}
 			if got := fingerprint(stream); got != test.hash {
 				t.Fatalf("wire fingerprint = %s, want %s", got, test.hash)
@@ -126,48 +121,15 @@ func TestWireFingerprint(t *testing.T) {
 	}
 }
 
-// TestFountainGoesOnPastItsFirstCodes checks that a long redundancy
-// yields every code of the format once, and that the codes after the
-// first 2k rebuild the file without any of those.
-func TestFountainGoesOnPastItsFirstCodes(t *testing.T) {
-	data := make([]byte, 1000)
-	rand.New(rand.NewSource(5)).Read(data)
-	for _, redundancy := range []float64{math.MaxUint16 + 1, math.MaxFloat64} {
-		stream, err := Encode("long.bin", data, 84, WithFountain(redundancy))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if stream.NumFrames() != math.MaxUint16+1 {
-			t.Fatalf("redundancy %g: %d frames, want one for each seed", redundancy, stream.NumFrames())
-		}
-		collector := NewCollector(Limits{})
-		next, done := 0, false
-		for frame := range stream.FrameBytes() {
-			seq, ok := FrameSeq(frame)
-			if !ok || int(seq) != next {
-				t.Fatalf("redundancy %g: FrameSeq = %d/%t, want %d/true", redundancy, seq, ok, next)
-			}
-			next++
-			if next <= 2*stream.k || done {
-				continue
-			}
-			progress, err := collector.AddBytes(frame)
-			if err != nil {
-				t.Fatal(err)
-			}
-			done = progress.Done
-		}
-		if next != stream.NumFrames() {
-			t.Fatalf("redundancy %g: yielded %d frames, want %d", redundancy, next, stream.NumFrames())
-		}
-		name, decoded, err := collector.FileByID(stream.FileID())
-		if err != nil {
-			t.Fatal(err)
-		}
-		if name != "long.bin" || !bytes.Equal(decoded, data) {
-			t.Fatalf("redundancy %g: later codes returned %q and %d bytes", redundancy, name, len(decoded))
-		}
+func fingerprint(stream *Stream) string {
+	hash := sha256.New()
+	for _, frame := range stream.Frames(84, 0) {
+		var size [4]byte
+		binary.BigEndian.PutUint32(size[:], uint32(len(frame)))
+		hash.Write(size[:])
+		hash.Write(frame)
 	}
+	return fmt.Sprintf("%x", hash.Sum(nil))
 }
 
 // The published reference outputs of SplitMix64 from state 0 pin the
@@ -181,21 +143,32 @@ func TestSplitMix64Reference(t *testing.T) {
 	}
 }
 
-// A receiver that gets random codes rebuilds the file from barely more
-// codes than source blocks; that is what the composition is for.
-func TestFountainNeedsFewCodesBeyondK(t *testing.T) {
-	data := make([]byte, 100<<10)
+// codedParts returns the coded parts of a live stream from first on,
+// one a frame, so that a test can drop and reorder parts freely.
+func codedParts(t *testing.T, stream *Stream, first uint64, n int) [][]byte {
+	t.Helper()
+	var out [][]byte
+	for _, frame := range stream.Frames(headerLen+PartLen, first) {
+		out = append(out, frame)
+		if len(out) == n {
+			break
+		}
+	}
+	return out
+}
+
+// A receiver that gets coded parts in random order rebuilds the file
+// from barely more parts than the message has.
+func TestFountainNeedsFewPartsBeyondK(t *testing.T) {
+	data := make([]byte, 20<<10)
 	rand.New(rand.NewSource(9)).Read(data)
-	stream, err := Encode("f.bin", data, 1886, WithFountain(math.MaxUint16+1))
+	stream, err := Encode("f.bin", data, WithFountain(math.MaxFloat64))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var frames [][]byte
-	for frame := range stream.FrameBytes() {
-		frames = append(frames, frame)
-	}
+	frames := codedParts(t, stream, 0, 3*stream.Parts())
 	r := rand.New(rand.NewSource(10))
-	const trials = 30
+	const trials = 20
 	extra, worst := 0, 0
 	for range trials {
 		collector := NewCollector(Limits{})
@@ -213,39 +186,39 @@ func TestFountainNeedsFewCodesBeyondK(t *testing.T) {
 		if _, decoded, err := collector.FileByID(stream.FileID()); err != nil || !bytes.Equal(decoded, data) {
 			t.Fatalf("rebuilt file: %v", err)
 		}
-		extra += n - stream.k
-		worst = max(worst, n-stream.k)
+		extra += n - stream.Parts()
+		worst = max(worst, n-stream.Parts())
 	}
-	if mean := float64(extra) / trials; mean > 3 || worst > 10 {
-		t.Errorf("k = %d: %.2f codes beyond k on average, %d at most; want at most 3 and 10", stream.k, mean, worst)
+	if mean := float64(extra) / trials; mean > 20 || worst > 40 {
+		t.Errorf("k = %d: %.1f parts beyond k on average, %d at most; want at most 20 and 40", stream.Parts(), mean, worst)
 	}
 }
 
-// TestFountainGroupsRebuildTheFile checks a stream of more source
-// blocks than one group holds: the groups are solved apart, and the
-// file is whole once all of them are.
-func TestFountainGroupsRebuildTheFile(t *testing.T) {
-	data := make([]byte, 80<<10)
+// A message of several source blocks is whole once every block is
+// solved; frames of many parts feed all blocks alike, so they finish
+// together.
+func TestFountainBlocksRebuildTheFile(t *testing.T) {
+	data := make([]byte, 400<<10)
 	rand.New(rand.NewSource(11)).Read(data)
-	stream, err := Encode("f.bin", data, headerLen+16, WithFountain(2))
+	stream, err := Encode("f.bin", data, WithFountain(math.MaxFloat64))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if groups(stream.k) < 2 {
-		t.Fatalf("k = %d fits one group", stream.k)
-	}
-	var frames [][]byte
-	for frame := range stream.FrameBytes() {
-		frames = append(frames, frame)
+	if blocks(stream.Parts()) < 2 {
+		t.Fatalf("k = %d fits one block", stream.Parts())
 	}
 	collector := NewCollector(Limits{})
-	n := 0
-	for _, i := range rand.New(rand.NewSource(12)).Perm(len(frames)) {
-		n++
-		progress, err := collector.AddBytes(frames[i])
+	parts := 0
+	r := rand.New(rand.NewSource(12))
+	for _, frame := range stream.Frames(1886, 0) {
+		if r.Intn(3) == 0 {
+			continue // a frame the camera missed
+		}
+		progress, err := collector.AddBytes(frame)
 		if err != nil {
 			t.Fatal(err)
 		}
+		parts += (len(frame) - headerLen) / PartLen
 		if progress.Done {
 			break
 		}
@@ -253,66 +226,253 @@ func TestFountainGroupsRebuildTheFile(t *testing.T) {
 	if _, decoded, err := collector.FileByID(stream.FileID()); err != nil || !bytes.Equal(decoded, data) {
 		t.Fatalf("rebuilt file: %v", err)
 	}
-	if extra := n - stream.k; extra > stream.k/20 {
-		t.Errorf("k = %d in %d groups: %d codes beyond k, want at most %d", stream.k, groups(stream.k), extra, stream.k/20)
+	if limit := stream.Parts() + stream.Parts()/200 + 234; parts > limit {
+		t.Errorf("k = %d in %d blocks: %d parts taken, want at most %d", stream.Parts(), blocks(stream.Parts()), parts, limit)
 	}
 }
 
-// TestCollectorTakesTheLargestStreams checks that the default limits
-// take a stream of as many source blocks as the format allows, and a
-// 64 MiB file, serve's largest barcode transfer, at a JAB block.
-func TestCollectorTakesTheLargestStreams(t *testing.T) {
-	for _, geometry := range []struct{ k, blockLen int }{
-		{math.MaxUint16, 704}, // the default QR symbol
-		{math.MaxUint16, 1024},
-		{(64<<20)/1875 + 1, 1875}, // the default JAB symbol
-	} {
-		raw := make([]byte, headerLen+geometry.blockLen)
-		header{flags: flagFountain, fileID: 1, total: uint16(geometry.k)}.marshal(raw)
-		if _, err := NewCollector(Limits{}).AddBytes(raw); err != nil {
-			t.Errorf("k = %d, blocks of %d bytes: %v", geometry.k, geometry.blockLen, err)
+// The products behind the block boundaries pass 32 bits for the largest
+// files, also where an int has no more.
+func TestBlocksCoverTheLargestMessage(t *testing.T) {
+	for _, k := range []int{1, maxBlockParts, maxBlockParts + 1, 8<<20 + 1, maxParts} {
+		z, next := blocks(k), 0
+		for i := range z {
+			lo, hi := blockRange(k, z, i)
+			if lo != next || hi <= lo || hi-lo > maxBlockParts {
+				t.Fatalf("%d parts, block %d of %d: [%d, %d) after %d", k, i, z, lo, hi, next)
+			}
+			next = hi
+		}
+		if next != k {
+			t.Errorf("%d parts: the blocks end at %d", k, next)
 		}
 	}
 }
 
-func TestFrameBytesFromRotatesTheLoop(t *testing.T) {
-	data := make([]byte, 3000)
-	rand.New(rand.NewSource(3)).Read(data)
-	for _, options := range [][]Option{nil, {WithFountain(2)}} {
-		stream, err := Encode("noise.bin", data, 84, options...)
+// A receiver that joins late and reads every second or fourth symbol,
+// each of fewer parts than there are blocks, still feeds every block,
+// and finishes within what the collector reserves for the stream while
+// the camera reads every symbol twice.
+func TestSteadyReaderFeedsEveryBlock(t *testing.T) {
+	data := make([]byte, 300<<10)
+	rand.New(rand.NewSource(15)).Read(data)
+	stream, err := Encode("f.bin", data, WithFountain(math.MaxFloat64))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if z := blocks(stream.Parts()); z != 2 {
+		t.Fatalf("k = %d makes %d blocks, want 2", stream.Parts(), z)
+	}
+	for _, stride := range []int{2, 4} {
+		collector := NewCollector(Limits{CollectedBytes: collectCost(stream.Parts(), true)})
+		var progress Progress
+		shown, read := 0, 0
+		for _, frame := range stream.Frames(headerLen+PartLen, 1000) {
+			if shown++; shown%stride != 0 {
+				continue
+			}
+			for range 2 {
+				if progress, err = collector.AddBytes(frame); err != nil {
+					t.Fatalf("stride %d, frame %d: %v", stride, shown, err)
+				}
+			}
+			if read++; progress.Done {
+				break
+			}
+		}
+		if _, decoded, err := collector.FileByID(stream.FileID()); err != nil || !bytes.Equal(decoded, data) {
+			t.Fatalf("stride %d: rebuilt file: %v", stride, err)
+		}
+		if limit := stream.Parts() + stream.Parts()/100; read > limit {
+			t.Errorf("stride %d, k = %d: %d parts read, want at most %d", stride, stream.Parts(), read, limit)
+		}
+	}
+}
+
+// One pass of a finite loop rebuilds the file, however small the file
+// and the redundancy, after narrow frames of another plan that its
+// own frames overlap.
+func TestFiniteLoopRebuildsTheFile(t *testing.T) {
+	r := rand.New(rand.NewSource(14))
+	for _, size := range []int{0, 1, 100, 3000, 16 << 10} {
+		data := make([]byte, size)
+		r.Read(data)
+		stream, err := Encode("f.bin", data, WithFountain(1))
 		if err != nil {
 			t.Fatal(err)
 		}
-		var loop [][]byte
-		for frame := range stream.FrameBytes() {
-			loop = append(loop, frame)
-		}
-		n := len(loop)
-		for _, first := range []int{0, 1, n - 1, n, n + 2, -1} {
-			i := 0
-			for frame := range stream.FrameBytesFrom(first) {
-				want := loop[((first+i)%n+n)%n]
-				if !bytes.Equal(frame, want) {
-					t.Fatalf("fountain %v, first %d: frame %d differs from loop frame %d", options != nil, first, i, ((first+i)%n+n)%n)
-				}
-				i++
+		collector := NewCollector(Limits{})
+		for _, frame := range codedParts(t, stream, 0, 10) {
+			if _, err := collector.AddBytes(frame); err != nil {
+				t.Fatal(err)
 			}
-			if i != n {
-				t.Fatalf("fountain %v, first %d: yielded %d frames, want %d", options != nil, first, i, n)
+		}
+		for _, frame := range stream.Frames(200, 0) {
+			if _, err := collector.AddBytes(frame); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, decoded, err := collector.FileByID(stream.FileID()); err != nil || !bytes.Equal(decoded, data) {
+			t.Fatalf("%d bytes, k = %d in a loop of %d parts: %v", size, stream.Parts(), stream.LoopParts(), err)
+		}
+	}
+}
+
+// A sender that changes its symbol plan mid-stream, as a new request
+// of the same file with other colors or error correction does, goes on
+// with the parts after the last it sent, and the receiver keeps what
+// it has: parts fit every plan alike.
+func TestPlanChangeKeepsProgress(t *testing.T) {
+	data := make([]byte, 50<<10)
+	rand.New(rand.NewSource(13)).Read(data)
+	for _, options := range [][]Option{nil, {WithFountain(math.MaxFloat64)}} {
+		first, err := Encode("f.bin", data, options...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// the stream of the second request is encoded anew
+		second, err := Encode("f.bin", data, options...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		collector := NewCollector(Limits{})
+		var next uint64
+		for part, frame := range first.Frames(1886, 0) {
+			if _, err := collector.AddBytes(frame); err != nil {
+				t.Fatal(err)
+			}
+			next = part + uint64(len(frame)-headerLen)/PartLen
+			if next > uint64(first.Parts()/2) {
+				break
+			}
+		}
+		done := false
+		for _, frame := range second.Frames(1254, next) {
+			progress, err := collector.AddBytes(frame)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if done = progress.Done; done {
+				break
+			}
+		}
+		if _, decoded, err := collector.FileByID(first.FileID()); !done || err != nil || !bytes.Equal(decoded, data) {
+			t.Fatalf("fountain %v: done %t after the plan change, %v", options != nil, done, err)
+		}
+	}
+}
+
+// Frames from a part on yields each part of the loop once, wrapping
+// round, and FrameSeq names each frame's first part.
+func TestFramesRotateTheLoop(t *testing.T) {
+	data := make([]byte, 3000)
+	rand.New(rand.NewSource(3)).Read(data)
+	for _, options := range [][]Option{nil, {WithFountain(2)}} {
+		stream, err := Encode("noise.bin", data, options...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		const capacity = 84
+		want := map[uint64][]byte{}
+		for part, frame := range stream.Frames(capacity, 0) {
+			for i := 0; headerLen+i*PartLen < len(frame); i++ {
+				want[part+uint64(i)] = frame[headerLen+i*PartLen : headerLen+(i+1)*PartLen]
+			}
+		}
+		loop := stream.LoopParts()
+		if uint64(len(want)) != loop {
+			t.Fatalf("fountain %v: %d parts in the loop, want %d", options != nil, len(want), loop)
+		}
+		for _, first := range []uint64{1, 7, loop - 1, loop, loop + 2} {
+			seen := 0
+			for part, frame := range stream.Frames(capacity, first) {
+				if seq, ok := FrameSeq(frame); !ok || uint64(seq) != part {
+					t.Fatalf("fountain %v, first %d: FrameSeq = %d/%t, want %d", options != nil, first, seq, ok, part)
+				}
+				for i := 0; headerLen+i*PartLen < len(frame); i++ {
+					if !bytes.Equal(frame[headerLen+i*PartLen:headerLen+(i+1)*PartLen], want[(part+uint64(i))%loop]) {
+						t.Fatalf("fountain %v, first %d: part %d differs", options != nil, first, part+uint64(i))
+					}
+					seen++
+				}
+			}
+			if uint64(seen) != loop {
+				t.Fatalf("fountain %v, first %d: yielded %d parts, want %d", options != nil, first, seen, loop)
 			}
 		}
 	}
 }
 
-func fingerprint(stream *Stream) string {
-	hash := sha256.New()
-	for frame := range stream.FrameBytes() {
-		var size [4]byte
-		binary.BigEndian.PutUint32(size[:], uint32(len(frame)))
-		hash.Write(size[:])
-		hash.Write(frame)
+func TestDuplicateFramesAreFree(t *testing.T) {
+	data := make([]byte, 5000)
+	rand.New(rand.NewSource(4)).Read(data)
+	for _, options := range [][]Option{nil, {WithFountain(2)}} {
+		stream, err := Encode("f.bin", data, options...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		collector := NewCollector(Limits{})
+		var once Progress
+		for _, frame := range stream.Frames(200, 0) {
+			if once, err = collector.AddBytes(frame); err != nil {
+				t.Fatal(err)
+			}
+			again, err := collector.AddBytes(frame)
+			if err != nil || again != once {
+				t.Fatalf("fountain %v: a frame again gave %+v, %v, want %+v", options != nil, again, err, once)
+			}
+			if once.Done {
+				break
+			}
+		}
+		if !once.Done {
+			t.Fatalf("fountain %v: not done after one loop", options != nil)
+		}
 	}
-	return fmt.Sprintf("%x", hash.Sum(nil))
+}
+
+// Encode admits just the streams a collector with the default limits
+// takes, and those include a 64 MiB file, serve's largest barcode
+// transfer, in both modes.
+func TestEncodeAdmitsWhatReceiversTake(t *testing.T) {
+	for _, flags := range []byte{0, flagFountain} {
+		fountain := flags&flagFountain != 0
+		largest := sort.Search(maxParts+1, func(k int) bool { return !receivable(k+1, 0, fountain) })
+		if want := (64<<20 + 4096) / PartLen; largest < want {
+			t.Errorf("flags %#x: Encode admits %d parts at most, want %d", flags, largest, want)
+		}
+		for k, ok := range map[int]bool{largest: true, largest + 1: false} {
+			raw := make([]byte, headerLen+PartLen)
+			header{flags: flags, fileID: 1, k: k}.marshal(raw)
+			if _, err := NewCollector(Limits{}).AddBytes(raw); (err == nil) != ok {
+				t.Errorf("flags %#x, k = %d: collector error %v, want one %t", flags, k, err, !ok)
+			}
+		}
+	}
+}
+
+func TestRejectsMalformedFrames(t *testing.T) {
+	frame := func(flags byte, part uint32, k, parts int) []byte {
+		raw := make([]byte, headerLen+parts)
+		header{flags: flags, fileID: 1, part: part, k: k}.marshal(raw)
+		return raw
+	}
+	wrongVersion := frame(0, 0, 1, PartLen)
+	wrongVersion[2] = 3 << 4
+	for name, raw := range map[string][]byte{
+		"short":          []byte("qS"),
+		"magic":          append([]byte("xS"), frame(0, 0, 1, PartLen)[2:]...),
+		"version":        wrongVersion,
+		"reserved flags": frame(flagReserved, 0, 1, PartLen),
+		"no parts named": frame(0, 0, 0, PartLen),
+		"no part":        frame(0, 0, 1, 0),
+		"partial part":   frame(0, 0, 2, PartLen+3),
+		"past the end":   frame(0, 1, 2, 2*PartLen),
+	} {
+		if _, err := NewCollector(Limits{}).AddBytes(raw); err == nil {
+			t.Errorf("%s: collector accepted the frame", name)
+		}
+	}
 }
 
 func TestLimitsDefaults(t *testing.T) {
@@ -333,79 +493,63 @@ func TestLimitsDefaults(t *testing.T) {
 	}
 }
 
+func sequentialFrame(id uint32, k int) []byte {
+	raw := make([]byte, headerLen+PartLen)
+	header{fileID: id, k: k}.marshal(raw)
+	return raw
+}
+
 func TestCollectorRejectsStreamOverCollectionLimit(t *testing.T) {
 	collector := NewCollector(Limits{CollectedBytes: 8, DecodedBytes: 1024})
-	raw := make([]byte, headerLen+5)
-	header{fileID: 1, seq: 0, total: 2}.marshal(raw)
-	if _, err := collector.AddBytes(raw); err == nil {
-		t.Fatal("collector accepted frame geometry above its collection limit")
+	if _, err := collector.AddBytes(sequentialFrame(1, 2)); err == nil {
+		t.Fatal("collector accepted a stream above its collection limit")
+	}
+	fountain := make([]byte, headerLen+PartLen)
+	header{flags: flagFountain, fileID: 2, k: 2}.marshal(fountain)
+	if _, err := NewCollector(Limits{CollectedBytes: collectCost(2, true) - 1}).AddBytes(fountain); err == nil {
+		t.Fatal("collector accepted a fountain stream above its collection limit")
 	}
 }
 
 func TestCollectorCollectionLimitIsGlobalAndForgetReleasesIt(t *testing.T) {
-	collector := NewCollector(Limits{CollectedBytes: 10, DecodedBytes: 1024})
-	frame := func(id uint32) []byte {
-		raw := make([]byte, headerLen+6)
-		header{fileID: id, seq: 0, total: 1}.marshal(raw)
-		return raw
-	}
-	if _, err := collector.AddBytes(frame(1)); err != nil {
+	// one stream of a part holds the part and its bitset word
+	collector := NewCollector(Limits{CollectedBytes: 20, DecodedBytes: 1024})
+	if _, err := collector.AddBytes(sequentialFrame(1, 1)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := collector.AddBytes(frame(2)); err == nil {
+	if _, err := collector.AddBytes(sequentialFrame(2, 1)); err == nil {
 		t.Fatal("collector exceeded its global collection limit")
 	}
 	if _, ok := collector.streams[2]; ok {
 		t.Fatal("collector retained a stream whose first frame was rejected")
 	}
 	collector.Forget(1)
-	if _, err := collector.AddBytes(frame(2)); err != nil {
+	if _, err := collector.AddBytes(sequentialFrame(2, 1)); err != nil {
 		t.Fatalf("collector did not release forgotten stream memory: %v", err)
 	}
 }
 
 func TestCollectorBoundsActiveStreams(t *testing.T) {
 	collector := NewCollector(Limits{CollectedBytes: 1024, DecodedBytes: 1024, Streams: 1})
-	frame := func(id uint32) []byte {
-		raw := make([]byte, headerLen+1)
-		header{fileID: id, seq: 0, total: 2}.marshal(raw)
-		return raw
-	}
-	if _, err := collector.AddBytes(frame(1)); err != nil {
+	if _, err := collector.AddBytes(sequentialFrame(1, 2)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := collector.AddBytes(frame(2)); err == nil {
+	if _, err := collector.AddBytes(sequentialFrame(2, 2)); err == nil {
 		t.Fatal("collector exceeded its active stream limit")
 	}
 	collector.Forget(1)
-	if _, err := collector.AddBytes(frame(2)); err != nil {
+	if _, err := collector.AddBytes(sequentialFrame(2, 2)); err != nil {
 		t.Fatalf("collector did not release a forgotten stream slot: %v", err)
 	}
 }
 
-func TestCollectorBoundsFrameCount(t *testing.T) {
-	collector := NewCollector(Limits{CollectedBytes: 1024, DecodedBytes: 1024})
-	collector.maxFrames = 1
-	frame := func(seq uint16) []byte {
-		raw := make([]byte, headerLen+1)
-		header{fileID: 1, seq: seq, total: 2}.marshal(raw)
-		return raw
-	}
-	if _, err := collector.AddBytes(frame(0)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := collector.AddBytes(frame(1)); err == nil {
-		t.Fatal("collector exceeded its frame count limit")
-	}
-}
-
 func TestCollectorBoundsDecompressedContainer(t *testing.T) {
-	stream, err := Encode("large.txt", bytes.Repeat([]byte(`x`), 4096), 84)
+	stream, err := Encode("large.txt", bytes.Repeat([]byte(`x`), 4096))
 	if err != nil {
 		t.Fatal(err)
 	}
 	collector := NewCollector(Limits{DecodedBytes: 1024})
-	for raw := range stream.FrameBytes() {
+	for _, raw := range stream.Frames(84, 0) {
 		if _, err := collector.AddBytes(raw); err != nil {
 			t.Fatal(err)
 		}
@@ -415,37 +559,16 @@ func TestCollectorBoundsDecompressedContainer(t *testing.T) {
 	}
 }
 
-func TestCollectorBoundsSequentialPayload(t *testing.T) {
-	collector := NewCollector(Limits{PayloadBytes: 10})
-	frame := func(seq uint16, chunkLen int) []byte {
-		raw := make([]byte, headerLen+chunkLen)
-		header{fileID: 1, seq: seq, total: 3}.marshal(raw)
-		return raw
-	}
-	// a short first chunk passes the geometry check; the sum of the
-	// chunks held is what bounds the payload
-	if _, err := collector.AddBytes(frame(2, 1)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := collector.AddBytes(frame(0, 6)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := collector.AddBytes(frame(1, 6)); err == nil {
-		t.Fatal("collector assembled a sequential payload above its limit")
-	}
-}
-
-func TestCollectorBoundsFountainPayload(t *testing.T) {
-	frame := func() []byte {
-		raw := make([]byte, headerLen+4)
-		header{flags: flagFountain, fileID: 1, seq: 0, total: 4}.marshal(raw)
-		return raw
-	}
-	if _, err := NewCollector(Limits{PayloadBytes: 15}).AddBytes(frame()); err == nil {
-		t.Fatal("collector accepted a fountain message above its payload limit")
-	}
-	if _, err := NewCollector(Limits{PayloadBytes: 16}).AddBytes(frame()); err != nil {
-		t.Fatalf("collector rejected a fountain message at its payload limit: %v", err)
+func TestCollectorBoundsPayload(t *testing.T) {
+	for _, flags := range []byte{0, flagFountain} {
+		raw := make([]byte, headerLen+PartLen)
+		header{flags: flags, fileID: 1, k: 2}.marshal(raw)
+		if _, err := NewCollector(Limits{PayloadBytes: 2*PartLen - 1}).AddBytes(raw); err == nil {
+			t.Errorf("flags %#x: collector accepted a message above its payload limit", flags)
+		}
+		if _, err := NewCollector(Limits{PayloadBytes: 2 * PartLen}).AddBytes(raw); err != nil {
+			t.Errorf("flags %#x: collector rejected a message at its payload limit: %v", flags, err)
+		}
 	}
 }
 
@@ -471,9 +594,12 @@ func TestCollectorBoundsZstdWindow(t *testing.T) {
 		{24, false},
 	} {
 		payload := zstdRawFrame(tt.windowLog)
-		raw := make([]byte, headerLen+len(payload))
-		header{fileID: crc32.Checksum(payload, crcTable), seq: 0, total: 1}.marshal(raw)
-		copy(raw[headerLen:], payload)
+		msg := binary.AppendUvarint(nil, uint64(len(payload)))
+		msg = append(msg, payload...)
+		k := (len(msg) + PartLen - 1) / PartLen
+		raw := make([]byte, headerLen+k*PartLen)
+		header{fileID: crc32.Checksum(payload, crcTable), k: k}.marshal(raw)
+		copy(raw[headerLen:], msg)
 		collector := NewCollector(Limits{})
 		if _, err := collector.AddBytes(raw); err != nil {
 			t.Fatal(err)

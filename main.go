@@ -66,12 +66,12 @@ const (
 	minJABFPS      = 0.1
 	maxJABFPS      = 60
 
-	// everyCode is the redundancy that makes a stream go through all
-	// fountain codes of the format, one for each 16-bit seed, before it
-	// repeats one. A short loop brings back the symbols that a camera
-	// failed to read, and a receiver may need one of them to finish; a
-	// new code carries the same blocks in another symbol.
-	everyCode = math.MaxUint16 + 1
+	// everyCode is the redundancy that makes a stream send coded parts
+	// without end: the format's 2^32 part indices before it repeats
+	// one. A short loop brings back the symbols that a camera failed to
+	// read, and a receiver may need one of them to finish; new coded
+	// parts serve it as well, in another symbol.
+	everyCode = math.MaxFloat64
 )
 
 type byteSizeValue int64
@@ -173,7 +173,7 @@ type server struct {
 	frameStore      *frameStore
 	diag            *decoderDiag // nil unless -decoder-diag is set
 	archiveStatuses archiveStatusStore
-	seeds           seedMemory
+	parts           partMemory
 	jabStreams      atomic.Int64 // numbers the /jab/ streams
 }
 
@@ -941,9 +941,9 @@ func jabOptions(query url.Values) (*jabstream.Options, error) {
 // endless stream of JAB Code symbols, the higher-density color peer of
 // the QR sender with the same per-request guarantees. The query may
 // choose the stream's settings, see jabOptions. A stream goes on with
-// the fountain codes after the last one sent of the same file and
-// plan, see seedMemory. The start and the end of a stream are logged
-// with its number, its first seq and all its settings, because the
+// the parts after the last one sent of the same file, whatever its
+// settings, see partMemory. The start and the end of a stream are logged
+// with its number, its first part and all its settings, because the
 // fileID alone does not tell two streams of one file apart, and with
 // the time in Unix milliseconds: the symbol n after the first goes out
 // n/fps after the start, so a camera frame can be matched to the
@@ -982,9 +982,7 @@ func (s *server) jab(w http.ResponseWriter, req *http.Request) {
 	}
 	used := st.Options()
 	id := s.jabStreams.Add(1)
-	key := seedKey{st.FileID(), used.Plan}
-	total := st.NumFrames()
-	sender := &jabstream.Sender{Stream: st, First: s.seeds.first(key)}
+	sender := &jabstream.Sender{Stream: st, First: s.parts.first(st.FileID())}
 	var live *liveStream
 	if s.diag != nil {
 		steered := req.URL.Query().Get(`fps`) == ``
@@ -994,10 +992,10 @@ func (s *server) jab(w http.ResponseWriter, req *http.Request) {
 		live = s.diag.open(id, req.URL.Path, st, sender, steered, time.Now())
 		defer func() { s.diag.close(live, time.Now()) }()
 	}
-	sender.Sent = func(seq int, at time.Time) {
-		s.seeds.sent(key, seq, total)
+	sender.Sent = func(part uint64, parts int, at time.Time) {
+		s.parts.sent(st.FileID(), part+uint64(parts))
 		if live != nil {
-			s.diag.sent(live, seq, at)
+			s.diag.sent(live, int64(part), at)
 		}
 	}
 	stream := fmt.Sprintf("stream=%d first=%d path=%q file_id=%08x colors=%d ecc=%d version=%d module=%d fps=%g",

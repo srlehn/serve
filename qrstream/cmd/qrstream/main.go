@@ -220,10 +220,7 @@ feed:
 	}
 	close(jobs)
 	wg.Wait()
-	if !last.Done {
-		check(fmt.Errorf("incomplete: %d/%d frames, missing %v", last.Have, last.Total, c.Missing(last.FileID)))
-	}
-	name, data, err := c.File()
+	name, data, err := finish(c, last)
 	check(err)
 	if *out == "-" {
 		_, err = os.Stdout.Write(data)
@@ -234,6 +231,18 @@ feed:
 	dst := filepath.Join(*out, filepath.Base(name))
 	check(os.WriteFile(dst, data, 0o644))
 	fmt.Fprintf(os.Stderr, "wrote %s (%d bytes)\n", dst, len(data))
+}
+
+// finish returns the file after the last frame of the input. The last
+// progress can be short of done although the collector holds enough: it
+// spaces its tries to solve a file and expects more frames, and only
+// File tries with what there is.
+func finish(c *qrstream.Collector, last qrstream.Progress) (name string, data []byte, err error) {
+	name, data, err = c.File()
+	if err != nil && !c.Done() {
+		err = fmt.Errorf("incomplete: %d/%d parts, missing %v", last.Have, last.Total, c.Missing(last.FileID))
+	}
+	return name, data, err
 }
 
 // frames yields all images contained in path ("-" for stdin); the

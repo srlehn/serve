@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/srlehn/serve/internal/barcodestream"
 	"github.com/srlehn/serve/jabstream"
 )
 
@@ -42,34 +43,29 @@ const (
 	writtenKept = maxJABFPS * 60
 )
 
-// seedMemory remembers where the streams of a file stopped, so that a
-// new request for the same file and symbol plan goes on with fountain
-// codes its receiver has not seen yet instead of starting again at
-// seed 0. The plan is part of the key because it sets the block size,
-// and codes of two block sizes do not combine.
-type seedMemory struct {
+// partMemory remembers where the streams of a file stopped, so that a
+// new request for the same file goes on with parts its receiver has not
+// seen yet instead of starting again at part 0. Parts are the same for
+// every symbol plan, so a request with other colors or error
+// correction goes on too, and the receiver keeps its progress.
+type partMemory struct {
 	mu   sync.Mutex
-	next map[seedKey]int
+	next map[uint32]uint64 // by file ID
 }
 
-type seedKey struct {
-	fileID uint32
-	plan   jabstream.Plan
-}
-
-func (m *seedMemory) first(key seedKey) int {
+func (m *partMemory) first(fileID uint32) uint64 {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.next[key]
+	return m.next[fileID]
 }
 
-func (m *seedMemory) sent(key seedKey, seq, total int) {
+func (m *partMemory) sent(fileID uint32, next uint64) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.next == nil {
-		m.next = make(map[seedKey]int)
+		m.next = make(map[uint32]uint64)
 	}
-	m.next[key] = (seq + 1) % total
+	m.next[fileID] = next
 }
 
 // decoderDiag takes the decoder's records from a receiving phone in a
@@ -107,11 +103,11 @@ func newDecoderDiag(prefix string, logger *log.Logger) (*decoderDiag, error) {
 
 // decoderRecord holds the keys serve reads from a decoder record; a
 // record may carry any others, which serve stores without reading. A
-// record with a file ID and a seq is a read symbol, any other an
-// unread frame.
+// record with a file ID and a seq, the symbol's first part, is a read
+// symbol, any other an unread frame.
 type decoderRecord struct {
 	FileID string `json:"file_id"`
-	Seq    *int   `json:"seq"`
+	Seq    *int64 `json:"seq"`
 	// CaptureMS is the camera frame's time in Unix milliseconds.
 	CaptureMS int64 `json:"capture_ms"`
 	// Outcome says where the decode of an unread frame stopped.
@@ -120,13 +116,13 @@ type decoderRecord struct {
 
 // liveStream is a running /jab/ stream as the diagnostics see it.
 type liveStream struct {
-	id      int64
-	fileID  uint32
-	block   int
-	total   int
-	sender  *jabstream.Sender
-	steered bool
-	written map[int]time.Time // recent symbols by seq
+	id         int64
+	fileID     uint32
+	frameBytes int // the parts of one frame
+	sender     *jabstream.Sender
+	steered    bool
+	written    map[int64]time.Time // recent symbols by first part
+	order      []int64             // the written symbols, oldest first
 
 	// offset is the least capture time minus write time over the
 	// reads: the phone's clock against serve's, plus the delay to
@@ -136,12 +132,12 @@ type liveStream struct {
 
 	// the current level
 	levelStart time.Time
-	shown      int          // symbols written in the window
-	reads      int          // reads received
-	read       map[int]bool // symbols written in the window and read
+	shown      int            // symbols written in the window
+	reads      int            // reads received
+	read       map[int64]bool // symbols written in the window and read
 	misses     map[string]int
 
-	best    float64 // the most new parts a second of a level
+	best    float64 // the most new symbols a second of a level
 	bestFPS float64
 	done    bool // steering settled on its limit
 }
@@ -155,13 +151,12 @@ func (d *decoderDiag) open(id int64, path string, st *jabstream.Stream, sender *
 	ls := &liveStream{
 		id:         id,
 		fileID:     st.FileID(),
-		block:      st.BlockLen(),
-		total:      st.NumFrames(),
+		frameBytes: st.PartsPerFrame() * barcodestream.PartLen,
 		sender:     sender,
 		steered:    steered,
-		written:    make(map[int]time.Time),
+		written:    make(map[int64]time.Time),
 		levelStart: at,
-		read:       make(map[int]bool),
+		read:       make(map[int64]bool),
 		misses:     make(map[string]int),
 	}
 	d.mu.Lock()
@@ -180,11 +175,11 @@ func (d *decoderDiag) open(id int64, path string, st *jabstream.Stream, sender *
 		Module  int     `json:"module"`
 		FPS     float64 `json:"fps"`
 		Steered bool    `json:"steered"`
-		Block   int     `json:"block"`
-		First   int     `json:"first"`
+		Parts   int     `json:"parts"`
+		First   uint64  `json:"first"`
 	}{at.UnixMilli(), `start`, id, path, fmt.Sprintf(`%08x`, ls.fileID),
 		used.Plan.Colors, used.Plan.ECC, used.Plan.Version, used.ModulePx,
-		sender.FPS(), steered, ls.block, sender.First})
+		sender.FPS(), steered, st.PartsPerFrame(), sender.First})
 	if err == nil {
 		d.display(append(line, '\n'))
 	}
@@ -206,12 +201,14 @@ func (d *decoderDiag) close(ls *liveStream, at time.Time) {
 
 // sent records a symbol that went out, and at the end of a level
 // reports it and steers.
-func (d *decoderDiag) sent(ls *liveStream, seq int, at time.Time) {
+func (d *decoderDiag) sent(ls *liveStream, seq int64, at time.Time) {
 	d.mu.Lock()
-	if ls.total > writtenKept {
-		delete(ls.written, (seq-writtenKept+ls.total)%ls.total)
+	if len(ls.order) == writtenKept {
+		delete(ls.written, ls.order[0])
+		ls.order = ls.order[1:]
 	}
 	ls.written[seq] = at
+	ls.order = append(ls.order, seq)
 	if ls.inWindow(at) {
 		ls.shown++
 	}
@@ -232,16 +229,16 @@ func (d *decoderDiag) sent(ls *liveStream, seq int, at time.Time) {
 
 // endLevel reports the level that ends at at and starts the next. For
 // a steered stream it returns the next rate, or 0 to keep the rate:
-// the rate rises while the new parts read a second rise, and settles
+// the rate rises while the new symbols read a second rise, and settles
 // on the best one once they fall. Until a read arrives there is
 // nothing to judge, and the rate stays.
 func (ls *liveStream) endLevel(at time.Time) (report string, next float64) {
 	fps := ls.sender.FPS()
 	rate := float64(len(ls.read)) / steerWindow.Seconds()
-	kib := rate * float64(ls.block) / 1024
+	kib := rate * float64(ls.frameBytes) / 1024
 	if ls.reads > 0 || len(ls.misses) > 0 {
 		var b strings.Builder
-		fmt.Fprintf(&b, `jab diag stream=%d fps=%g shown=%d reads=%d new=%d parts/s=%.2f KiB/s=%.2f`,
+		fmt.Fprintf(&b, `jab diag stream=%d fps=%g shown=%d reads=%d new=%d symbols/s=%.2f KiB/s=%.2f`,
 			ls.id, fps, ls.shown, ls.reads, len(ls.read), rate, kib)
 		if len(ls.misses) > 0 {
 			b.WriteString(` misses=`)
@@ -270,8 +267,8 @@ func (ls *liveStream) endLevel(at time.Time) (report string, next float64) {
 			next = ls.bestFPS
 		}
 		if ls.done {
-			limit := fmt.Sprintf(`jab steer stream=%d limit fps=%g parts/s=%.2f KiB/s=%.2f`,
-				ls.id, ls.bestFPS, ls.best, ls.best*float64(ls.block)/1024)
+			limit := fmt.Sprintf(`jab steer stream=%d limit fps=%g symbols/s=%.2f KiB/s=%.2f`,
+				ls.id, ls.bestFPS, ls.best, ls.best*float64(ls.frameBytes)/1024)
 			report = strings.TrimPrefix(report+"\n"+limit, "\n")
 		} else if report != `` {
 			report += fmt.Sprintf(` next_fps=%g`, next)
@@ -381,8 +378,8 @@ func parseDecoderRecords(data []byte) ([]byte, []decoderRecord, error) {
 		if r.FileID != `` && !validFileID(r.FileID) {
 			return nil, nil, fmt.Errorf(`record %d: file_id must be 8 lowercase hex digits`, n+1)
 		}
-		if r.Seq != nil && (*r.Seq < 0 || *r.Seq > math.MaxUint16) {
-			return nil, nil, fmt.Errorf(`record %d: seq must be 0 to %d`, n+1, math.MaxUint16)
+		if r.Seq != nil && (*r.Seq < 0 || *r.Seq > math.MaxUint32) {
+			return nil, nil, fmt.Errorf(`record %d: seq must be 0 to %d`, n+1, uint32(math.MaxUint32))
 		}
 		lines = append(append(lines, line...), '\n')
 		batch = append(batch, r)

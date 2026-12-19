@@ -26,14 +26,14 @@ const (
 	// raw qS frame.
 	SealLen = 4
 	// minSealedLen is the smallest well-formed sealed frame: the qS
-	// header, one payload byte, and the checksum.
-	minSealedLen = 11 + 1 + SealLen
+	// header, one part, and the checksum.
+	minSealedLen = 14 + 8 + SealLen
 )
 
 var crcTable = crc32.MakeTable(crc32.Castagnoli)
 
 var (
-	ErrFrameTooShort = errors.New(`receive: sealed frame is shorter than 16 bytes`)
+	ErrFrameTooShort = errors.New(`receive: sealed frame is shorter than 26 bytes`)
 	ErrFrameChecksum = errors.New(`receive: frame checksum mismatch`)
 )
 
@@ -70,12 +70,12 @@ func FrameID(sealed []byte) (fileID uint32, ok bool) {
 	return barcodestream.FrameID(frame)
 }
 
-// FrameSeq returns the number in a sealed frame's header, which names
-// the symbol within its stream: the seed of the code in a fountain
-// stream, the index in a sequential one. With it a receiver can log
-// which symbol of the sender it has read. ok is false if the envelope
-// checksum or the frame header is invalid.
-func FrameSeq(sealed []byte) (seq uint16, ok bool) {
+// FrameSeq returns the index of a sealed frame's first part, which
+// names the symbol within its stream whatever the sender's symbol
+// plan. With it a receiver can log which symbol of the sender it has
+// read. ok is false if the envelope checksum or the frame header is
+// invalid.
+func FrameSeq(sealed []byte) (part uint32, ok bool) {
 	frame, err := OpenFrame(sealed)
 	if err != nil {
 		return 0, false
