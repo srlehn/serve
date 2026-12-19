@@ -76,6 +76,10 @@ button:not(:disabled):hover { background: var(--hover); }
 .file-size { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap; }
 .listing-head > #sortSize { justify-self: end; padding-right: 0; }
 .file-list { padding: 0; margin: 0; list-style: none; }
+/* The listing takes the rest of the window, so a drop below its rows still lands on it. */
+.browser:has(> .file-list) { display: flex; flex-direction: column; min-height: 100dvh; }
+.browser > .file-list { flex: 1; }
+.file-list.drop-target { outline: 2px dashed var(--link); outline-offset: -2px; background: var(--surface-bg); }
 .file-entry { min-height: 34px; }
 .file-entry:nth-child(even) { background: var(--surface-bg); }
 .file-entry:hover, .file-entry:focus-within { background: var(--hover); }

@@ -164,6 +164,7 @@ var (
 type server struct {
 	files           fs.FS
 	uploadRoot      *os.Root
+	placeUpload     sync.Mutex // held while an upload takes its name
 	archiveRoot     *os.Root
 	browser         *filebrowser.Handler
 	template        *template.Template
@@ -1554,11 +1555,19 @@ func (s *server) upload(w http.ResponseWriter, req *http.Request) {
 		s.requestError(w, req, http.StatusBadRequest, `upload destination is not a directory`, nil)
 		return
 	}
+	replace := true
+	if value := req.URL.Query().Get(`replace`); value != `` {
+		if replace, err = strconv.ParseBool(value); err != nil {
+			s.requestError(w, req, http.StatusBadRequest, `replace must be true or false`, err)
+			return
+		}
+	}
 	mr, err := req.MultipartReader()
 	if err != nil {
 		s.requestError(w, req, http.StatusBadRequest, `expected a multipart upload`, err)
 		return
 	}
+	var taken []string
 	for {
 		p, err := mr.NextPart()
 		if err == io.EOF {
@@ -1580,8 +1589,14 @@ func (s *server) upload(w http.ResponseWriter, req *http.Request) {
 			p.Close()
 			continue
 		}
-		written, err := storeUpload(s.uploadRoot, dir, name, p)
+		written, err := s.storeUpload(dir, name, p, replace)
 		p.Close()
+		if !replace && errors.Is(err, fs.ErrExist) {
+			// the other files of the request are stored all the same;
+			// reading on also lets the client see the answer
+			taken = append(taken, name)
+			continue
+		}
 		if err != nil {
 			status := http.StatusInternalServerError
 			message := `could not store upload`
@@ -1602,6 +1617,10 @@ func (s *server) upload(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 		s.logger.Printf("upload path=%q bytes=%d", filepath.ToSlash(filepath.Join(dir, name)), written)
+	}
+	if len(taken) > 0 {
+		s.requestError(w, req, http.StatusConflict, `not replaced: `+strings.Join(taken, `, `), nil)
+		return
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -1625,11 +1644,31 @@ func (r uploadPartReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
-func storeUpload(root *os.Root, dir, name string, src *multipart.Part) (int64, error) {
+// storeUpload writes one uploaded file. Without replace it leaves a
+// name that is in use alone and returns fs.ErrExist.
+func (s *server) storeUpload(dir, name string, src *multipart.Part, replace bool) (int64, error) {
 	if name == `.` || !filepath.IsLocal(name) {
 		return 0, fs.ErrInvalid
 	}
+	root := s.uploadRoot
 	target := filepath.Join(dir, name)
+	// free tells whether the upload may take the name
+	free := func() error {
+		if replace {
+			return nil
+		}
+		_, err := root.Lstat(target)
+		if err == nil {
+			return fs.ErrExist
+		}
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	if err := free(); err != nil {
+		return 0, err
+	}
 	temp, tempName, err := createUploadTemp(root, dir)
 	if err != nil {
 		return 0, err
@@ -1651,8 +1690,15 @@ func storeUpload(root *os.Root, dir, name string, src *multipart.Part) (int64, e
 	if err := temp.Close(); err != nil {
 		return 0, err
 	}
-	// Replacement is intentional. The temporary file keeps an aborted
-	// upload from leaving a partially written destination.
+	// The temporary file keeps an aborted upload from leaving a
+	// partially written destination. The name can have been taken while
+	// this one was written, and the lock keeps other uploads from taking
+	// it between the check and the rename.
+	s.placeUpload.Lock()
+	defer s.placeUpload.Unlock()
+	if err := free(); err != nil {
+		return 0, err
+	}
 	if err := root.Rename(tempName, target); err != nil {
 		return 0, err
 	}

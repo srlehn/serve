@@ -21,6 +21,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -497,6 +498,71 @@ func TestStoreFrameRouteNeedsFlag(t *testing.T) {
 	}
 	if rec.Code < http.StatusBadRequest {
 		t.Fatalf("frame store fallthrough status = %d, want an error", rec.Code)
+	}
+}
+
+// An upload that may not replace anything stores what it can and names
+// the files it left alone, also one that appeared after the client
+// looked and a name that the request itself holds twice.
+func TestUploadWithoutReplacing(t *testing.T) {
+	srv, dir := testServer(t)
+	if err := os.WriteFile(filepath.Join(dir, `theirs.txt`), []byte(`theirs`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	srv.upload(rec, uploadFilesRequest(t, `/upload?replace=false`,
+		uploadFile{name: `theirs.txt`, data: []byte(`mine`)},
+		uploadFile{name: `new.txt`, data: []byte(`first`)},
+		uploadFile{name: `new.txt`, data: []byte(`second`)},
+		uploadFile{name: `last.txt`, data: []byte(`last`)},
+	))
+	if body := strings.TrimSpace(rec.Body.String()); rec.Code != http.StatusConflict || body != `not replaced: theirs.txt, new.txt` {
+		t.Errorf("upload = %d %q, want 409 naming both files", rec.Code, body)
+	}
+	for name, want := range map[string]string{`theirs.txt`: `theirs`, `new.txt`: `first`, `last.txt`: `last`} {
+		if got, err := os.ReadFile(filepath.Join(dir, name)); err != nil || string(got) != want {
+			t.Errorf("%s = %q, %v; want %q", name, got, err, want)
+		}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 3 {
+		t.Errorf("%d entries, %v; want the 3 files and no temporary one", len(entries), err)
+	}
+
+	rec = httptest.NewRecorder()
+	srv.upload(rec, uploadRequest(t, `/upload?replace=perhaps`, `x.txt`, []byte(`x`)))
+	if rec.Code != http.StatusBadRequest {
+		t.Errorf("a bad replace value gave %d, want 400", rec.Code)
+	}
+}
+
+// Of uploads that take the same free name at once, one gets it.
+func TestConcurrentUploadsWithoutReplacing(t *testing.T) {
+	srv, dir := testServer(t)
+	const uploads = 16
+	codes := make([]int, uploads)
+	var wg sync.WaitGroup
+	for i := range uploads {
+		req := uploadRequest(t, `/upload?replace=false`, `same.txt`, []byte{byte('a' + i)})
+		wg.Go(func() {
+			rec := httptest.NewRecorder()
+			srv.upload(rec, req)
+			codes[i] = rec.Code
+		})
+	}
+	wg.Wait()
+	got, err := os.ReadFile(filepath.Join(dir, `same.txt`))
+	if err != nil || len(got) != 1 {
+		t.Fatalf("stored %q, %v", got, err)
+	}
+	for i, code := range codes {
+		want := http.StatusConflict
+		if got[0] == byte('a'+i) {
+			want = http.StatusNoContent
+		}
+		if code != want {
+			t.Errorf("upload %c = %d, want %d with %s stored", 'a'+i, code, want, got)
+		}
 	}
 }
 
