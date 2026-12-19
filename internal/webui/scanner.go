@@ -10,12 +10,6 @@ type ScannerBackend struct {
 	DialogTitle   string
 	IdlePrompt    string
 	TransferLabel string
-	// BurstFrames is how many camera frames the page captures in
-	// quick succession before decoding them as one sequence. A
-	// decoder that accumulates evidence across frames of one symbol
-	// (jabcode Stream) needs several captures of the same displayed
-	// frame; a single-shot decoder wants 1.
-	BurstFrames int
 }
 
 func QRScannerBackend(browserLogging bool) ScannerBackend {
@@ -30,7 +24,6 @@ func QRScannerBackend(browserLogging bool) ScannerBackend {
 		DialogTitle:   `receive QR stream`,
 		IdlePrompt:    `point the camera at the QR codes`,
 		TransferLabel: `QR`,
-		BurstFrames:   1,
 	}
 }
 
@@ -46,6 +39,5 @@ func JABScannerBackend(browserLogging bool) ScannerBackend {
 		DialogTitle:   `receive JAB Code stream`,
 		IdlePrompt:    `point the camera at the JAB Code stream`,
 		TransferLabel: `JAB Code`,
-		BurstFrames:   4,
 	}
 }

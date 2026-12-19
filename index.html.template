@@ -148,8 +148,8 @@
                 {{if .UploadURL}}<button type="button" data-open="uploadDialog" aria-label="Upload files" title="Upload files"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><use href="#action-icon-upload"/></svg><span>Upload</span></button>{{end}}{{end}}
                 <button class="camera-open" type="button" data-https-url="{{.HTTPSURL}}"
                     data-scanner-id="{{.Scanner.ID}}" data-worker-url="{{.Scanner.WorkerURL}}"
-                    data-idle-prompt="{{.Scanner.IdlePrompt}}" data-transfer-label="{{.Scanner.TransferLabel}}"
-                    data-burst-frames="{{.Scanner.BurstFrames}}"{{if .FrameStoreURL}} data-frame-store-url="{{.FrameStoreURL}}"{{end}}
+                    data-idle-prompt="{{.Scanner.IdlePrompt}}" data-transfer-label="{{.Scanner.TransferLabel}}"{{if .FrameStoreURL}}
+                    data-frame-store-url="{{.FrameStoreURL}}"{{end}}
                     title="Receive a file by camera" aria-label="Receive a file by camera"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><use href="#action-icon-camera"/></svg><span>Receive</span></button>
                 {{if not .Offline}}{{if .ShowQR}}<button type="button" data-open="connectDialog" aria-label="Open on another device" title="Open on another device"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><use href="#action-icon-connect"/></svg><span class="connect-label">Connect</span></button>{{end}}{{end}}
                 <button type="button" data-open="settingsDialog" aria-label="Settings" title="Settings"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><use href="#action-icon-settings"/></svg></button>
@@ -237,7 +237,7 @@
                     <button class="scanner-choice-button" type="button" data-scanner-id="{{.ID}}"
                         data-worker-url="{{.WorkerURL}}" data-dialog-title="{{.DialogTitle}}"
                         data-idle-prompt="{{.IdlePrompt}}" data-transfer-label="{{.TransferLabel}}"
-                        data-burst-frames="{{.BurstFrames}}" aria-label="scan {{.TransferLabel}} stream">
+                        aria-label="scan {{.TransferLabel}} stream">
                         <span class="scanner-choice-icon"><svg viewBox="0 0 16 16" aria-hidden="true"><use href="#{{.IconID}}"/></svg></span>
                         <span class="scanner-choice-label">Scan {{.TransferLabel}}</span>
                     </button>{{end}}
@@ -783,7 +783,6 @@
         workerURL: cameraButton.dataset.workerUrl,
         idlePrompt: cameraButton.dataset.idlePrompt,
         transferLabel: cameraButton.dataset.transferLabel,
-        burstFrames: Math.max(1, Number(cameraButton.dataset.burstFrames) || 1),
     });
     const camDialog = document.querySelector('.camera-dialog');
     const scannerChoice = camDialog.querySelector('.scanner-choice');
@@ -892,7 +891,6 @@
         // Invalidate that pending start so it cannot clear this error.
         if (openingCamera) stopScanning();
         scanning = false;
-        dropBurst();
         stopDecoder();
         resetFrameProgress();
         camProgress.textContent = message;
@@ -923,6 +921,7 @@
             if (worker !== scanWorker) return;
             scanBusy = false;
             scanResult(e.data);
+            scanSoon();
         });
         worker.addEventListener('error', e => {
             /* log every worker death, even a stale one: the detail
@@ -996,27 +995,13 @@
         });
     }
     {{end}}
-    /* burst capture: the jab Stream decoder accumulates evidence
-       across several looks at the SAME displayed symbol, but one
-       decode takes longer than the sender shows a frame. So a burst
-       of frames is grabbed in quick succession (spanning about one
-       display period) and fed to the decoder in sequence. Captured
-       frames always reach the decoder, however long that takes: its
-       evidence admission has no staleness clock, so a late frame
-       still contributes, while a dropped one is evidence thrown
-       away. The queue stays bounded anyway - the next burst starts
-       only once the current one has drained. A burst is discarded
-       only when one of its frames decodes; the rest show the same,
-       now-recognized symbol. Single-shot decoders use bursts of 1. */
-    let burst = [];       // captured frames waiting for the worker
-    let burstCapture = 0; // frames still to capture for this burst
-    function dropBurst() {
-        burst = [];
-        burstCapture = 0;
-    }
+    /* the decoder always gets the newest camera frame, as soon as it
+       is free: a frame kept waiting shows a symbol the sender may
+       already have replaced. scanSoon asks for the next frame after
+       each result; the open scanner sets it. */
+    let scanSoon = () => {};
     function restartDecoder() {
         if (!camStream) { startCamera(); return; }
-        dropBurst();
         stopDecoder();
         camProgress.textContent = 'restarting decoder';
         if (!loadDecoder()) return;
@@ -1048,7 +1033,6 @@
             workerURL: button.dataset.workerUrl,
             idlePrompt: button.dataset.idlePrompt,
             transferLabel: button.dataset.transferLabel,
-            burstFrames: Math.max(1, Number(button.dataset.burstFrames) || 1),
         });
         cameraTitle.textContent = button.dataset.dialogTitle;
         frameProgress.setAttribute('aria-label',
@@ -1074,9 +1058,6 @@
     });
     function scanResult(result) {
         if (!result) return;
-        /* any recognized frame means the burst did its job; the
-           remaining captures show the same symbol */
-        dropBurst();
         if (result.error) {
             qlog('scanner error ' + result.error);
             if (result.recoverable) {
@@ -1170,8 +1151,8 @@
         if (scannerButtons.length > 1) showChooser();
         else startCamera();
     });
-    /* stop everything the current scan owns: the timer, the burst,
-       the decoder worker, and the camera track. Shared by the change
+    /* stop everything the current scan owns: the timer, the decoder
+       worker, and the camera track. Shared by the change
        button and the close handler, and it bumps the generation so an
        in-flight getUserMedia from the old session bails when it
        resolves. */
@@ -1184,7 +1165,6 @@
         pinchSpan = 0;
         scanning = false;
         clearInterval(scanTimer);
-        dropBurst();
         stopDecoder();
         resetFrameProgress();
         video.pause();
@@ -1319,8 +1299,8 @@
             const sh = video.videoHeight / cropZoom;
             const sx = (video.videoWidth - sw) / 2;
             const sy = (video.videoHeight - sh) / 2;
-            // A width-only limit makes portrait bursts much larger than
-            // landscape bursts. Keep the whole frame and bound both axes.
+            // A width-only limit makes portrait frames much larger than
+            // landscape frames. Keep the whole frame and bound both axes.
             const scale = Math.min(1, 1024 / (scannerBackend.id === 'jab' ? Math.max(sw, sh) : sw));
             const width = Math.max(1, Math.round(sw * scale));
             const height = Math.max(1, Math.round(sh * scale));
@@ -1331,27 +1311,13 @@
             storeFrame(img);
             return img;
         }
-        scanTimer = setInterval(() => {
-            if (!scanning || !video.videoWidth) return;
+        let framePending = false, lastFrame;
+        function scanNewest(frame) {
+            framePending = false;
+            if (!scanning || scanBusy || !scanWorker || !video.videoWidth || frame === lastFrame) return;
+            lastFrame = frame;
             try {
-                /* capture phase: grab the whole burst at tick pace
-                   regardless of the decoder, so its frames lie close
-                   together in time */
-                if (burstCapture > 0) {
-                    burst.push(captureFrame());
-                    burstCapture--;
-                    return;
-                }
-                if (scanBusy) return;
-                if (!burst.length) {
-                    /* start the next burst; the first frame is
-                       captured on this tick */
-                    burstCapture = scannerBackend.burstFrames - 1;
-                    burst.push(captureFrame());
-                    if (burstCapture > 0) return;
-                }
-                const img = burst.shift();
-                if (!scanWorker) return;
+                const img = captureFrame();
                 scanBusy = true;
                 scanWorker.postMessage(
                     { width: img.width, height: img.height, buffer: img.data.buffer },
@@ -1359,7 +1325,19 @@
             } catch (err) {
                 decoderFailed('camera frame failed: ' + err.message);
             }
-        }, 100);
+        }
+        /* a camera picture is decoded once: a frame is named by its
+           presented-frame count, or without the callback by the video
+           time. The tick only restarts a chain that stopped, as when
+           the worker was busy or the video not ready. */
+        scanSoon = 'requestVideoFrameCallback' in video
+            ? () => {
+                if (framePending) return;
+                framePending = true;
+                video.requestVideoFrameCallback((now, meta) => scanNewest(meta.presentedFrames));
+            }
+            : () => scanNewest(video.currentTime);
+        scanTimer = setInterval(scanSoon, 100);
     }
     cameraButton.addEventListener('click', openScanner);
     if (scannerChoice) scannerChoice.querySelector('.receive-files').addEventListener('click', closeCamera);
