@@ -167,6 +167,9 @@ func (s *Source) header(name string, entry fs.DirEntry) (fs.FileInfo, *tar.Heade
 	}
 	header.Uname = ``
 	header.Gname = ``
+	// reading the tree moves access times, so with them no two
+	// archives of it would be the same
+	header.AccessTime = time.Time{}
 	header.Format = tar.FormatPAX
 	var warnings []error
 	if s.metadata != nil {

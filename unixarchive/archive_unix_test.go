@@ -4,11 +4,53 @@ package unixarchive
 
 import (
 	"archive/tar"
+	"bytes"
 	"os"
 	"path/filepath"
 	"syscall"
 	"testing"
+	"time"
 )
+
+// Reading a file or a directory can move its access time, so an archive
+// that held it would differ from the one before, and with it the
+// identity of a transfer that goes on over several requests.
+func TestArchiveOfAnUntouchedTreeStaysTheSame(t *testing.T) {
+	directory := t.TempDir()
+	tree := filepath.Join(directory, "tree")
+	if err := os.Mkdir(tree, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(tree, "file")
+	if err := os.WriteFile(file, []byte("content"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	// an access time before the modification time moves on the next
+	// read even where the file system updates it rarely
+	for _, name := range []string{file, tree} {
+		if err := os.Chtimes(name, time.Unix(1e9, 0), time.Unix(1.1e9, 0)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	root, err := os.OpenRoot(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	var archives [2]bytes.Buffer
+	for i := range archives {
+		source, err := New(root.FS(), "tree", Options{OSRoot: root})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := source.WriteTo(t.Context(), &archives[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !bytes.Equal(archives[0].Bytes(), archives[1].Bytes()) {
+		t.Error("two archives of an untouched tree differ")
+	}
+}
 
 func TestArchiveUnixEntries(t *testing.T) {
 	directory := t.TempDir()
@@ -56,7 +98,7 @@ func TestArchiveUnixEntries(t *testing.T) {
 		t.Fatal(err)
 	}
 	header := members["bundle/a-original"].header
-	if header.Uid != int(stat.Uid) || header.Gid != int(stat.Gid) || header.AccessTime.IsZero() || header.ChangeTime.IsZero() {
+	if header.Uid != int(stat.Uid) || header.Gid != int(stat.Gid) || !header.AccessTime.IsZero() || header.ChangeTime.IsZero() {
 		t.Fatalf("Unix metadata was not preserved: %+v", header)
 	}
 }
