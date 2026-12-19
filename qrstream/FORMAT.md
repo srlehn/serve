@@ -1,4 +1,4 @@
-# qrstream wire format, version 1
+# qrstream wire format, version 2
 
 Normative description; enough to write an independent implementation.
 
@@ -16,7 +16,7 @@ shorter. Standard 4-module quiet zone.
 ```text
 offset length field
 0      2      magic: 0x71 0x53 ("qS")
-2      1      high nibble: format version = 1
+2      1      high nibble: format version = 2
               low nibble: flags
 3      4      fileID, big endian: CRC-32C (Castagnoli) of the
               complete payload (the possibly-compressed container)
@@ -76,11 +76,11 @@ name+data+options produce identical frames and fileID.
 
 ## Fountain mode (flags bit 0)
 
-Rateless Luby Transform coding: every frame is the XOR of a
+Rateless random linear coding over GF(2): every frame is the XOR of a
 seed-determined subset of K fixed source blocks, so a receiver
-reconstructs from *any* sufficiently large frame subset (typically a
-few percent more than K) - no specific frame is ever "the missing
-one".
+reconstructs from *any* frame subset that spans the K blocks, which
+takes barely more than K frames - no specific frame is ever "the
+missing one".
 
 Frame reinterpretation: `seq` carries the **block seed**, `total`
 carries **K**, the source-block count. The `seq < total` rule of
@@ -99,24 +99,24 @@ K is the smallest count such that `K*per >= len(uvarint ‖ payload)`.
 The K source blocks are `message[i*per : (i+1)*per]`. `fileID` remains
 CRC-32C of the (unpadded) payload.
 
-Block composition for a seed:
+Block composition for a seed, in unsigned 64-bit integer arithmetic
+that wraps:
 
-1. Seed an MT19937 PRNG (32-bit variant of Matsumoto/Nishimura with
-   the improved 1812433253 initializer; a 64-bit seed is folded by
-   XORing its halves - a no-op for uint16 seeds).
-1. Draw the degree d: take a uniform r in [0,1) and find the smallest
-   d with `idealSolitonCDF(K)[d] >= r`, where the one-based CDF is
-   cdf[1] = 1/K, cdf[i] = cdf[i-1] + 1/(i*(i-1)).
-1. Draw d distinct block indices uniformly from [0,K) by rejection
-   sampling; if d >= K, all indices are used and the PRNG is not
-   consulted.
+1. Let `bitlen(K)` be the number of bits of K, and
+   `w = max(1, min(2*bitlen(K), floor(K/2)))`. Each block is
+   included with probability w/K, which is close to 3 ln K / K.
+1. Start a SplitMix64 generator with state = seed. Each output adds
+   0x9e3779b97f4a7c15 to the state, then takes z = state,
+   z = (z ^ z>>30) * 0xbf58476d1ce4e5b9,
+   z = (z ^ z>>27) * 0x94d049bb133111eb, and returns z ^ z>>31.
+1. For i = 0, 1, ..., K-1 in order, draw one output r; block i is
+   selected if `r mod K < w`.
+1. If no block was selected, repeat the previous step with the same
+   generator, which goes on from where it stopped.
 1. The chunk is the XOR of the selected source blocks.
 
-The uniform-value derivations (Float64, Intn) follow Go's
-math/rand(v1) semantics on the raw MT19937 output;
-`internal/barcodestream/fountain.go` is the reference implementation,
-bit-compatible with google/gofountain's LubyCodec so the exact
-bit-level derivation is pinned by two independent codebases.
+`internal/barcodestream/fountain.go` is the reference implementation.
+The receiver solves the frames by Gaussian elimination over GF(2).
 
 The encoder emits one loop of ceil(K * redundancy) frames with seeds
 0,1,2,… (redundancy 2 by default, the factor txqr validated on real

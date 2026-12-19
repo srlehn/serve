@@ -78,8 +78,7 @@ type partial struct {
 
 	// fountain mode
 	blockLen int
-	picker   *ltPicker
-	matrix   *ltMatrix
+	solver   *solver
 	seen     map[uint16]bool // seeds already added
 	bytes    int64
 	frames   int
@@ -110,7 +109,12 @@ func (c *Collector) AddBytes(raw []byte) (Progress, error) {
 			return Progress{}, fmt.Errorf("qrstream: active stream limit of %d reached", c.limits.Streams)
 		}
 		blockLen := max(len(chunk), 1)
-		if int64(blockLen) > c.limits.CollectedBytes/int64(h.total) {
+		// a fountain stream also holds a solver row for each code
+		cost := blockLen
+		if h.flags&flagFountain != 0 {
+			cost += rowBytes(int(h.total))
+		}
+		if int64(cost) > c.limits.CollectedBytes/int64(h.total) {
 			return Progress{}, fmt.Errorf("qrstream: stream %08x frame geometry exceeds %d-byte collection limit", h.fileID, c.limits.CollectedBytes)
 		}
 		if int64(blockLen) > c.limits.PayloadBytes/int64(h.total) {
@@ -121,30 +125,29 @@ func (c *Collector) AddBytes(raw []byte) (Progress, error) {
 		return Progress{}, fmt.Errorf("qrstream: frame %d/%d inconsistent with stream %08x", h.seq, h.total, h.fileID)
 	}
 	if h.flags&flagFountain != 0 {
-		if p.matrix == nil {
+		if p.solver == nil {
 			p.blockLen = len(chunk)
-			p.picker = newLTPicker(int(h.total))
-			p.matrix = newLTMatrix(int(h.total))
+			p.solver = newSolver(int(h.total))
 			p.seen = make(map[uint16]bool)
 		}
 		if len(chunk) != p.blockLen {
 			return Progress{}, fmt.Errorf("qrstream: fountain block length %d inconsistent with stream %08x", len(chunk), h.fileID)
 		}
 		if !p.seen[h.seq] {
-			if err := c.reserve(p, len(chunk)); err != nil {
+			if err := c.reserve(p, len(chunk)+rowBytes(int(p.total))); err != nil {
 				return Progress{}, err
 			}
 			p.seen[h.seq] = true
-			p.matrix.addEquation(p.picker.indices(int64(h.seq)), bytes.Clone(chunk))
+			p.solver.add(composition(h.seq, int(h.total)), bytes.Clone(chunk))
 		}
 		if newStream {
 			c.streams[h.fileID] = p
 		}
 		return Progress{
 			FileID: h.fileID,
-			Have:   p.matrix.have(), // recovered source blocks
+			Have:   p.solver.have, // solver rows set
 			Total:  int(p.total),
-			Done:   p.matrix.determined(),
+			Done:   p.solver.determined(),
 		}, nil
 	}
 	if _, dup := p.chunks[h.seq]; !dup {
@@ -235,7 +238,7 @@ func (c *Collector) complete(fileID uint32) *partial {
 		return nil
 	}
 	if p.flags&flagFountain != 0 {
-		if p.matrix != nil && p.matrix.determined() {
+		if p.solver != nil && p.solver.determined() {
 			return p
 		}
 		return nil
@@ -278,8 +281,8 @@ func (c *Collector) fileLocked(id uint32) (name string, data []byte, err error) 
 	p := c.streams[id]
 	var payload []byte
 	if p.flags&flagFountain != 0 {
-		p.matrix.reduce()
-		msg := p.matrix.message(p.blockLen)
+		p.solver.reduce()
+		msg := p.solver.message(p.blockLen)
 		plen, n := binary.Uvarint(msg)
 		if n <= 0 || uint64(len(msg)-n) < plen {
 			return "", nil, fmt.Errorf("qrstream: stream %08x: corrupt fountain message length", id)

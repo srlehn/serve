@@ -152,23 +152,18 @@ func (s *Stream) FrameBytesFrom(first int) iter.Seq[[]byte] {
 		if s.total == 0 {
 			return
 		}
-		var picker *ltPicker
-		if s.flags&flagFountain != 0 {
-			picker = newLTPicker(s.k)
-		}
 		first = (first%s.total + s.total) % s.total
 		for n := range s.total {
-			if !yield(s.frame((first+n)%s.total, picker)) {
+			if !yield(s.frame((first + n) % s.total)) {
 				return
 			}
 		}
 	}
 }
 
-// frame builds the frame whose seq is i; picker is nil unless the
-// stream is in fountain mode.
-func (s *Stream) frame(i int, picker *ltPicker) []byte {
-	if picker == nil {
+// frame builds the frame whose seq is i.
+func (s *Stream) frame(i int) []byte {
+	if s.flags&flagFountain == 0 {
 		lo := i * s.per
 		hi := min(lo+s.per, len(s.payload))
 		raw := make([]byte, headerLen+hi-lo)
@@ -179,7 +174,7 @@ func (s *Stream) frame(i int, picker *ltPicker) []byte {
 	raw := make([]byte, headerLen+s.per)
 	header{flags: s.flags, fileID: s.fileID, seq: uint16(i), total: uint16(s.k)}.marshal(raw)
 	chunk := raw[headerLen:]
-	for _, idx := range picker.indices(int64(i)) {
+	for _, idx := range composition(uint16(i), s.k) {
 		xorBytes(chunk, s.message[idx*s.per:(idx+1)*s.per])
 	}
 	return raw

@@ -18,7 +18,7 @@ import (
 //	9   2   total frame count; doubles as the end marker
 const (
 	magic0, magic1 = 'q', 'S'
-	formatVersion  = 1
+	formatVersion  = 2
 	headerLen      = 11
 
 	flagFountain = 1 << 0 // LT fountain mode: seq/total become seed/k

@@ -57,7 +57,7 @@ func TestStoredContainerRoundTrip(t *testing.T) {
 	}
 }
 
-func TestVersionOneWireFingerprint(t *testing.T) {
+func TestWireFingerprint(t *testing.T) {
 	data := make([]byte, 512)
 	rand.New(rand.NewSource(23)).Read(data)
 	tests := []struct {
@@ -75,7 +75,7 @@ func TestVersionOneWireFingerprint(t *testing.T) {
 			data:       data,
 			fileID:     0xb3b858c5,
 			frames:     8,
-			hash:       "67eec9cd679a6090ae3e27475346da1d12b20cf28e798349ea8c6af9d2b656a9",
+			hash:       "c58015292253a477231b2a28f9e30aef6588a17a114f73b656d80f2b1e856ffd",
 		},
 		{
 			name:       "compressed",
@@ -83,7 +83,7 @@ func TestVersionOneWireFingerprint(t *testing.T) {
 			data:       make([]byte, 4096),
 			fileID:     0xdaba7ddb,
 			frames:     1,
-			hash:       "562527ca9d7b73107b1cba45053bc21e29e9a8fe4c8bf8ed9d58217abffacba0",
+			hash:       "1bfe2ca5d42575307040da7d18e3bc37eb7d9df3bf3a613481f17afe349dcdbd",
 		},
 		{
 			name:       "fountain",
@@ -92,7 +92,7 @@ func TestVersionOneWireFingerprint(t *testing.T) {
 			options:    []Option{WithFountain(2)},
 			fileID:     0xb3b858c5,
 			frames:     16,
-			hash:       "79294e9f0f2e2a38c377c9fe52a69939964536188b9b6d770e5e486a1aaf4884",
+			hash:       "ac9e12da8fd34aa0cb3df13474356486a53a84b3727c08b257bd608a83436999",
 		},
 	}
 	for _, test := range tests {
@@ -155,6 +155,57 @@ func TestFountainGoesOnPastItsFirstCodes(t *testing.T) {
 		if name != "long.bin" || !bytes.Equal(decoded, data) {
 			t.Fatalf("redundancy %g: later codes returned %q and %d bytes", redundancy, name, len(decoded))
 		}
+	}
+}
+
+// The published reference outputs of SplitMix64 from state 0 pin the
+// generator that FORMAT.md names.
+func TestSplitMix64Reference(t *testing.T) {
+	var state uint64
+	for i, want := range []uint64{0xe220a8397b1dcdaf, 0x6e789e6aa1b965f4, 0x06c45d188009454f} {
+		if got := splitMix64(&state); got != want {
+			t.Fatalf("output %d = %#016x, want %#016x", i, got, want)
+		}
+	}
+}
+
+// A receiver that gets random codes rebuilds the file from barely more
+// codes than source blocks; that is what the composition is for.
+func TestFountainNeedsFewCodesBeyondK(t *testing.T) {
+	data := make([]byte, 100<<10)
+	rand.New(rand.NewSource(9)).Read(data)
+	stream, err := Encode("f.bin", data, 1886, WithFountain(math.MaxUint16+1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var frames [][]byte
+	for frame := range stream.FrameBytes() {
+		frames = append(frames, frame)
+	}
+	r := rand.New(rand.NewSource(10))
+	const trials = 30
+	extra, worst := 0, 0
+	for range trials {
+		collector := NewCollector(Limits{})
+		n := 0
+		for _, i := range r.Perm(len(frames)) {
+			n++
+			progress, err := collector.AddBytes(frames[i])
+			if err != nil {
+				t.Fatal(err)
+			}
+			if progress.Done {
+				break
+			}
+		}
+		if _, decoded, err := collector.FileByID(stream.FileID()); err != nil || !bytes.Equal(decoded, data) {
+			t.Fatalf("rebuilt file: %v", err)
+		}
+		extra += n - stream.k
+		worst = max(worst, n-stream.k)
+	}
+	if mean := float64(extra) / trials; mean > 3 || worst > 10 {
+		t.Errorf("k = %d: %.2f codes beyond k on average, %d at most; want at most 3 and 10", stream.k, mean, worst)
 	}
 }
 
