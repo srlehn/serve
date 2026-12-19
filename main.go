@@ -40,10 +40,10 @@ import (
 	qrcode "github.com/skip2/go-qrcode"
 	"github.com/srlehn/serve/filebrowser"
 	"github.com/srlehn/serve/internal/payload"
-	"github.com/srlehn/serve/internal/unixarchive"
 	"github.com/srlehn/serve/internal/webui"
 	"github.com/srlehn/serve/jabstream"
 	"github.com/srlehn/serve/qrstream"
+	"github.com/srlehn/serve/unixarchive"
 )
 
 const (

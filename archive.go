@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/srlehn/serve/internal/payload"
-	"github.com/srlehn/serve/internal/unixarchive"
+	"github.com/srlehn/serve/unixarchive"
 )
 
 const (
