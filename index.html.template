@@ -286,6 +286,27 @@
     for (const button of document.querySelectorAll('[data-close]')) {
         button.addEventListener('click', () => button.closest('dialog').close());
     }
+    // A press and a release both on the backdrop act as Escape, so the
+    // dialog's cancel handler can still refuse. A drag from inside, or a
+    // click the browser retargets to the dialog as the common ancestor of a
+    // press and a release on different children, is no dismissal.
+    function dismissOnBackdrop(dialog, allowed = () => true) {
+        function onBackdrop(e) {
+            if (e.target !== dialog || !allowed()) return false;
+            const rect = dialog.getBoundingClientRect();
+            return e.clientX < rect.left || e.clientX >= rect.right ||
+                e.clientY < rect.top || e.clientY >= rect.bottom;
+        }
+        let pressed = false;
+        dialog.addEventListener('pointerdown', e => { pressed = e.isPrimary && e.button === 0 && onBackdrop(e); });
+        dialog.addEventListener('pointercancel', () => { pressed = false; });
+        dialog.addEventListener('click', e => {
+            const dismiss = pressed && onBackdrop(e);
+            pressed = false;
+            if (dismiss && dialog.dispatchEvent(new Event('cancel', { cancelable: true }))) dialog.close();
+        });
+    }
+    for (const dialog of document.querySelectorAll('.utility-dialog')) dismissOnBackdrop(dialog);
     {{if not .Offline}}
     const sortName = document.querySelector('#sortName');
     const listing = document.querySelector('.file-list');
@@ -570,12 +591,7 @@
             e.preventDefault();
             closeColorPicker();
         });
-        colorPicker.addEventListener('click', e => {
-            if (e.target !== colorPicker) return;
-            const rect = colorPicker.getBoundingClientRect();
-            if (e.clientX < rect.left || e.clientX >= rect.right ||
-                e.clientY < rect.top || e.clientY >= rect.bottom) closeColorPicker();
-        });
+        dismissOnBackdrop(colorPicker);
         for (const choice of colorChoices) {
             choice.addEventListener('click', () => {
                 const changed = choice.value !== jabColors.value;
@@ -759,11 +775,7 @@
         next.src = barcodeURL(link);
     }
     {{end}}
-    // Ordinary sender backdrop clicks still dismiss it, unless a
-    // separate color picker owns the interaction.
-    qrDialog.addEventListener('click', e => {
-        if (e.target === qrDialog && !(colorPicker && colorPicker.open)) closeSender();
-    });
+    // The sender fills the viewport, so it has no backdrop to dismiss on.
     /* swap in a blank image on close so the browser aborts the stream */
     function closeSender() {
         closeColorPicker();
@@ -1348,25 +1360,9 @@
     if (scannerChoice) scannerChoice.querySelector('.receive-files').addEventListener('click', closeCamera);
     cameraClose.addEventListener('click', closeCamera);
     camDialog.addEventListener('cancel', e => { e.preventDefault(); closeCamera(); });
-    // Light-dismiss only the chooser. Require a pointer press and a
-    // click on the backdrop, not a drag from inside the dialog.
-    function onChooserBackdrop(e) {
-        if (document.documentElement.classList.contains('receive-start') ||
-            !scannerChoice || scannerChoice.hidden || e.target !== camDialog) return false;
-        const rect = camDialog.getBoundingClientRect();
-        return e.clientX < rect.left || e.clientX >= rect.right ||
-            e.clientY < rect.top || e.clientY >= rect.bottom;
-    }
-    let chooserBackdropPressed = false;
-    camDialog.addEventListener('pointerdown', e => {
-        chooserBackdropPressed = e.isPrimary && e.button === 0 && onChooserBackdrop(e);
-    });
-    camDialog.addEventListener('pointercancel', () => { chooserBackdropPressed = false; });
-    camDialog.addEventListener('click', e => {
-        const dismiss = chooserBackdropPressed && onChooserBackdrop(e);
-        chooserBackdropPressed = false;
-        if (dismiss) closeCamera();
-    });
+    // Only the compact chooser has a backdrop; the scanner fills the viewport.
+    dismissOnBackdrop(camDialog, () => scannerChoice && !scannerChoice.hidden &&
+        !document.documentElement.classList.contains('receive-start'));
     saveButton.addEventListener('click', saveReceived);
     restartButton.addEventListener('click', restartDecoder);
     /* a tap on the preview re-fires the save sheet for the pending
@@ -1380,7 +1376,6 @@
         stopScanning();
         restartButton.hidden = true;
         renderCameraActions();
-        chooserBackdropPressed = false;
         camDialog.close();
         if (scannerChoice) scannerChoice.hidden = true;
         if (document.documentElement.classList.contains('receive-start')) {
