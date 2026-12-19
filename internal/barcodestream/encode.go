@@ -18,7 +18,7 @@ type encodeOptions struct {
 // Option configures stream framing.
 type Option func(*encodeOptions) error
 
-// WithFountain selects rateless LT coding and sets the number of emitted
+// WithFountain selects rateless fountain coding and sets the number of emitted
 // frames as a multiple of the source-block count.
 func WithFountain(redundancy float64) Option {
 	return func(options *encodeOptions) error {
@@ -136,7 +136,7 @@ func (s *Stream) BlockLen() int { return s.per }
 
 // FrameBytes yields the raw symbol content of each frame in loop
 // order (header + chunk). Every yielded slice is freshly allocated,
-// so callers may retain them. In fountain mode each frame is the LT
+// so callers may retain them. In fountain mode each frame is the
 // code block for seed 0, 1, 2, ... (seq carries the seed, total the
 // source-block count).
 func (s *Stream) FrameBytes() iter.Seq[[]byte] {
@@ -174,7 +174,9 @@ func (s *Stream) frame(i int) []byte {
 	raw := make([]byte, headerLen+s.per)
 	header{flags: s.flags, fileID: s.fileID, seq: uint16(i), total: uint16(s.k)}.marshal(raw)
 	chunk := raw[headerLen:]
-	for _, idx := range composition(uint16(i), s.k) {
+	_, lo, hi := group(uint16(i), s.k)
+	for _, idx := range composition(uint16(i), hi-lo) {
+		idx += lo
 		xorBytes(chunk, s.message[idx*s.per:(idx+1)*s.per])
 	}
 	return raw

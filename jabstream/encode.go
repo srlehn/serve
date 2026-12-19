@@ -105,7 +105,7 @@ type Options struct {
 	// FPS is frames per second for the motion stream; default 5.
 	FPS float64
 
-	// Fountain selects rateless LT coding exactly as in qrstream:
+	// Fountain selects rateless fountain coding exactly as in qrstream:
 	// frames are random XOR combinations of the source blocks, so any
 	// sufficiently large subset reconstructs the file.
 	Fountain bool

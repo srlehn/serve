@@ -1,4 +1,4 @@
-# qrstream wire format, version 2
+# qrstream wire format, version 3
 
 Normative description; enough to write an independent implementation.
 
@@ -16,7 +16,7 @@ shorter. Standard 4-module quiet zone.
 ```text
 offset length field
 0      2      magic: 0x71 0x53 ("qS")
-2      1      high nibble: format version = 2
+2      1      high nibble: format version = 3
               low nibble: flags
 3      4      fileID, big endian: CRC-32C (Castagnoli) of the
               complete payload (the possibly-compressed container)
@@ -99,24 +99,32 @@ K is the smallest count such that `K*per >= len(uvarint ‖ payload)`.
 The K source blocks are `message[i*per : (i+1)*per]`. `fileID` remains
 CRC-32C of the (unpadded) payload.
 
+Groups: the K source blocks are split into `G = ceil(K / 4096)`
+groups, and each frame mixes blocks of one group only, so that a
+receiver solves at most 4096 blocks together. The frame with seed s
+belongs to group `g = s mod G`, which holds the blocks
+`[floor(K*g/G), floor(K*(g+1)/G))`; let n be their count and lo the
+first.
+
 Block composition for a seed, in unsigned 64-bit integer arithmetic
 that wraps:
 
-1. Let `bitlen(K)` be the number of bits of K, and
-   `w = max(1, min(2*bitlen(K), floor(K/2)))`. Each block is
-   included with probability w/K, which is close to 3 ln K / K.
+1. Let `bitlen(n)` be the number of bits of n, and
+   `w = max(1, min(2*bitlen(n), floor(n/2)))`. Each block is
+   included with probability w/n, which is close to 3 ln n / n.
 1. Start a SplitMix64 generator with state = seed. Each output adds
    0x9e3779b97f4a7c15 to the state, then takes z = state,
    z = (z ^ z>>30) * 0xbf58476d1ce4e5b9,
    z = (z ^ z>>27) * 0x94d049bb133111eb, and returns z ^ z>>31.
-1. For i = 0, 1, ..., K-1 in order, draw one output r; block i is
-   selected if `r mod K < w`.
+1. For i = 0, 1, ..., n-1 in order, draw one output r; block lo+i is
+   selected if `r mod n < w`.
 1. If no block was selected, repeat the previous step with the same
    generator, which goes on from where it stopped.
 1. The chunk is the XOR of the selected source blocks.
 
 `internal/barcodestream/fountain.go` is the reference implementation.
-The receiver solves the frames by Gaussian elimination over GF(2).
+The receiver solves each group's frames by Gaussian elimination over
+GF(2); the file is complete once every group is solved.
 
 The encoder emits one loop of ceil(K * redundancy) frames with seeds
 0,1,2,… (redundancy 2 by default, the factor txqr validated on real

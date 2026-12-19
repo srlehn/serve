@@ -18,10 +18,10 @@ import (
 //	9   2   total frame count; doubles as the end marker
 const (
 	magic0, magic1 = 'q', 'S'
-	formatVersion  = 2
+	formatVersion  = 3
 	headerLen      = 11
 
-	flagFountain = 1 << 0 // LT fountain mode: seq/total become seed/k
+	flagFountain = 1 << 0 // fountain mode: seq/total become seed/k
 	flagStore    = 1 << 1 // container stored uncompressed
 
 	// maxZstdWindow is the largest zstd window the encoder writes and

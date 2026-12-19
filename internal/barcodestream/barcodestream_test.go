@@ -60,6 +60,9 @@ func TestStoredContainerRoundTrip(t *testing.T) {
 func TestWireFingerprint(t *testing.T) {
 	data := make([]byte, 512)
 	rand.New(rand.NewSource(23)).Read(data)
+	// more source blocks than one group holds
+	large := make([]byte, 300<<10)
+	rand.New(rand.NewSource(24)).Read(large)
 	tests := []struct {
 		name       string
 		storedName string
@@ -75,7 +78,7 @@ func TestWireFingerprint(t *testing.T) {
 			data:       data,
 			fileID:     0xb3b858c5,
 			frames:     8,
-			hash:       "c58015292253a477231b2a28f9e30aef6588a17a114f73b656d80f2b1e856ffd",
+			hash:       "3657bd0f05972f06432fdb31bafd0b8d9f559104ecd186c349d27508948fec2e",
 		},
 		{
 			name:       "compressed",
@@ -83,7 +86,7 @@ func TestWireFingerprint(t *testing.T) {
 			data:       make([]byte, 4096),
 			fileID:     0xdaba7ddb,
 			frames:     1,
-			hash:       "1bfe2ca5d42575307040da7d18e3bc37eb7d9df3bf3a613481f17afe349dcdbd",
+			hash:       "1696f5125bedc7e87acba6803bb577fe2a794c27f0ce84c8c6b34ff60495faeb",
 		},
 		{
 			name:       "fountain",
@@ -92,7 +95,16 @@ func TestWireFingerprint(t *testing.T) {
 			options:    []Option{WithFountain(2)},
 			fileID:     0xb3b858c5,
 			frames:     16,
-			hash:       "ac9e12da8fd34aa0cb3df13474356486a53a84b3727c08b257bd608a83436999",
+			hash:       "6a143934daa01c35176a1e5df834445f646445ff19a092c6474cb0a57d90f108",
+		},
+		{
+			name:       "fountain groups",
+			storedName: "groups.bin",
+			data:       large,
+			options:    []Option{WithFountain(2)},
+			fileID:     0xfa77ec35,
+			frames:     8418,
+			hash:       "f3ae98cf0c2d26799e7d528bb90a4816e7cae0849b2b7c01a079a1aa50644484",
 		},
 	}
 	for _, test := range tests {
@@ -206,6 +218,60 @@ func TestFountainNeedsFewCodesBeyondK(t *testing.T) {
 	}
 	if mean := float64(extra) / trials; mean > 3 || worst > 10 {
 		t.Errorf("k = %d: %.2f codes beyond k on average, %d at most; want at most 3 and 10", stream.k, mean, worst)
+	}
+}
+
+// TestFountainGroupsRebuildTheFile checks a stream of more source
+// blocks than one group holds: the groups are solved apart, and the
+// file is whole once all of them are.
+func TestFountainGroupsRebuildTheFile(t *testing.T) {
+	data := make([]byte, 80<<10)
+	rand.New(rand.NewSource(11)).Read(data)
+	stream, err := Encode("f.bin", data, headerLen+16, WithFountain(2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if groups(stream.k) < 2 {
+		t.Fatalf("k = %d fits one group", stream.k)
+	}
+	var frames [][]byte
+	for frame := range stream.FrameBytes() {
+		frames = append(frames, frame)
+	}
+	collector := NewCollector(Limits{})
+	n := 0
+	for _, i := range rand.New(rand.NewSource(12)).Perm(len(frames)) {
+		n++
+		progress, err := collector.AddBytes(frames[i])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if progress.Done {
+			break
+		}
+	}
+	if _, decoded, err := collector.FileByID(stream.FileID()); err != nil || !bytes.Equal(decoded, data) {
+		t.Fatalf("rebuilt file: %v", err)
+	}
+	if extra := n - stream.k; extra > stream.k/20 {
+		t.Errorf("k = %d in %d groups: %d codes beyond k, want at most %d", stream.k, groups(stream.k), extra, stream.k/20)
+	}
+}
+
+// TestCollectorTakesTheLargestStreams checks that the default limits
+// take a stream of as many source blocks as the format allows, and a
+// 64 MiB file, serve's largest barcode transfer, at a JAB block.
+func TestCollectorTakesTheLargestStreams(t *testing.T) {
+	for _, geometry := range []struct{ k, blockLen int }{
+		{math.MaxUint16, 704}, // the default QR symbol
+		{math.MaxUint16, 1024},
+		{(64<<20)/1875 + 1, 1875}, // the default JAB symbol
+	} {
+		raw := make([]byte, headerLen+geometry.blockLen)
+		header{flags: flagFountain, fileID: 1, total: uint16(geometry.k)}.marshal(raw)
+		if _, err := NewCollector(Limits{}).AddBytes(raw); err != nil {
+			t.Errorf("k = %d, blocks of %d bytes: %v", geometry.k, geometry.blockLen, err)
+		}
 	}
 }
 

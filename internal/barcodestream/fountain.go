@@ -7,8 +7,30 @@ import (
 	"math/bits"
 )
 
-// composition returns the source blocks, ascending, that the code
-// block with this seed is the XOR of; FORMAT.md is normative. Each
+// maxGroupBlocks bounds the source blocks one code mixes. Solving
+// takes memory quadratic and time cubic in the blocks solved together,
+// which a browser receiver cannot afford for the largest files a sender
+// admits; groups of this size keep both small, at the cost of a few
+// percent more codes when there is more than one group, since misses
+// then spread unevenly over the groups.
+const maxGroupBlocks = 4096
+
+// group returns the group index of the code with this seed among k
+// source blocks, and the blocks [lo, hi) of that group. The groups take
+// the seeds in turn and split the blocks evenly; FORMAT.md is
+// normative.
+func group(seed uint16, k int) (index, lo, hi int) {
+	n := groups(k)
+	index = int(seed) % n
+	return index, k * index / n, k * (index + 1) / n
+}
+
+func groups(k int) int {
+	return (k + maxGroupBlocks - 1) / maxGroupBlocks
+}
+
+// composition returns the blocks of a group of k, ascending, that the
+// code block with this seed is the XOR of; FORMAT.md is normative. Each
 // block is included with probability w/k, w close to 3 ln k. At that
 // density a receiver needs about as few codes beyond k as with a dense
 // random code, far fewer than with the soliton distributions of LT
@@ -59,7 +81,6 @@ type solver struct {
 	k     int
 	coeff [][]uint64 // nil for an empty row
 	v     [][]byte
-	have  int
 }
 
 func newSolver(k int) *solver {
@@ -67,8 +88,9 @@ func newSolver(k int) *solver {
 }
 
 // add takes the code block b, the XOR of the source blocks in
-// components, and keeps b.
-func (m *solver) add(components []int, b []byte) {
+// components, and keeps b. It reports whether b added a row, i.e. was
+// not redundant.
+func (m *solver) add(components []int, b []byte) bool {
 	row := make([]uint64, rowBytes(m.k)/8)
 	for _, i := range components {
 		row[i/64] |= 1 << (i % 64)
@@ -82,8 +104,7 @@ func (m *solver) add(components []int, b []byte) {
 		pivot := m.coeff[lead]
 		if pivot == nil {
 			m.coeff[lead], m.v[lead] = row, b
-			m.have++
-			return
+			return true
 		}
 		// the pivot's lowest coefficient is lead, so its words below w
 		// are zero
@@ -92,17 +113,12 @@ func (m *solver) add(components []int, b []byte) {
 		}
 		xorBytes(b, m.v[lead])
 	}
-}
-
-// determined reports whether every row is set, i.e. the system is
-// solvable.
-func (m *solver) determined() bool {
-	return m.have == m.k
+	return false
 }
 
 // reduce solves every row by back-substitution, highest first, so
 // that a row's higher coefficients name rows already solved. Only
-// valid once determined; idempotent.
+// valid once every row is set; idempotent.
 func (m *solver) reduce() {
 	for j := m.k - 1; j >= 0; j-- {
 		row := m.coeff[j]
@@ -115,13 +131,4 @@ func (m *solver) reduce() {
 		}
 		row[j/64] |= 1 << (j % 64)
 	}
-}
-
-// message concatenates the solved source blocks.
-func (m *solver) message(blockLen int) []byte {
-	out := make([]byte, 0, len(m.v)*blockLen)
-	for _, b := range m.v {
-		out = append(out, b...)
-	}
-	return out
 }

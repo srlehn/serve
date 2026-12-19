@@ -16,7 +16,7 @@ type Options struct {
 	ModulePx int     // rendered pixels per module; default 8
 	FPS      float64 // frames per second for the motion stream; default 2
 
-	// Fountain selects rateless LT coding (FORMAT.md, flags bit 0):
+	// Fountain selects rateless fountain coding (FORMAT.md, flags bit 0):
 	// frames are random XOR combinations of the source blocks, so any
 	// sufficiently large subset reconstructs the file - a receiver
 	// that misses a frame never waits a full loop for it.
