@@ -32,6 +32,8 @@ GOFLAGS_RELEASE := -trimpath -ldflags='-s -w'
 # The default build is ISO-only: the untagged jabcode decoder does not carry
 # legacy or high-color detection paths, and the encoder stops at ISO modes.
 # High-color encoding and decoding are opt-in through build-high-color.
+# The -compressed variants also pack the binary with upx, which is slow;
+# all builds the high-color one.
 
 WASM      := wasm/qrstream.wasm wasm/jabstream.wasm
 WASM_EXEC := wasm/wasm_exec.js
@@ -48,9 +50,10 @@ JAB_WASM_SRC := go.mod go.sum generate_iso.go generate_high_color.go \
                 $(filter-out %_test.go,$(wildcard jabstream/receive/*.go)) \
                 $(filter-out %_test.go,$(wildcard internal/barcodestream/*.go))
 
-.PHONY: all build build-high-color run run-high-color test test-high-color static-html clean
+.PHONY: all build build-compressed build-high-color build-high-color-compressed \
+        run run-high-color test test-high-color static-html clean
 
-all: build
+all: build-high-color-compressed
 
 # Used by run/test: each scanner module is regenerated only when its own
 # shim or decoder sources change. Both commands copy the matching loader.
@@ -74,11 +77,15 @@ wasm/jabstream.wasm: $(JAB_WASM_SRC)
 build:
 	$(GO) generate
 	CGO_ENABLED=0 $(GO) build $(GOFLAGS_RELEASE) -o serve .
+
+build-compressed: build
 	$(UPX) --ultra-brute serve
 
 build-high-color:
 	$(GO) generate -tags=jabcode_high_color
 	CGO_ENABLED=0 $(GO) build $(GOFLAGS_RELEASE) -tags=jabcode_non_iso_encode,jabcode_high_color -o serve .
+
+build-high-color-compressed: build-high-color
 	$(UPX) --ultra-brute serve
 
 run: $(WASM) $(WASM_EXEC)
