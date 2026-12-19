@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"testing"
 
+	"github.com/srlehn/serve/internal/barcodestream"
 	"github.com/srlehn/serve/jabstream/receive"
 )
 
@@ -45,6 +46,66 @@ func TestFrameIDMatchesStream(t *testing.T) {
 		if !ok || id != st.FileID() {
 			t.Fatalf("FrameID = %08x/%t, want %08x/true", id, ok, st.FileID())
 		}
+	}
+}
+
+// A sender that changes plan mid-transfer goes on after the last part
+// it sent, and the receiver finishes the file from both plans' frames.
+func TestWithPlanGoesOnWithTheSameMessage(t *testing.T) {
+	rng := rand.New(rand.NewPCG(1, 2))
+	data := make([]byte, 4000)
+	for i := range data {
+		data[i] = byte(rng.Uint32())
+	}
+	first, err := Encode(`f.bin`, data, &Options{Plan: smallPlan, Fountain: true, ModulePx: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := first.WithPlan(Plan{Colors: 4, Version: 10, ECC: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.FileID() != first.FileID() {
+		t.Errorf("file ID changed from %08x to %08x", first.FileID(), second.FileID())
+	}
+	want := first.Options()
+	want.Plan = Plan{Colors: 4, Version: 10, ECC: 5}
+	if got := second.Options(); got != want {
+		t.Errorf("options = %+v, want %+v", got, want)
+	}
+	if got := first.Options().Plan.Colors; got != smallPlan.Colors {
+		t.Errorf("the first stream's colors changed to %d", got)
+	}
+
+	c := receive.NewCollector(receive.Limits{})
+	add := func(sealed []byte) {
+		if _, err := c.AddBytes(sealed); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var next uint64
+	for part, sealed := range first.FrameBytesFrom(0) {
+		add(sealed)
+		next = part + uint64(first.PartsPerFrame())
+		if next >= uint64(len(data)/barcodestream.PartLen/2) {
+			break
+		}
+	}
+	if c.Done() {
+		t.Fatal("the first plan's frames alone finished the file")
+	}
+	for _, sealed := range second.FrameBytesFrom(next) {
+		add(sealed)
+		if c.Done() {
+			break
+		}
+	}
+	if _, got, err := c.FileByID(first.FileID()); err != nil || !bytes.Equal(got, data) {
+		t.Errorf("file from both plans: %d bytes, %v", len(got), err)
+	}
+
+	if _, err := first.WithPlan(Plan{Colors: 5}); err == nil {
+		t.Error("an unsupported color count was accepted")
 	}
 }
 

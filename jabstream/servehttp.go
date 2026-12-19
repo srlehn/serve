@@ -208,7 +208,7 @@ func (s *Stream) renderPNG(ctx context.Context, sealed []byte, buf *bytes.Buffer
 	if err := ctx.Err(); err != nil {
 		return renderedFrame{err: err}
 	}
-	img, err := s.render(sealed)
+	img, err := s.Render(sealed)
 	if err != nil {
 		return renderedFrame{err: err}
 	}

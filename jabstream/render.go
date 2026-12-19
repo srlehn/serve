@@ -18,7 +18,7 @@ func (s *Stream) Frames() iter.Seq2[image.Image, error] {
 	return func(yield func(image.Image, error) bool) {
 		i := 0
 		for sealed := range s.FrameBytes() {
-			img, err := s.render(sealed)
+			img, err := s.Render(sealed)
 			if err != nil {
 				yield(nil, fmt.Errorf(`jabstream: frame %d: %w`, i, err))
 				return
@@ -31,9 +31,10 @@ func (s *Stream) Frames() iter.Seq2[image.Image, error] {
 	}
 }
 
-// render draws one sealed frame as a symbol inside its quiet zone. It
-// is safe for concurrent use: the plan is immutable.
-func (s *Stream) render(sealed []byte) (image.Image, error) {
+// Render draws one sealed frame of the stream, as FrameBytesFrom yields
+// it, as a symbol inside its quiet zone. It is safe for concurrent use,
+// so a sender can render frames ahead on several cores.
+func (s *Stream) Render(sealed []byte) (image.Image, error) {
 	symbol, err := s.plan.Encode(sealed)
 	if err != nil {
 		return nil, err

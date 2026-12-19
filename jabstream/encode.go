@@ -162,29 +162,54 @@ func Encode(name string, data []byte, options *Options) (*Stream, error) {
 	if options != nil {
 		configured = *options
 	}
-	configured, err := configured.withDefaults()
+	s, err := newStream(configured)
 	if err != nil {
 		return nil, err
 	}
-	plan, err := configured.Plan.opaquePlan(configured.ModulePx)
-	if err != nil {
-		return nil, err
-	}
-	configured.Plan.ECC = plan.ECCLevel()
-
 	var streamOptions []barcodestream.Option
-	if configured.Fountain {
-		streamOptions = append(streamOptions, barcodestream.WithFountain(configured.Redundancy))
+	if s.opt.Fountain {
+		streamOptions = append(streamOptions, barcodestream.WithFountain(s.opt.Redundancy))
 	}
+	s.core, err = barcodestream.Encode(name, data, streamOptions...)
+	if err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// WithPlan returns a stream of the same message for another symbol
+// plan, with every other option kept. The two share the coded message,
+// so nothing is compressed or coded again, and both stay usable, also
+// concurrently. A sender that changes plan goes on with FrameBytesFrom
+// at the part after the last one it sent.
+func (s *Stream) WithPlan(plan Plan) (*Stream, error) {
+	options := s.opt
+	options.Plan = plan
+	next, err := newStream(options)
+	if err != nil {
+		return nil, err
+	}
+	next.core = s.core
+	return next, nil
+}
+
+// newStream resolves the options and their symbol plan; the caller
+// sets the message.
+func newStream(options Options) (*Stream, error) {
+	options, err := options.withDefaults()
+	if err != nil {
+		return nil, err
+	}
+	plan, err := options.Plan.opaquePlan(options.ModulePx)
+	if err != nil {
+		return nil, err
+	}
+	options.Plan.ECC = plan.ECCLevel()
 	per, err := barcodestream.PartsPerFrame(plan.Capacity() - receive.SealLen)
 	if err != nil {
 		return nil, err
 	}
-	core, err := barcodestream.Encode(name, data, streamOptions...)
-	if err != nil {
-		return nil, err
-	}
-	return &Stream{core: core, plan: plan, opt: configured, per: per}, nil
+	return &Stream{plan: plan, opt: options, per: per}, nil
 }
 
 // Options returns the settings the stream was encoded with, every
