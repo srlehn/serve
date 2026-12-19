@@ -50,6 +50,20 @@ var supportedColors = sync.OnceValue(func() []int {
 	return out
 })
 
+// DefaultECC returns the error correction level the encoder picks for
+// a Plan that sets none, so that a user interface can name it.
+func DefaultECC() int {
+	return defaultECC()
+}
+
+var defaultECC = sync.OnceValue(func() int {
+	plan, err := Plan{}.withDefaults().opaquePlan(1)
+	if err != nil {
+		return 0
+	}
+	return plan.ECCLevel()
+})
+
 // The zero value selects the measured default: 8 colors at version
 // 20x20 carry 1890 raw bytes per symbol in a 97-module square, which
 // still leaves over 10 camera pixels per module on a 1024-pixel

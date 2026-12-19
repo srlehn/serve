@@ -167,7 +167,7 @@ dialog::backdrop { background: var(--backdrop); }
 .qr-caption-row { min-height: 36px; }
 .qr-caption-row:not(:has(> :not([hidden]))) { display: none; }
 /* One setting per row, labels and controls each in their own column. */
-.qr-options { display: grid; grid-template-columns: max-content 7em; align-items: center; gap: 4px 8px; flex: none; margin-left: auto; padding-block: 4px; }
+.qr-options { display: grid; grid-template-columns: max-content 9em; align-items: center; gap: 4px 8px; flex: none; margin-left: auto; padding-block: 4px; }
 .qr-options > :is(button, select, input) {
     width: 100%;
     min-height: 32px;

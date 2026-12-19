@@ -1,5 +1,6 @@
-// Build the standalone WebUI using only the Go standard library and the
-// shared scanner descriptors. Run from the repository root.
+// Build the standalone WebUI using only the Go standard library, the
+// shared scanner descriptors and jabstream's defaults. Run from the
+// repository root.
 package main
 
 import (
@@ -15,6 +16,7 @@ import (
 	"path/filepath"
 
 	"github.com/srlehn/serve/internal/webui"
+	"github.com/srlehn/serve/jabstream"
 )
 
 type module struct {
@@ -33,6 +35,7 @@ type pageData struct {
 	Scanner                 webui.ScannerBackend
 	Scanners                []webui.ScannerBackend
 	JABColors               []int
+	JABDefaultECC           int
 	HTTPSURL, FrameStoreURL string
 	DecoderDiag             bool
 }
@@ -147,7 +150,7 @@ func build() error {
 		return err
 	}
 	scanners := []webui.ScannerBackend{webui.QRScannerBackend(false), webui.JABScannerBackend(false)}
-	data := pageData{Offline: true, OfflineCSS: template.CSS(string(css) + "\n" + string(extra)), OfflineJS: template.JS(script), OfflineAssets: template.JS(encoded), Scanner: scanners[0], Scanners: scanners, JABColors: []int{4, 8}}
+	data := pageData{Offline: true, OfflineCSS: template.CSS(string(css) + "\n" + string(extra)), OfflineJS: template.JS(script), OfflineAssets: template.JS(encoded), Scanner: scanners[0], Scanners: scanners, JABColors: []int{4, 8}, JABDefaultECC: jabstream.DefaultECC()}
 	// Render completely before replacing the output. A failed build never
 	// leaves a partially written HTML file.
 	var html bytes.Buffer

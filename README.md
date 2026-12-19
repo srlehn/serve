@@ -93,7 +93,9 @@ screen.
 A JAB stream whose request sets no `fps` is steered: it starts at the default
 rate and rises while the new parts read a second rise, then settles on the
 best rate and logs it as its limit. In the page's developer settings an empty
-Symbols/s field leaves the rate to serve.
+Symbols/s field leaves the rate to serve and shows the rate on screen beside
+`auto`. The page reads it once a second from `/diag/rate?path=<path>`, with
+the stream's escaped path, as `{"fps":6.25}`.
 
 ## License
 

@@ -214,7 +214,7 @@
                 {{if or .Offline (gt (len .JABColors) 2)}}<label for="jabColors">JAB Code colors</label>
                 <button id="jabColors" class="color-picker-trigger" type="button" value="8" aria-label="JAB Code colors: 8" aria-haspopup="dialog" aria-controls="jabColorPicker" aria-expanded="false">8</button>{{end}}
                 <label for="jabECC">ECC</label>
-                <select id="jabECC"><option value="">default</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option></select>
+                <select id="jabECC"><option value="">default ({{.JABDefaultECC}})</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option></select>
                 <label for="jabFPS">Symbols/s</label>
                 <input id="jabFPS" type="number" min="1" max="60" step="1" placeholder="{{if .DecoderDiag}}auto{{else}}5{{end}}" inputmode="decimal">
             </div>{{end}}
@@ -798,6 +798,31 @@
     if (jabColors) jabColors.addEventListener('change', restartJABStream);
     if (jabECC) jabECC.addEventListener('change', restartJABStream);
     if (jabFPS) jabFPS.addEventListener('change', () => { if (!jabFPS.validity.badInput && (!jabFPS.value || jabRate())) restartJABStream(); });
+    {{if .DecoderDiag}}
+    // serve steers a stream that sets no rate while it runs, and each
+    // new stream starts again at the default, so "auto" alone says
+    // nothing; the rate on screen is asked for while the stream shows.
+    let autoRateTimer;
+    function watchAutoRate(link) {
+        clearInterval(autoRateTimer);
+        if (!jabFPS) return;
+        jabFPS.placeholder = 'auto';
+        if (!developerMode || link.dataset.transportId !== 'jab' || jabRate()) return;
+        const target = new URL('/diag/rate', location.href);
+        target.searchParams.set('path', new URL(link.href, location.href).pathname);
+        const update = async () => {
+            if (!qrDialog.open || activeBarcodeLink !== link) { clearInterval(autoRateTimer); return; }
+            try {
+                const response = await fetch(target, {cache: 'no-store'});
+                if (!response.ok) return;
+                const {fps} = await response.json();
+                jabFPS.placeholder = 'auto (' + Number(fps.toFixed(1)) + ')';
+            } catch {}
+        };
+        autoRateTimer = setInterval(update, 1000);
+        update();
+    }
+    {{end}}
     /* a load event (one per replaced frame) is the fast path; the poll
        above is the fallback for browsers that render the multipart
        stream without firing load */
@@ -819,6 +844,7 @@
             qrStatus.hidden = false;
         });
         next.src = barcodeURL(link);
+        {{if .DecoderDiag}}watchAutoRate(link);{{end}}
     }
     {{end}}
     // The sender fills the viewport, so it has no backdrop to dismiss on.

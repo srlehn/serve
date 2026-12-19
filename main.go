@@ -240,6 +240,7 @@ func (s *server) mux() *http.ServeMux {
 	}
 	if s.diag != nil {
 		mux.HandleFunc(decoderDiagPath, s.decoderRecords)
+		mux.HandleFunc(streamRatePath, s.streamRate)
 	}
 	// instantiateStreaming requires the exact wasm content type.
 	mux.HandleFunc("/qrstream.wasm", serveStatic(`application/wasm`, qrWASM))
@@ -1146,6 +1147,7 @@ type pageData struct {
 	Files          []pageEntry
 	Backends       []transferBackend
 	JABColors      []int
+	JABDefaultECC  int
 	ArchiveURL     string
 	DirActions     []pageAction
 	UploadURL      string
@@ -1235,6 +1237,7 @@ func (s *server) renderDirectory(w io.Writer, req *http.Request, directory fileb
 		Files:          entries,
 		Backends:       backends,
 		JABColors:      jabstream.SupportedColors(),
+		JABDefaultECC:  jabstream.DefaultECC(),
 		ArchiveURL:     archiveURL(directory.Name),
 		DirActions:     transferActions(backends, currentName, directory.Name, true),
 		UploadURL:      uploadURL,

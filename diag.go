@@ -11,6 +11,7 @@ import (
 	"maps"
 	"math"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -25,6 +26,7 @@ import (
 
 const (
 	decoderDiagPath = `/diag`
+	streamRatePath  = `/diag/rate`
 	// maxDiagBatch bounds one posted batch of decoder records, before
 	// and after decompression.
 	maxDiagBatch = 4 << 20
@@ -117,6 +119,7 @@ type decoderRecord struct {
 // liveStream is a running /jab/ stream as the diagnostics see it.
 type liveStream struct {
 	id         int64
+	path       string
 	fileID     uint32
 	frameBytes int // the parts of one frame
 	sender     *jabstream.Sender
@@ -150,6 +153,7 @@ func (ls *liveStream) inWindow(t time.Time) bool {
 func (d *decoderDiag) open(id int64, path string, st *jabstream.Stream, sender *jabstream.Sender, steered bool, at time.Time) *liveStream {
 	ls := &liveStream{
 		id:         id,
+		path:       path,
 		fileID:     st.FileID(),
 		frameBytes: st.PartsPerFrame() * barcodestream.PartLen,
 		sender:     sender,
@@ -317,6 +321,50 @@ func (d *decoderDiag) records(batch []decoderRecord) {
 			}
 		}
 	}
+}
+
+// rate returns the rate of the newest live stream served at path. A
+// sender that changes its settings opens a new stream before the old
+// one closes, and the newest is the one on screen.
+func (d *decoderDiag) rate(path string) (float64, bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var newest *liveStream
+	for _, streams := range d.streams {
+		for _, ls := range streams {
+			if ls.path == path && (newest == nil || ls.id > newest.id) {
+				newest = ls
+			}
+		}
+	}
+	if newest == nil {
+		return 0, false
+	}
+	return newest.sender.FPS(), true
+}
+
+// streamRate tells the sender page the rate of the stream it shows at
+// the escaped path in the query, so that the page can say what the
+// steered rate of its "auto" setting is while it changes. Registered
+// only when -decoder-diag is set.
+func (s *server) streamRate(w http.ResponseWriter, req *http.Request) {
+	if req.Method != http.MethodGet {
+		methodNotAllowed(w, http.MethodGet)
+		return
+	}
+	path, err := url.PathUnescape(req.URL.Query().Get(`path`))
+	if err != nil {
+		s.requestError(w, req, http.StatusBadRequest, `path is not a valid escaped path`, err)
+		return
+	}
+	fps, ok := s.diag.rate(path)
+	if !ok {
+		http.NotFound(w, req)
+		return
+	}
+	w.Header().Set(`Content-Type`, `application/json`)
+	w.Header().Set(`Cache-Control`, `no-store`)
+	fmt.Fprintf(w, `{"fps":%g}`+"\n", fps)
 }
 
 // outcomeName keeps an outcome that is a short plain word and names

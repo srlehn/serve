@@ -269,18 +269,58 @@ func TestSteeringSettlesOnTheBestRate(t *testing.T) {
 	}
 }
 
-func TestPageNamesTheSteeredRate(t *testing.T) {
+func TestPageNamesTheDefaults(t *testing.T) {
+	ecc := fmt.Sprintf(`<option value="">default (%d)</option>`, jabstream.DefaultECC())
 	for _, tt := range []struct {
 		srv  *server
-		want string
+		want []string
 	}{
-		{func() *server { s, _ := testServer(t); return s }(), `placeholder="5"`},
-		{func() *server { s, _, _ := testServerWithDiag(t, log.New(io.Discard, ``, 0)); return s }(), `placeholder="auto"`},
+		{func() *server { s, _ := testServer(t); return s }(), []string{`placeholder="5"`, ecc}},
+		{func() *server { s, _, _ := testServerWithDiag(t, log.New(io.Discard, ``, 0)); return s }(), []string{`placeholder="auto"`, ecc, `/diag/rate`}},
 	} {
 		rec := httptest.NewRecorder()
 		tt.srv.mux().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, `/`, nil))
-		if !strings.Contains(rec.Body.String(), tt.want) {
-			t.Errorf("page lacks %s", tt.want)
+		for _, want := range tt.want {
+			if !strings.Contains(rec.Body.String(), want) {
+				t.Errorf("page lacks %s", want)
+			}
 		}
+	}
+}
+
+// The page asks for the rate of the newest stream of the path it shows,
+// sending the path as the browser escaped it.
+func TestStreamRateNamesTheNewestStream(t *testing.T) {
+	srv, _, _ := testServerWithDiag(t, log.New(io.Discard, ``, 0))
+	st, err := jabstream.Encode(`a b.bin`, []byte(`payload`), &jabstream.Options{Fountain: true, Redundancy: everyCode})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	srv.diag.open(1, `/jab/a b.bin`, st, &jabstream.Sender{Stream: st}, true, now)
+	newer := &jabstream.Sender{Stream: st}
+	srv.diag.open(2, `/jab/a b.bin`, st, newer, true, now)
+	if err := newer.SetFPS(6.25); err != nil {
+		t.Fatal(err)
+	}
+	mux := srv.mux()
+	for query, want := range map[string]struct {
+		code int
+		body string
+	}{
+		`?path=/jab/a%2520b.bin`: {http.StatusOK, "{\"fps\":6.25}\n"},
+		`?path=/jab/other.bin`:   {http.StatusNotFound, ``},
+		`?path=%25zz`:            {http.StatusBadRequest, ``},
+	} {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, streamRatePath+query, nil))
+		if rec.Code != want.code || want.body != `` && rec.Body.String() != want.body {
+			t.Errorf("%s: %d %q, want %d %q", query, rec.Code, rec.Body.String(), want.code, want.body)
+		}
+	}
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, streamRatePath, nil))
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Errorf("POST status = %d, want 405", rec.Code)
 	}
 }
