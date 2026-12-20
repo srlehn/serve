@@ -167,13 +167,15 @@ html:has(:is(.qr-dialog, .camera-dialog)[open]) { overflow: hidden; }
 .qr-stage { position: relative; min-width: 0; min-height: 0; overflow: hidden; background: #101010; touch-action: none; }
 /* Frames replace the picture, and a press on a replaced one would be lost. */
 .qr-stage img { position: absolute; top: 0; left: 0; transform-origin: top left; display: block; image-rendering: pixelated; visibility: hidden; pointer-events: none; }
-.qr-caption-row { display: flex; align-items: center; gap: 8px; padding: 0 8px; overflow: hidden; background: var(--surface-bg); }
-.qr-status { flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qr-caption-row { display: grid; grid-template-columns: minmax(0, 1fr); align-content: center; padding: 0 8px; overflow: hidden; background: var(--surface-bg); }
+.qr-status { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .qr-caption-row { min-height: 36px; }
 .qr-caption-row:not(:has(> :not([hidden]))) { display: none; }
-/* One setting per row, labels and controls each in their own column. */
-.qr-options { display: grid; grid-template-columns: max-content 9em; align-items: center; gap: 4px 8px; flex: none; margin-left: auto; padding-block: 4px; }
-.qr-options > :is(button, select, input) {
+/* Each label stands above its control. As many settings as fit stand side by
+   side, which leaves the height to the code where they are below it. */
+.qr-options { display: flex; flex-wrap: wrap; gap: 8px; padding-block: 4px 8px; }
+.qr-options > div { display: grid; gap: 2px; flex: 1 1 auto; }
+.qr-options :is(button, select, input) {
     width: 100%;
     min-height: 32px;
     padding: 5px 8px;
@@ -182,7 +184,11 @@ html:has(:is(.qr-dialog, .camera-dialog)[open]) { overflow: hidden; }
     border: 1px solid var(--border);
     border-radius: 3px;
 }
-.qr-options > input[type=checkbox] { justify-self: start; width: 20px; min-height: 20px; margin: 0; }
+/* A checkbox stands to the right of its label, in line with the controls. */
+.qr-options > div:has(> input[type=checkbox]) { display: flex; align-items: center; align-self: end; gap: 6px; min-height: 32px; }
+.qr-options input[type=checkbox] { width: 20px; min-height: 20px; margin: 0; }
+/* Browsers differ widely in how wide a number field is by itself. */
+.qr-options > div:has(> input[type=number]) { flex-basis: 7em; }
 .color-picker-trigger { display: inline-flex; gap: 6px; align-items: center; justify-content: space-between; }
 .color-picker-trigger::after { content: ''; border: 4px solid transparent; border-bottom: 0; border-top-color: currentColor; }
 .color-picker {
@@ -317,8 +323,9 @@ html:not(.receive-start) .camera-dialog:has(.scanner-choice:not([hidden])) .came
     .file-name a, .file-name > span { min-height: 44px; display: grid; align-content: center; padding-block: 5px; }
     .qr-dialog[open] { grid-template-rows: 48px minmax(0, 1fr) auto; }
     .qr-caption-row { min-height: 44px; }
-    .qr-options > :is(button, select, input) { min-height: 44px; }
-    .qr-options > input[type=checkbox] { width: 44px; }
+    .qr-options :is(button, select, input) { min-height: 44px; }
+    .qr-options > div:has(> input[type=checkbox]) { min-height: 44px; }
+    .qr-options input[type=checkbox] { width: 44px; }
     .sender-header, .camera-header { gap: 4px; padding-inline: 4px 0; }
     .sender-header button { padding-inline: 6px; }
     .camera-header .scanner-change { padding-inline: 6px; }
@@ -339,14 +346,9 @@ html:not(.receive-start) .camera-dialog:has(.scanner-choice:not([hidden])) .came
     .sender-header { grid-column: 2; grid-row: 1; flex-direction: column; align-items: stretch; justify-content: flex-start; min-height: 0; padding: 8px; overflow-y: auto; }
     .sender-header .close { order: -1; align-self: flex-end; margin: -8px -8px 0 0; }
     .qr-caption { flex: 0 1 auto; white-space: normal; overflow-wrap: anywhere; }
-    .qr-caption-row { grid-column: 2; grid-row: 2; align-self: end; max-height: 100%; align-items: stretch; flex-direction: column; padding: 8px; overflow-y: auto; }
+    .qr-caption-row { grid-column: 2; grid-row: 2; align-self: end; max-height: 100%; padding: 8px; overflow-y: auto; }
     .qr-status { white-space: normal; overflow-wrap: anywhere; }
-    .qr-options { grid-template-columns: max-content minmax(0, 1fr); gap: 2px; margin-left: 0; }
-    .qr-options > * { grid-column: 1 / -1; }
-    .qr-options > label:not(:first-child), .qr-options > input[type=checkbox] { margin-top: 8px; }
-    /* A checkbox stands to the right of its label. */
-    .qr-options > label:has(+ input[type=checkbox]) { grid-column: 1; }
-    .qr-options > input[type=checkbox] { grid-column: 2; margin-left: 6px; }
+    .qr-options { display: grid; grid-template-columns: minmax(0, 1fr); }
 }
 
 /* Fullscreen leaves the code alone; only a message still shows, over it. */
