@@ -47,7 +47,7 @@ function resetOfflineFrame() {
 }
 
 function jabSettings() {
-    return {colors: developerMode ? Number(jabColors.value) : 8, ecc: developerMode ? Number(jabECC.value) : 0, ...takeGeometry()};
+    return {colors: jabColorCount(), ecc: developerMode ? Number(jabECC.value) : 0, ...takeGeometry()};
 }
 
 async function startOfflineSender(file, button) {

@@ -834,19 +834,26 @@
         if (fitFrame()) stopQrPreparing();
     }
     // A JAB code is laid out for the stage it is shown on. The module
-    // size counts pixels of the screen; its default is the largest at
-    // which one symbol of the sender's default version fits, 97 modules
-    // a side, and both layouts use it. It does not go below the smallest
-    // size offered, under which receivers miss docked symbols.
-    const quietZone = 4, smallestSymbol = 21, defaultVersion = 20, smallestModulePx = 5;
+    // size counts pixels of the screen. Its default depends on the color
+    // count and not on the window: a smaller one holds fewer modules, as
+    // smaller modules would be harder to read. The defaults are rough and
+    // meant to be tuned.
+    const defaultModuleSizes = {4: 8, 8: 8, 16: 8, 32: 10, 64: 9, 128: 11, 256: 12};
+    const quietZone = 4, smallestSymbol = 21;
+    function jabColorCount() {
+        return developerMode && jabColors ? Number(jabColors.value) : 8;
+    }
     function stagePixels() {
         const rect = senderStage.getBoundingClientRect();
         const dpr = window.devicePixelRatio || 1;
         // fitFrame loses up to a pixel at each edge to its rounding
         return [rect.width * dpr - 2, rect.height * dpr - 2];
     }
+    // defaultModulePx scales the default up on a screen with finer pixels,
+    // and not down on a page that is zoomed out.
     function defaultModulePx() {
-        return Math.max(smallestModulePx, Math.floor(Math.min(...stagePixels()) / (4 * defaultVersion + 17 + quietZone)));
+        const px = Math.round(defaultModuleSizes[jabColorCount()] * Math.max(1, window.devicePixelRatio || 1));
+        return Math.min(px, largestModulePx());
     }
     function largestModulePx() {
         return Math.max(1, Math.floor(Math.min(...stagePixels()) / (smallestSymbol + quietZone)));
@@ -890,13 +897,11 @@
     senderStage.addEventListener('mousedown', e => { if (e.button === 1 && jabShown()) e.preventDefault(); });
     senderStage.addEventListener('auxclick', e => { if (e.button === 1 && jabShown()) setModule(''); });
     // jabGeometry returns the area in modules that docked symbols fill,
-    // or the version of a single symbol, or neither for the sender's
-    // default symbol.
+    // or the version of a single symbol, or neither where no symbol fits.
     function jabGeometry() {
         const modules = stagePixels().map(side => Math.floor(side / jabModulePx()) - quietZone);
         if (developerMode && jabLayout.value === 'symbol') {
-            const version = Math.max(1, Math.min(32, Math.floor((Math.min(...modules) - 17) / 4)));
-            return jabModule.value || version < defaultVersion ? {version} : {};
+            return {version: Math.max(1, Math.min(32, Math.floor((Math.min(...modules) - 17) / 4)))};
         }
         return Math.min(...modules) < smallestSymbol ? {} : {area: modules};
     }
@@ -904,13 +909,17 @@
     // moment. Until the first frame the status line can take some of the
     // stage, which then says nothing about the window.
     let shownGeometry = '', relayoutJAB = () => {}, stageTimer;
+    function nameDefaultSize() {
+        if (jabModule) jabModule.options[0].textContent = 'default (' + defaultModulePx() + ' px)';
+    }
     function takeGeometry() {
+        nameDefaultSize();
         const geometry = jabGeometry();
         shownGeometry = JSON.stringify(geometry);
         return geometry;
     }
     function followStage() {
-        if (jabModule) jabModule.options[0].textContent = 'default (' + defaultModulePx() + ' px)';
+        nameDefaultSize();
         clearTimeout(stageTimer);
         stageTimer = setTimeout(() => {
             if (!shownGeometry || !qrDialog.open) return;
