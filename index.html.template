@@ -212,7 +212,7 @@
             <p class="qr-status" role="status" aria-live="polite" hidden></p>
             {{if .JABColors}}<div class="qr-options" id="jabOptions" hidden>
                 {{if or .Offline (gt (len .JABColors) 2)}}<div><label for="jabColors">JAB Code colors</label>
-                    <button id="jabColors" class="color-picker-trigger" type="button" value="8" aria-label="JAB Code colors: 8" aria-haspopup="dialog" aria-controls="jabColorPicker" aria-expanded="false">8</button></div>{{end}}
+                    <select id="jabColors">{{range .JABColors}}<option{{if eq . 8}} selected{{end}}>{{.}}</option>{{end}}</select></div>{{end}}
                 <div><label for="jabECC">ECC</label>
                     <select id="jabECC"><option value="">default</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option></select></div>
                 <div><label for="jabLayout">Layout</label>
@@ -226,11 +226,7 @@
             </div>{{end}}
         </div>
     </dialog>
-    {{if or .Offline (gt (len .JABColors) 2)}}<dialog id="jabColorPicker" class="color-picker" aria-label="JAB Code colors">
-        <div class="color-picker-choices">{{range .JABColors}}
-            <button type="button" value="{{.}}" aria-pressed="{{if eq . 8}}true{{else}}false{{end}}">{{.}}</button>{{end}}
-        </div>
-    </dialog>{{end}}
+    <dialog id="optionPicker" class="option-picker"></dialog>
     <dialog class="camera-dialog" aria-labelledby="camera-title">
         <div class="camera-shell">
             <header class="camera-header">
@@ -699,69 +695,89 @@
             filled = false;
         });
     }
-    const colorPicker = document.querySelector('#jabColorPicker');
-    const colorChoices = colorPicker ? [...colorPicker.querySelectorAll('button')] : [];
-    function closeColorPicker() {
-        if (!colorPicker || !colorPicker.open) return;
-        colorPicker.close();
-        jabColors.setAttribute('aria-expanded', 'false');
+    // A browser keeps the wheel to itself in the list of a dropdown, so a
+    // mouse opens this one instead. As a separate top-layer modal it owns
+    // the entire gesture that dismisses it. Touch and the keyboard open the
+    // browser's.
+    const optionPicker = document.querySelector('#optionPicker');
+    let picking, pickTimer;
+    function closePicker() {
+        if (optionPicker.open) optionPicker.close();
     }
-    function positionColorPicker() {
-        if (!colorPicker || !colorPicker.open) return;
-        const anchor = jabColors.getBoundingClientRect();
-        const popup = colorPicker.getBoundingClientRect();
+    function positionPicker() {
+        if (!optionPicker.open) return;
+        const anchor = picking.getBoundingClientRect();
+        optionPicker.style.minWidth = anchor.width + 'px';
+        const popup = optionPicker.getBoundingClientRect();
         const gap = 4;
         const above = anchor.top - popup.height - gap;
         const below = anchor.bottom + gap;
         const y = above >= gap || anchor.top > window.innerHeight - anchor.bottom ? above : below;
-        colorPicker.style.left = Math.max(gap, Math.min(anchor.right - popup.width, window.innerWidth - popup.width - gap)) + 'px';
-        colorPicker.style.top = Math.max(gap, Math.min(y, window.innerHeight - popup.height - gap)) + 'px';
+        optionPicker.style.left = Math.max(gap, Math.min(anchor.right - popup.width, window.innerWidth - popup.width - gap)) + 'px';
+        optionPicker.style.top = Math.max(gap, Math.min(y, window.innerHeight - popup.height - gap)) + 'px';
     }
-    if (colorPicker) {
-        // A separate top-layer modal owns the entire dismissal gesture.
-        // The sender is inert while it is open, including its backdrop.
-        jabColors.addEventListener('click', () => {
-            if (colorPicker.open) return;
-            colorPicker.showModal();
-            jabColors.setAttribute('aria-expanded', 'true');
-            positionColorPicker();
-            const selected = colorChoices.find(choice => choice.value === jabColors.value);
-            if (selected) selected.focus();
-        });
-        colorPicker.addEventListener('cancel', e => {
-            e.preventDefault();
-            closeColorPicker();
-        });
-        dismissOnBackdrop(colorPicker);
-        for (const choice of colorChoices) {
+    function showPicked() {
+        [...optionPicker.children].forEach((choice, i) => choice.setAttribute('aria-pressed', String(i === picking.selectedIndex)));
+        optionPicker.children[picking.selectedIndex].focus();
+    }
+    function openPicker(dropdown) {
+        picking = dropdown;
+        optionPicker.setAttribute('aria-label', dropdown.labels[0].textContent);
+        optionPicker.replaceChildren(...[...dropdown.options].map((option, i) => {
+            const choice = document.createElement('button');
+            choice.type = 'button';
+            choice.textContent = option.textContent;
             choice.addEventListener('click', () => {
-                const changed = choice.value !== jabColors.value;
-                if (changed) {
-                    jabColors.value = choice.value;
-                    jabColors.textContent = choice.value;
-                    jabColors.setAttribute('aria-label', 'JAB Code colors: ' + choice.value);
-                    for (const option of colorChoices) option.setAttribute('aria-pressed', String(option === choice));
-                }
-                closeColorPicker();
-                // Both the HTTP and standalone sender already use this event.
-                if (changed) jabColors.dispatchEvent(new Event('change'));
+                closePicker();
+                if (i === dropdown.selectedIndex) return;
+                clearTimeout(pickTimer);
+                dropdown.selectedIndex = i;
+                dropdown.dispatchEvent(new Event('change'));
             });
-        }
-        colorPicker.addEventListener('keydown', e => {
-            const index = colorChoices.indexOf(document.activeElement);
-            let next;
-            switch (e.key) {
-            case 'ArrowDown': next = (index + 1) % colorChoices.length; break;
-            case 'ArrowUp': next = index < 0 ? colorChoices.length - 1 : (index + colorChoices.length - 1) % colorChoices.length; break;
-            case 'Home': next = 0; break;
-            case 'End': next = colorChoices.length - 1; break;
-            default: return;
-            }
-            e.preventDefault();
-            colorChoices[next].focus();
-        });
-        window.addEventListener('resize', positionColorPicker);
+            return choice;
+        }));
+        optionPicker.showModal();
+        positionPicker();
+        showPicked();
     }
+    // The wheel moves through a dropdown as through its list, up to the
+    // entry above, whether the list is open or not.
+    function stepDropdown(dropdown, direction) {
+        const next = dropdown.selectedIndex - direction;
+        if (next < 0 || next >= dropdown.length) return;
+        dropdown.selectedIndex = next;
+        if (optionPicker.open) showPicked();
+        clearTimeout(pickTimer);
+        pickTimer = setTimeout(() => dropdown.dispatchEvent(new Event('change')), settleDelay);
+    }
+    for (const dropdown of [jabColors, jabECC, jabLayout, jabModule]) {
+        if (!dropdown) continue;
+        let mouse = false;
+        dropdown.addEventListener('pointerdown', e => { mouse = e.pointerType === 'mouse'; });
+        dropdown.addEventListener('mousedown', e => {
+            if (!mouse || e.button !== 0) return;
+            e.preventDefault();
+            dropdown.focus();
+            openPicker(dropdown);
+        });
+        onWheelStep(dropdown, direction => stepDropdown(dropdown, direction));
+    }
+    onWheelStep(optionPicker, direction => stepDropdown(picking, direction));
+    dismissOnBackdrop(optionPicker);
+    optionPicker.addEventListener('keydown', e => {
+        const choices = [...optionPicker.children], index = choices.indexOf(document.activeElement);
+        let next;
+        switch (e.key) {
+        case 'ArrowDown': next = (index + 1) % choices.length; break;
+        case 'ArrowUp': next = index < 0 ? choices.length - 1 : (index + choices.length - 1) % choices.length; break;
+        case 'Home': next = 0; break;
+        case 'End': next = choices.length - 1; break;
+        default: return;
+        }
+        e.preventDefault();
+        choices[next].focus();
+    });
+    window.addEventListener('resize', positionPicker);
     const senderFullscreen = document.querySelector('#senderFullscreen');
     const senderStage = qrDialog.querySelector('.qr-stage');
     const senderTitle = document.querySelector('#senderTitle');
@@ -1076,7 +1092,7 @@
     // The sender fills the viewport, so it has no backdrop to dismiss on.
     /* swap in a blank image on close so the browser aborts the stream */
     function closeSender() {
-        closeColorPicker();
+        closePicker();
         {{if .Offline}}stopOfflineSender();{{end}}
         stopQrPreparing();
         endSenderPinch();

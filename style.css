@@ -189,14 +189,11 @@ html:has(:is(.qr-dialog, .camera-dialog)[open]) { overflow: hidden; }
 .qr-options input[type=checkbox] { width: 20px; min-height: 20px; margin: 0; }
 /* Browsers differ widely in how wide a number field is by itself. */
 .qr-options > div:has(> input[type=number]) { flex-basis: 7em; }
-.color-picker-trigger { display: inline-flex; gap: 6px; align-items: center; justify-content: space-between; }
-.color-picker-trigger::after { content: ''; border: 4px solid transparent; border-bottom: 0; border-top-color: currentColor; }
-.color-picker {
+.option-picker {
     position: fixed;
     inset: 0 auto auto 0;
     margin: 0;
     width: max-content;
-    min-width: 60px;
     max-width: calc(100% - 8px);
     max-height: calc(100% - 8px);
     padding: 2px;
@@ -204,9 +201,9 @@ html:has(:is(.qr-dialog, .camera-dialog)[open]) { overflow: hidden; }
     background: var(--surface-bg);
     box-shadow: 0 2px 8px #0003;
 }
-.color-picker::backdrop { background: transparent; }
-.color-picker-choices { display: grid; }
-.color-picker-choices button {
+.option-picker[open] { display: grid; }
+.option-picker::backdrop { background: transparent; }
+.option-picker button {
     min-height: 26px;
     padding: 2px 8px;
     border: 0;
@@ -215,10 +212,10 @@ html:has(:is(.qr-dialog, .camera-dialog)[open]) { overflow: hidden; }
     font-variant-numeric: tabular-nums;
     text-align: left;
 }
-.color-picker-choices button[aria-pressed="true"] { color: var(--link); font-weight: 600; }
-.color-picker-choices button:focus-visible { outline-offset: -2px; }
+.option-picker button[aria-pressed="true"] { color: var(--link); font-weight: 600; }
+.option-picker button:focus-visible { outline-offset: -2px; }
 @media (pointer: coarse) {
-    .color-picker-choices button { min-height: 44px; }
+    .option-picker button { min-height: 44px; }
 }
 
 .camera-shell { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; height: 100%; }
