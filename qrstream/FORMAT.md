@@ -74,7 +74,8 @@ file name as UTF-8, no path. `zstd()` is a single zstd frame (RFC
 the fileID. Its window is at most 8 MiB; a receiver may reject a frame
 that declares a larger one, which bounds its decompression memory
 independently of the sender. The encoder sets the store flag when
-compression does not shrink the container ("store if bigger").
+compression does not shrink the container ("store if bigger"), or when
+the file starts with a zstd frame already.
 
 The message is padded to K parts of 8 bytes, K the smallest count
 that holds it, so it carries the payload's length. Message part i is

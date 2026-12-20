@@ -1,6 +1,7 @@
 package barcodestream
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
 	"hash/crc32"
@@ -71,21 +72,17 @@ func Encode(name string, data []byte, options ...Option) (*Stream, error) {
 	container = append(container, name...)
 	container = append(container, data...)
 
-	// concurrency 1 keeps the output deterministic; the fileID is the
-	// integrity check, so the zstd frame CRC stays off
-	w, err := zstd.NewWriter(nil,
-		zstd.WithEncoderLevel(zstd.SpeedBestCompression),
-		zstd.WithWindowSize(maxZstdWindow),
-		zstd.WithEncoderCRC(false),
-		zstd.WithEncoderConcurrency(1))
-	if err != nil {
-		return nil, err
-	}
-	defer w.Close()
-
-	payload, flags := w.EncodeAll(container, nil), byte(0)
-	if len(payload) >= len(container) {
-		payload, flags = container, flagStore
+	// a zstd file, as a folder's archive is, gains nothing from a second
+	// pass
+	payload, flags := container, byte(flagStore)
+	if !bytes.HasPrefix(data, zstdMagic) {
+		compressed, err := compress(container)
+		if err != nil {
+			return nil, err
+		}
+		if len(compressed) < len(container) {
+			payload, flags = compressed, 0
+		}
 	}
 
 	// the message carries the payload's length because its padding to
@@ -117,6 +114,27 @@ func Encode(name string, data []byte, options ...Option) (*Stream, error) {
 		}
 	}
 	return s, nil
+}
+
+// zstdMagic starts every zstd frame (RFC 8878).
+var zstdMagic = []byte{0x28, 0xb5, 0x2f, 0xfd}
+
+// compress returns data as one zstd frame at the highest level: the
+// optical link is so much slower than any level that the smallest
+// message also arrives first.
+func compress(data []byte) ([]byte, error) {
+	// concurrency 1 keeps the output deterministic; the fileID is the
+	// integrity check, so the zstd frame CRC stays off
+	w, err := zstd.NewWriter(nil,
+		zstd.WithEncoderLevel(zstd.SpeedBestCompression),
+		zstd.WithWindowSize(maxZstdWindow),
+		zstd.WithEncoderCRC(false),
+		zstd.WithEncoderConcurrency(1))
+	if err != nil {
+		return nil, err
+	}
+	defer w.Close()
+	return w.EncodeAll(data, nil), nil
 }
 
 // receivable reports whether a receiver with the default limits takes a

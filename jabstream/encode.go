@@ -322,6 +322,13 @@ func (s *Stream) Options() Options {
 	return s.opt
 }
 
+// MessageBytes returns the size of the file as it is sent, compressed
+// and with its name: what a receiver must get, and so what counts for
+// the goodput of a transfer.
+func (s *Stream) MessageBytes() int {
+	return s.core.Parts() * barcodestream.PartLen
+}
+
 // Still reports whether the stream is one code that does not change, see
 // Options.Still.
 func (s *Stream) Still() bool {

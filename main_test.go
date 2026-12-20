@@ -1683,7 +1683,7 @@ func TestJABSenderRejectsBadSettings(t *testing.T) {
 // they carry what the encoder resolved rather than what was asked, and
 // the geometry through the rendered frame.
 func TestJABSenderSettings(t *testing.T) {
-	logLine := regexp.MustCompile(`(?m)^jab stream (start|end) t=(\d+) (stream=\d+ first=\d+ path="/jab/f\.bin" file_id=[0-9a-f]{8}) (.*)$`)
+	logLine := regexp.MustCompile(`(?m)^jab stream (start|end) t=(\d+) (stream=\d+ first=\d+ path="/jab/f\.bin" file_id=[0-9a-f]{8} bytes=8200) (.*)$`)
 	var logged bytes.Buffer
 	srv, dir := testServerWithLogging(t, log.New(&logged, ``, 0), false)
 	if err := os.WriteFile(filepath.Join(dir, `f.bin`), streamData(), 0o644); err != nil {

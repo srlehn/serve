@@ -52,6 +52,30 @@ func TestStoredContainerRoundTrip(t *testing.T) {
 	}
 }
 
+// A folder's archive comes compressed, and is sent as it is even where a
+// second pass would find something.
+func TestZstdFileIsStored(t *testing.T) {
+	data, err := compress([]byte("a file"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	data = append(data, make([]byte, 5000)...)
+	stream, err := Encode("f.tar.zst", data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := stream.Parts() * PartLen; stream.flags&flagStore == 0 || got < len(data) {
+		t.Errorf("flags %#x, a message of %d bytes for a file of %d", stream.flags, got, len(data))
+	}
+	collector := NewCollector(Limits{})
+	if _, err := collector.AddBytes(stream.Frame(0, stream.Parts())); err != nil {
+		t.Fatal(err)
+	}
+	if name, decoded, err := collector.File(); err != nil || name != "f.tar.zst" || !bytes.Equal(decoded, data) {
+		t.Errorf("round trip returned %q, %d bytes, %v", name, len(decoded), err)
+	}
+}
+
 func TestWireFingerprint(t *testing.T) {
 	data := make([]byte, 512)
 	rand.New(rand.NewSource(23)).Read(data)

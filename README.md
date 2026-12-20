@@ -77,8 +77,12 @@ A new stream of a file goes on with the parts after the last one an earlier
 stream of it sent, whatever its `colors`, `ecc` and `version`: every symbol
 plan carries the same parts, so a receiver that saw the earlier stream keeps
 what it holds and gets new parts. The start and the end of each stream are
-logged with its number, the index of its first part, its settings and the time
-in Unix milliseconds.
+logged with its number, the index of its first part, its settings, the time
+in Unix milliseconds, and as `bytes` the compressed size, which is what a
+receiver has to get.
+
+Files are compressed with zstd, and folders go out as a `.tar.zst` archive,
+which is not compressed a second time.
 
 ## Decoder diagnostics
 

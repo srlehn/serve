@@ -29,6 +29,9 @@ type Options struct {
 	RootName string
 	OSRoot   *os.Root
 	Warning  func(payload.Warning)
+	// Small compresses at the highest level, for a link so slow that
+	// the smaller archive outweighs the time this takes.
+	Small bool
 }
 
 // Source is a repeatable streaming directory archive.
@@ -37,6 +40,7 @@ type Source struct {
 	directory    string
 	rootName     string
 	metadata     metadataReader
+	level        zstd.EncoderLevel
 	warning      func(payload.Warning)
 	preflight    payload.Report
 	preflightKey map[string]struct{}
@@ -69,7 +73,11 @@ func New(files fs.FS, directory string, options Options) (*Source, error) {
 		directory: directory,
 		rootName:  rootName,
 		metadata:  metadataFor(options.OSRoot),
+		level:     zstd.SpeedDefault,
 		warning:   options.Warning,
+	}
+	if options.Small {
+		source.level = zstd.SpeedBestCompression
 	}
 	warnings := newWarnings(payload.Report{}, nil, source.warning)
 	source.preflightEntries(warnings)
@@ -93,7 +101,7 @@ func (s *Source) WriteTo(ctx context.Context, dst io.Writer) (payload.Report, er
 		return cloneReport(s.preflight), errors.New(`unixarchive: nil writer`)
 	}
 	warnings := newWarnings(cloneReport(s.preflight), s.preflightKey, s.warning)
-	encoder, err := zstd.NewWriter(contextWriter{ctx, dst}, zstd.WithEncoderConcurrency(1))
+	encoder, err := zstd.NewWriter(contextWriter{ctx, dst}, zstd.WithEncoderLevel(s.level), zstd.WithEncoderConcurrency(1))
 	if err != nil {
 		return warnings.report, err
 	}

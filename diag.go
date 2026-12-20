@@ -205,6 +205,7 @@ func (d *decoderDiag) open(id int64, path string, st *jabstream.Stream, sender *
 		Stream  int64   `json:"stream"`
 		Path    string  `json:"path"`
 		FileID  string  `json:"file_id"`
+		Bytes   int     `json:"bytes"`
 		Colors  int     `json:"colors"`
 		ECC     int     `json:"ecc"`
 		Version int     `json:"version,omitzero"`
@@ -217,7 +218,7 @@ func (d *decoderDiag) open(id int64, path string, st *jabstream.Stream, sender *
 		Steered bool    `json:"steered"`
 		Parts   int     `json:"parts"`
 		First   uint64  `json:"first"`
-	}{at.UnixMilli(), `start`, id, path, fmt.Sprintf(`%08x`, ls.fileID),
+	}{at.UnixMilli(), `start`, id, path, fmt.Sprintf(`%08x`, ls.fileID), st.MessageBytes(),
 		used.Plan.Colors, used.Plan.ECC, used.Plan.Version, [2]int{used.Plan.Area.X, used.Plan.Area.Y}, used.Plan.Single, st.Still(), !used.Plan.NoQuietZone, used.ModulePx,
 		sender.FPS(), steered, st.PartsPerFrame(), sender.First})
 	if err == nil {

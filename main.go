@@ -832,6 +832,7 @@ func (s *server) barcodeSource(w http.ResponseWriter, req *http.Request, prefix 
 		source, err := unixarchive.New(s.files, name, unixarchive.Options{
 			RootName: s.archiveRootName(name),
 			OSRoot:   s.archiveRoot,
+			Small:    true,
 			Warning: func(warning payload.Warning) {
 				s.logger.Printf("barcode archive path=%q member=%q warning=%q", name, warning.Path, warning.Message)
 			},
@@ -1086,8 +1087,8 @@ func (s *server) jab(w http.ResponseWriter, req *http.Request) {
 	if used.Plan.NoQuietZone {
 		geometry += ` quiet=0`
 	}
-	stream := fmt.Sprintf("stream=%d first=%d path=%q file_id=%08x colors=%d ecc=%d %s module=%d fps=%g",
-		id, sender.First, req.URL.Path, st.FileID(), used.Plan.Colors, used.Plan.ECC, geometry, used.ModulePx, used.FPS)
+	stream := fmt.Sprintf("stream=%d first=%d path=%q file_id=%08x bytes=%d colors=%d ecc=%d %s module=%d fps=%g",
+		id, sender.First, req.URL.Path, st.FileID(), st.MessageBytes(), used.Plan.Colors, used.Plan.ECC, geometry, used.ModulePx, used.FPS)
 	s.logger.Printf(`jab stream start t=%d %s`, time.Now().UnixMilli(), stream)
 	sender.ServeHTTP(w, req)
 	s.logger.Printf(`jab stream end t=%d %s`, time.Now().UnixMilli(), stream)

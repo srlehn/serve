@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"strings"
@@ -70,6 +71,31 @@ func TestArchiveContinuesAfterOpenFailure(t *testing.T) {
 	}
 	if _, ok := members["bundle/serve-archive-errors.txt"]; !ok {
 		t.Fatal("aggregate error report is missing")
+	}
+}
+
+func TestSmallArchive(t *testing.T) {
+	var text bytes.Buffer
+	for i := range 20000 {
+		fmt.Fprintf(&text, "line %d of %x\n", i, i*i*7919)
+	}
+	files := fstest.MapFS{"tree/file": {Data: text.Bytes()}}
+	size := func(small bool) int {
+		source, err := New(files, "tree", Options{Small: small})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if members, _ := unpack(t, source); !bytes.Equal(members["tree/file"].data, text.Bytes()) {
+			t.Errorf("small %t: the file changed", small)
+		}
+		var compressed bytes.Buffer
+		if _, err := source.WriteTo(t.Context(), &compressed); err != nil {
+			t.Fatal(err)
+		}
+		return compressed.Len()
+	}
+	if small, normal := size(true), size(false); small >= normal {
+		t.Errorf("a small archive has %d bytes, another %d", small, normal)
 	}
 }
 
