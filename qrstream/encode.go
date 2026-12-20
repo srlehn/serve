@@ -25,6 +25,12 @@ type Options struct {
 	// message's parts in fountain mode; default 2 (the factor txqr
 	// validated on real cameras).
 	Redundancy float64
+
+	// Still shows a file that one symbol completes as that one code,
+	// which does not change, rather than as a stream. It takes the
+	// smallest version up to Version that does, so that its modules can
+	// be larger on the same screen.
+	Still bool
 }
 
 func (o Options) withDefaults() (Options, error) {
@@ -61,8 +67,9 @@ func (o Options) withDefaults() (Options, error) {
 // Stream is an encoded file: a fixed sequence of QR frames meant to be
 // displayed in a repeating loop.
 type Stream struct {
-	core *barcodestream.Stream
-	opt  Options
+	core  *barcodestream.Stream
+	opt   Options
+	still bool
 }
 
 // Encode prepares name and data as a QR frame sequence. The filename is
@@ -82,14 +89,37 @@ func Encode(name string, data []byte, options *Options) (*Stream, error) {
 	if configured.Fountain {
 		streamOptions = append(streamOptions, barcodestream.WithFountain(configured.Redundancy))
 	}
-	if _, err := barcodestream.PartsPerFrame(Capacity(configured.Version, configured.Level)); err != nil {
+	per, err := barcodestream.PartsPerFrame(Capacity(configured.Version, configured.Level))
+	if err != nil {
 		return nil, err
 	}
 	core, err := barcodestream.Encode(name, data, streamOptions...)
 	if err != nil {
 		return nil, err
 	}
-	return &Stream{core: core, opt: configured}, nil
+	s := &Stream{core: core, opt: configured}
+	if !configured.Still {
+		return s, nil
+	}
+	need, ok := core.FirstParts(per)
+	if !ok {
+		return s, nil
+	}
+	s.still = true
+	for version := range configured.Version {
+		// a symbol too small for a frame holds no parts
+		if n, _ := barcodestream.PartsPerFrame(Capacity(version, configured.Level)); n >= need {
+			s.opt.Version = version
+			break
+		}
+	}
+	return s, nil
+}
+
+// Still reports whether the stream is one code that does not change, see
+// Options.Still.
+func (s *Stream) Still() bool {
+	return s.still
 }
 
 func (s *Stream) capacity() int {
@@ -98,6 +128,9 @@ func (s *Stream) capacity() int {
 
 // NumFrames returns the number of QR symbols in one loop iteration.
 func (s *Stream) NumFrames() int {
+	if s.still {
+		return 1
+	}
 	n, _ := s.core.NumFrames(s.capacity())
 	return n
 }
@@ -112,7 +145,7 @@ func (s *Stream) FileID() uint32 {
 func (s *Stream) FrameBytes() iter.Seq[[]byte] {
 	return func(yield func([]byte) bool) {
 		for _, raw := range s.core.Frames(s.capacity(), 0) {
-			if !yield(raw) {
+			if !yield(raw) || s.still {
 				return
 			}
 		}

@@ -56,7 +56,7 @@ func TestJABStreamsGoOnWithTheirParts(t *testing.T) {
 	first := regexp.MustCompile(`(?m)^jab stream start t=\d+ stream=\d+ first=(\d+) `)
 	var logged bytes.Buffer
 	srv, dir := testServerWithLogging(t, log.New(&logged, ``, 0), false)
-	if err := os.WriteFile(filepath.Join(dir, `f.bin`), []byte(`payload`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, `f.bin`), streamData(), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	for _, tt := range []struct {
@@ -105,7 +105,7 @@ func readJSONLines(t *testing.T, path string) []map[string]any {
 
 func TestDecoderDiagLogsEachSymbol(t *testing.T) {
 	srv, dir, _ := testServerWithDiag(t, log.New(io.Discard, ``, 0))
-	if err := os.WriteFile(filepath.Join(dir, `f.bin`), []byte(`payload`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, `f.bin`), streamData(), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	barcodeStreamFrames(t, srv.jab, `/jab/f.bin?fps=60`, 3)

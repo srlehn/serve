@@ -5,10 +5,12 @@ import (
 	"errors"
 	"image"
 	"image/draw"
+	"math"
 	"math/rand/v2"
 	"testing"
 
 	"github.com/srlehn/jabcode"
+	"github.com/srlehn/serve/internal/barcodestream"
 	"github.com/srlehn/serve/jabstream/receive"
 )
 
@@ -100,6 +102,87 @@ func TestCoveredSymbolCostsOnlyItsParts(t *testing.T) {
 	}
 	if _, got, err := c.FileByID(st.FileID()); err != nil || !bytes.Equal(got, data) {
 		t.Errorf("after %d frames: %d bytes, %v", frames, len(got), err)
+	}
+}
+
+// A file that one symbol completes is one code in the smallest symbol
+// that holds it, in about the plan's proportions, and decodes alone; a
+// larger file stays a stream with the plan that was asked for.
+func TestStill(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		size  int
+		plan  Plan
+		still bool
+	}{
+		{`tiny, in an area`, 10, Plan{Area: image.Pt(230, 120)}, true},
+		{`tiny, in an upright area`, 10, Plan{Area: image.Pt(45, 100)}, true},
+		{`tiny, in a version`, 10, Plan{Version: 20}, true},
+		{`small, in docked symbols`, 500, Plan{Area: image.Pt(86, 66)}, true},
+		{`more than a version holds`, 600, Plan{Version: 8}, false},
+		{`more than one symbol holds`, 1200, Plan{Area: image.Pt(86, 66)}, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			data := make([]byte, tt.size)
+			rand.NewChaCha8([32]byte{5}).Read(data)
+			st, err := Encode(`f.bin`, data, &Options{Plan: tt.plan, ModulePx: 6, Fountain: true, Redundancy: math.MaxFloat64, Still: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if st.Still() != tt.still {
+				t.Fatalf("still = %t", st.Still())
+			}
+			plan := st.Options().Plan
+			if !tt.still {
+				if plan.Area != tt.plan.Area || plan.Version != tt.plan.Version || plan.Single || st.NumFrames() < 2 {
+					t.Errorf("plan = %+v with %d frames", plan, st.NumFrames())
+				}
+				return
+			}
+			smaller := plan
+			smaller.Area = plan.Area.Sub(image.Pt(4, 4))
+			need, _ := st.core.FirstParts(st.PartsPerFrame())
+			if n, _ := barcodestream.PartsPerFrame(Capacity(smaller)); n >= need {
+				t.Errorf("area %v is not the smallest for %d parts", plan.Area, need)
+			}
+			// from any part on, the code is the same
+			frames := 0
+			var sealed []byte
+			for part, frame := range st.FrameBytesFrom(1234) {
+				if part != 0 {
+					t.Errorf("the code starts at part %d", part)
+				}
+				sealed = frame
+				frames++
+			}
+			if frames != 1 || st.NumFrames() != 1 {
+				t.Fatalf("%d frames, NumFrames %d, want 1", frames, st.NumFrames())
+			}
+			img, err := st.Render(sealed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			msg, err := jabcode.NewStream().DecodeMessage(img)
+			if err != nil {
+				t.Fatalf("decode at area %v: %v", plan.Area, err)
+			}
+			c := receive.NewCollector(receive.Limits{})
+			if _, err := c.AddBytes(msg.Data); err != nil {
+				t.Fatal(err)
+			}
+			if _, got, err := c.FileByID(st.FileID()); err != nil || !bytes.Equal(got, data) {
+				t.Errorf("file from one code: %d bytes, %v", len(got), err)
+			}
+
+			// another plan may be too small for it
+			next, err := st.WithPlan(Plan{Version: 6})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if next.FileID() != st.FileID() || next.Still() != (tt.size == 10) {
+				t.Errorf("after a change of plan still = %t", next.Still())
+			}
+		})
 	}
 }
 

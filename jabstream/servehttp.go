@@ -72,7 +72,8 @@ func (s *Sender) FPS() float64 {
 // ServeHTTP streams frames until the client disconnects. Frames are
 // rendered ahead on several goroutines, see renderAhead, and sent in
 // loop order at the current rate; when rendering cannot keep up, each
-// frame goes out as soon as it is ready.
+// frame goes out as soon as it is ready. A still code is all there is to
+// send, and the request stays open while the client shows it.
 func (s *Sender) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
@@ -98,15 +99,23 @@ func (s *Sender) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// 2046), which here arrives a full interval later; the
 		// per-part Content-Length lets the browser display each
 		// frame completely the moment its bytes are in
-		part, err := mw.CreatePart(textproto.MIMEHeader{
-			"Content-Type":   {"image/png"},
-			"Content-Length": {strconv.Itoa(len(frame.png))},
-		})
-		if err != nil {
-			return
+		copies := 1
+		if s.Stream.still {
+			// Chromium shows a frame when the next one starts, so
+			// the only one is sent again
+			copies = 2
 		}
-		if _, err := part.Write(frame.png); err != nil {
-			return
+		for range copies {
+			part, err := mw.CreatePart(textproto.MIMEHeader{
+				"Content-Type":   {"image/png"},
+				"Content-Length": {strconv.Itoa(len(frame.png))},
+			})
+			if err != nil {
+				return
+			}
+			if _, err := part.Write(frame.png); err != nil {
+				return
+			}
 		}
 		if f, ok := w.(http.Flusher); ok {
 			f.Flush()
@@ -114,6 +123,10 @@ func (s *Sender) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		now := time.Now()
 		if s.Sent != nil {
 			s.Sent(frame.part, frame.parts, now)
+		}
+		if s.Stream.still {
+			<-ctx.Done()
+			return
 		}
 		// the next frame is due one interval of the current rate
 		// after this one was due; a stream that fell behind does not
@@ -194,6 +207,9 @@ func (s *Stream) renderAhead(ctx context.Context, first uint64, parallel int) <-
 				case <-ctx.Done():
 					return
 				}
+			}
+			if s.still {
+				return
 			}
 		}
 	}()

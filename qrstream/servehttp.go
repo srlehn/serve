@@ -19,7 +19,8 @@ import (
 // ServeHTTP streams the frame loop as a multipart/x-mixed-replace
 // motion stream (MJPEG-style, but with lossless PNG frames: sharp
 // module edges, no JPEG ringing), which browsers render as a live
-// video, until the client disconnects.
+// video, until the client disconnects. A still code is all there is to
+// send, and the request stays open while the client shows it.
 func (s *Stream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	mw := multipart.NewWriter(w)
 	w.Header().Set("Content-Type", "multipart/x-mixed-replace; boundary="+mw.Boundary())
@@ -41,18 +42,30 @@ func (s *Stream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			if err := png.Encode(&buf, img); err != nil {
 				return
 			}
-			part, err := mw.CreatePart(textproto.MIMEHeader{
-				"Content-Type":   {"image/png"},
-				"Content-Length": {strconv.Itoa(buf.Len())},
-			})
-			if err != nil {
-				return
+			copies := 1
+			if s.still {
+				// Chromium shows a frame when the next one starts, so
+				// the only one is sent again
+				copies = 2
 			}
-			if _, err := part.Write(buf.Bytes()); err != nil {
-				return
+			for range copies {
+				part, err := mw.CreatePart(textproto.MIMEHeader{
+					"Content-Type":   {"image/png"},
+					"Content-Length": {strconv.Itoa(buf.Len())},
+				})
+				if err != nil {
+					return
+				}
+				if _, err := part.Write(buf.Bytes()); err != nil {
+					return
+				}
 			}
 			if f, ok := w.(http.Flusher); ok {
 				f.Flush()
+			}
+			if s.still {
+				<-r.Context().Done()
+				return
 			}
 			select {
 			case <-tick.C:

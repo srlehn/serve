@@ -77,6 +77,50 @@ func TestRoundTripEmptyFile(t *testing.T) {
 	roundTripBytes(t, "empty", nil, &Options{Version: 2, Level: M})
 }
 
+// A file that one symbol completes is one code in the smallest version
+// that holds it, and a larger one stays a stream.
+func TestStill(t *testing.T) {
+	for _, tt := range []struct {
+		size  int
+		still bool
+	}{{0, true}, {10, true}, {300, true}, {650, true}, {800, false}} {
+		data := make([]byte, tt.size)
+		rand.New(rand.NewSource(4)).Read(data)
+		st, err := Encode("f.bin", data, &Options{Fountain: true, Redundancy: math.MaxFloat64, Still: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.Still() != tt.still {
+			t.Errorf("%d bytes: still = %t", tt.size, st.Still())
+		}
+		if !tt.still {
+			if st.opt.Version != 25 || st.NumFrames() < 2 {
+				t.Errorf("%d bytes: version %d, %d frames", tt.size, st.opt.Version, st.NumFrames())
+			}
+			continue
+		}
+		raws := collectFrames(st)
+		if len(raws) != 1 || st.NumFrames() != 1 {
+			t.Fatalf("%d bytes: %d frames, NumFrames %d, want 1", tt.size, len(raws), st.NumFrames())
+		}
+		if got := len(raws[0]); got > st.capacity() || st.opt.Version > 1 && got <= Capacity(st.opt.Version-1, Q)-barcodestream.PartLen {
+			t.Errorf("%d bytes: a frame of %d bytes in version %d", tt.size, got, st.opt.Version)
+		}
+		c := NewCollector()
+		for img, err := range st.Frames() {
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := c.Add(img); err != nil {
+				t.Fatalf("%d bytes: %v", tt.size, err)
+			}
+		}
+		if name, got, err := c.File(); err != nil || name != "f.bin" || !bytes.Equal(got, data) {
+			t.Errorf("%d bytes: %q, %d bytes, %v", tt.size, name, len(got), err)
+		}
+	}
+}
+
 func TestDefaultOptionsUseQLevel(t *testing.T) {
 	st, err := Encode("default.txt", []byte("content"), nil)
 	if err != nil {

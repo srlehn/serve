@@ -20,27 +20,43 @@ import (
 	"github.com/srlehn/serve/qrstream"
 )
 
-// next draws the next frame of the stream being sent.
+// next draws the next frame of the stream being sent, or returns nil
+// while the still code it drew last stays.
 var next func() (image.Image, error)
 
 // the JAB stream being sent, nil for QR, and its next part
 var jab *jabstream.Stream
 var part uint64
 
+// drawn is the still JAB code on screen, if any.
+var drawn *jabstream.Stream
+
 func nextJAB() (image.Image, error) {
+	if jab == drawn {
+		return nil, nil
+	}
 	for first, sealed := range jab.FrameBytesFrom(part) {
-		part = first + uint64(jab.PartsPerFrame())
+		if jab.Still() {
+			drawn = jab
+		} else {
+			part = first + uint64(jab.PartsPerFrame())
+		}
 		return jab.Render(sealed)
 	}
 	return nil, errors.New("empty stream")
 }
 
-// nextQR goes round the stream's loop.
+// nextQR goes round the stream's loop, or draws its still code once.
 func nextQR(s *qrstream.Stream) func() (image.Image, error) {
 	pull, _ := iter.Pull2(func(yield func(image.Image, error) bool) {
 		for {
 			for im, err := range s.Frames() {
 				if !yield(im, err) {
+					return
+				}
+			}
+			for s.Still() {
+				if !yield(nil, nil) {
 					return
 				}
 			}
@@ -70,13 +86,13 @@ func prepare(_ js.Value, args []js.Value) any {
 	const redundancy = math.MaxFloat64
 	switch args[0].String() {
 	case "qr":
-		s, err := qrstream.Encode(args[1].String(), data, &qrstream.Options{Fountain: true, Redundancy: redundancy, ModulePx: 1})
+		s, err := qrstream.Encode(args[1].String(), data, &qrstream.Options{Fountain: true, Redundancy: redundancy, Still: true, ModulePx: 1})
 		if err != nil {
 			return err.Error()
 		}
 		next = nextQR(s)
 	case "jab":
-		s, err := jabstream.Encode(args[1].String(), data, &jabstream.Options{Fountain: true, Redundancy: redundancy, ModulePx: 1, Plan: plan(args[3])})
+		s, err := jabstream.Encode(args[1].String(), data, &jabstream.Options{Fountain: true, Redundancy: redundancy, Still: true, ModulePx: 1, Plan: plan(args[3])})
 		if err != nil {
 			return err.Error()
 		}
@@ -106,6 +122,9 @@ func frame(_ js.Value, _ []js.Value) any {
 	im, err := next()
 	if err != nil {
 		return err.Error()
+	}
+	if im == nil {
+		return nil
 	}
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, im); err != nil {

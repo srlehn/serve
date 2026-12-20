@@ -87,10 +87,21 @@ async function startOfflineSender(file, button) {
         const worker = sender = offlineWorker('send');
         worker.onerror = e => fail(e.message || 'sender worker failed');
         worker.onmessageerror = () => fail('sender returned an unreadable frame');
+        // The server's nominal rates, 2 fps for QR and its default for JAB
+        // unless developer mode sets one, as display time per generated
+        // frame; the worker's encoding comes on top. No reception assumed.
+        const frameAfterDisplay = () => {
+            const rate = backend !== 'jab' ? 2 : developerMode && jabRate() || defaultJABRate;
+            senderTimer = setTimeout(() => {
+                if (generation === sendGeneration) worker.postMessage({type: 'frame'});
+            }, 1000 / rate);
+        };
         worker.onmessage = async e => {
             if (generation !== sendGeneration) return;
             if (e.data.error) { fail(e.data.error); return; }
             if (e.data.ready) { worker.postMessage({type: 'frame'}); return; }
+            // A still code stays until a setting changes it.
+            if (e.data.frame === null) { frameAfterDisplay(); return; }
             if (!e.data.frame) { fail('sender returned no frame'); return; }
             try {
                 // Keep the previous frame visible while decoding the next
@@ -108,14 +119,7 @@ async function startOfflineSender(file, button) {
                 frameURL = url;
                 pendingFrameURL = null;
                 frameReady();
-                // The server's nominal rates, 2 fps for QR and its default
-                // for JAB unless developer mode sets one, as display time
-                // per generated frame; the worker's encoding comes on top.
-                // No reception assumed.
-                const rate = backend !== 'jab' ? 2 : developerMode && jabRate() || defaultJABRate;
-                senderTimer = setTimeout(() => {
-                    if (generation === sendGeneration) worker.postMessage({type: 'frame'});
-                }, 1000 / rate);
+                frameAfterDisplay();
             } catch (err) { fail(err.message); }
         };
         worker.postMessage({type: 'prepare', backend, name: file.name, buffer, ...(backend === 'jab' ? jabSettings() : {})}, [buffer]);

@@ -69,6 +69,10 @@ example `/jab/photo.jpg?colors=8&ecc=6`:
   on several CPU cores, and a rate beyond what the cores keep up with sends
   each symbol as soon as it is ready
 
+A file that one symbol completes is shown as one still code instead of a
+stream, in the smallest symbol that holds it, so that its modules are as large
+as they can be. `/qr/` does the same.
+
 A new stream of a file goes on with the parts after the last one an earlier
 stream of it sent, whatever its `colors`, `ecc` and `version`: every symbol
 plan carries the same parts, so a receiver that saw the earlier stream keeps

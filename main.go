@@ -894,7 +894,7 @@ func (s *server) qr(w http.ResponseWriter, req *http.Request) {
 	// the deficit, so there is no single "last frame" the scanner
 	// must wait a full loop to catch (sequential mode's
 	// coupon-collector tail).
-	st, err := qrstream.Encode(source.Filename(), data, &qrstream.Options{ModulePx: opticalModulePx, Fountain: true, Redundancy: everyCode})
+	st, err := qrstream.Encode(source.Filename(), data, &qrstream.Options{ModulePx: opticalModulePx, Fountain: true, Redundancy: everyCode, Still: true})
 	if err != nil {
 		s.requestError(w, req, http.StatusInternalServerError, `could not encode QR stream`, err)
 		return
@@ -906,7 +906,7 @@ func (s *server) qr(w http.ResponseWriter, req *http.Request) {
 // the query leaves out keeps jabstream's default. The error text is
 // meant for the client.
 func jabOptions(query url.Values) (*jabstream.Options, error) {
-	options := jabstream.Options{Fountain: true, Redundancy: everyCode}
+	options := jabstream.Options{Fountain: true, Redundancy: everyCode, Still: true}
 	if value := query.Get(`colors`); value != `` {
 		colors, err := strconv.Atoi(value)
 		if err != nil || !slices.Contains(jabstream.SupportedColors(), colors) {
@@ -1006,7 +1006,8 @@ func parseArea(value string) (image.Point, error) {
 // the QR sender with the same per-request guarantees. The query may
 // choose the stream's settings, see jabOptions. A stream goes on with
 // the parts after the last one sent of the same file, whatever its
-// settings, see partMemory. The start and the end of a stream are logged
+// settings, see partMemory. A file that one symbol completes is shown as
+// one still code instead. The start and the end of a stream are logged
 // with its number, its first part and all its settings, because the
 // fileID alone does not tell two streams of one file apart, and with
 // the time in Unix milliseconds: the symbol n after the first goes out
@@ -1046,10 +1047,13 @@ func (s *server) jab(w http.ResponseWriter, req *http.Request) {
 	}
 	used := st.Options()
 	id := s.jabStreams.Add(1)
-	sender := &jabstream.Sender{Stream: st, First: s.parts.first(st.FileID())}
+	sender := &jabstream.Sender{Stream: st}
+	if !st.Still() {
+		sender.First = s.parts.first(st.FileID())
+	}
 	var live *liveStream
 	if s.diag != nil {
-		steered := req.URL.Query().Get(`fps`) == ``
+		steered := req.URL.Query().Get(`fps`) == `` && !st.Still()
 		if steered {
 			sender.MaxFPS = maxJABFPS
 		}
@@ -1061,7 +1065,10 @@ func (s *server) jab(w http.ResponseWriter, req *http.Request) {
 		for _, n := range parts {
 			next += uint64(n)
 		}
-		s.parts.sent(st.FileID(), next)
+		// a still code has the first parts, whatever went out before it
+		if !st.Still() {
+			s.parts.sent(st.FileID(), next)
+		}
 		if live != nil {
 			s.diag.sent(live, int64(part), parts, at)
 		}
@@ -1072,6 +1079,9 @@ func (s *server) jab(w http.ResponseWriter, req *http.Request) {
 	}
 	if used.Plan.Single {
 		geometry += ` single=1`
+	}
+	if st.Still() {
+		geometry += ` still=1`
 	}
 	if used.Plan.NoQuietZone {
 		geometry += ` quiet=0`

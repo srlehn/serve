@@ -133,26 +133,9 @@ func receivable(k, n int, fountain bool) bool {
 // not determine it. A loop solves if its first parts do, so a long one
 // is checked by a prefix.
 func (s *Stream) fitLoop() error {
-	zero := make([]byte, PartLen)
 	limit := 2*uint64(s.k) + 1024
 	for n := min(s.loop, limit); ; n = min(n+uint64(s.k/1024+len(s.blocks)), limit) {
-		index := make([][]uint32, len(s.blocks))
-		for part := range n {
-			b, e := partBlock(part, len(s.blocks))
-			index[b] = append(index[b], e)
-		}
-		solved := true
-		for b, block := range s.blocks {
-			// whether a block solves depends on the indices alone
-			data := make([][]byte, len(index[b]))
-			for i := range data {
-				data[i] = zero
-			}
-			if _, solved = block.code.decode(PartLen, uint64(b), index[b], data); !solved {
-				break
-			}
-		}
-		if solved {
+		if s.solves(n) {
 			s.loop = max(s.loop, n)
 			return nil
 		}
@@ -160,6 +143,42 @@ func (s *Stream) fitLoop() error {
 			return fmt.Errorf("qrstream: no loop of %d parts or fewer rebuilds the file", limit)
 		}
 	}
+}
+
+// solves reports whether the first n coded parts rebuild the file.
+func (s *Stream) solves(n uint64) bool {
+	zero := make([]byte, PartLen)
+	index := make([][]uint32, len(s.blocks))
+	for part := range n {
+		b, e := partBlock(part, len(s.blocks))
+		index[b] = append(index[b], e)
+	}
+	for b, block := range s.blocks {
+		// whether a block solves depends on the indices alone
+		data := make([][]byte, len(index[b]))
+		for i := range data {
+			data[i] = zero
+		}
+		if _, solved := block.code.decode(PartLen, uint64(b), index[b], data); !solved {
+			return false
+		}
+	}
+	return true
+}
+
+// FirstParts returns the fewest parts, from the first on, that rebuild
+// the file, or ok false if limit parts do not: a symbol that holds them
+// completes the file alone.
+func (s *Stream) FirstParts(limit int) (n int, ok bool) {
+	if s.flags&flagFountain == 0 {
+		return s.k, s.k <= limit
+	}
+	for n := s.k; n <= limit; n++ {
+		if s.solves(uint64(n)) {
+			return n, true
+		}
+	}
+	return 0, false
 }
 
 // FileID identifies this stream; the decoder uses it to group frames

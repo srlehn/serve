@@ -800,9 +800,9 @@
         const rect = senderStage.getBoundingClientRect();
         const dpr = window.devicePixelRatio || 1;
         const inputScale = Number(activeBarcodeLink.dataset.modulePx);
-        const limit = activeBarcodeLink.dataset.transportId === 'jab' ? jabModulePx() : Infinity;
         const modulesX = stream.naturalWidth / inputScale;
         const modulesY = stream.naturalHeight / inputScale;
+        const limit = jabShown() && !jabStill(modulesX, modulesY) ? jabModulePx() : Infinity;
         const key = [rect.x, rect.y, rect.width, rect.height, dpr, modulesX, modulesY, limit].join('/');
         if (key === lastFit) return true;
         if (!Number.isInteger(modulesX) || !Number.isInteger(modulesY)) {
@@ -842,7 +842,7 @@
     // smaller modules would be harder to read. The defaults are rough and
     // meant to be tuned.
     const defaultModuleSizes = {4: 8, 8: 8, 16: 8, 32: 10, 64: 9, 128: 11, 256: 12};
-    const smallestSymbol = 21;
+    const smallestSymbol = 21, largestSymbol = 145;
     // quietZone returns the modules the white margin takes of each side of
     // the stage, half of them at each edge.
     function quietZone() {
@@ -923,6 +923,15 @@
         const geometry = jabGeometry();
         shownGeometry = JSON.stringify(geometry);
         return geometry;
+    }
+    // A file that one symbol completes comes as one still code, smaller than
+    // the area asked for, and is shown as large as it fits. The codes of a
+    // stream leave fewer than 4 modules of the area free each way, up to the
+    // largest symbol or three of them.
+    function jabStill(modulesX, modulesY) {
+        const {area, single} = shownGeometry ? JSON.parse(shownGeometry) : {};
+        const most = single ? largestSymbol : 3 * largestSymbol;
+        return !!area && [modulesX, modulesY].some((modules, i) => modules - quietZone() + 4 <= Math.min(area[i], most));
     }
     function followStage() {
         nameDefaultSize();

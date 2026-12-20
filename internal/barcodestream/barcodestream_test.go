@@ -194,6 +194,38 @@ func TestFountainNeedsFewPartsBeyondK(t *testing.T) {
 	}
 }
 
+// One frame of the parts FirstParts asks for completes the file, and one
+// of fewer does not.
+func TestFirstParts(t *testing.T) {
+	for _, options := range [][]Option{nil, {WithFountain(1)}, {WithFountain(math.MaxFloat64)}} {
+		for _, size := range []int{0, 1, 40, 700, 5000} {
+			data := make([]byte, size)
+			rand.New(rand.NewSource(13)).Read(data)
+			stream, err := Encode("f.bin", data, options...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			done := func(n int) bool {
+				progress, err := NewCollector(Limits{}).AddBytes(stream.Frame(0, n))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return progress.Done
+			}
+			n, ok := stream.FirstParts(2000)
+			if !ok || uint64(n) > stream.LoopParts() || !done(n) || n > 1 && done(n-1) {
+				t.Errorf("%d bytes, %d options: FirstParts = %d, %t", size, len(options), n, ok)
+			}
+			if _, ok := stream.FirstParts(n); !ok {
+				t.Errorf("%d bytes, %d options: %d parts are not enough", size, len(options), n)
+			}
+			if got, ok := stream.FirstParts(n - 1); ok {
+				t.Errorf("%d bytes, %d options: FirstParts = %d with a limit of %d", size, len(options), got, n-1)
+			}
+		}
+	}
+}
+
 // A message of several source blocks is whole once every block is
 // solved; frames of many parts feed all blocks alike, so they finish
 // together.

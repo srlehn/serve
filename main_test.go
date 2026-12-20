@@ -9,6 +9,7 @@ import (
 	"image/png"
 	"io"
 	"log"
+	"math/rand/v2"
 	"mime"
 	"mime/multipart"
 	"net"
@@ -1467,11 +1468,70 @@ func barcodeStreamFirstFrame(t *testing.T, handler func(http.ResponseWriter, *ht
 	return config
 }
 
+// streamData returns content that no symbol completes, so that the
+// barcode senders stream it and do not show it as one still code.
+func streamData() []byte {
+	data := make([]byte, 8<<10)
+	rand.NewChaCha8([32]byte{1}).Read(data)
+	return data
+}
+
+// A file that one symbol completes goes out as one code, and the request
+// stays open while a client shows it, also after the file was streamed
+// in symbols too small for it.
+func TestBarcodeSendersShowASmallFileStill(t *testing.T) {
+	var logged bytes.Buffer
+	srv, dir := testServerWithLogging(t, log.New(&logged, ``, 0), false)
+	if err := os.WriteFile(filepath.Join(dir, `f.bin`), streamData()[:200], 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// too small a symbol for it, so this streams and uses up its first parts
+	barcodeStreamFrames(t, srv.jab, `/jab/f.bin?version=4&fps=60`, 2)
+	for _, tt := range []struct {
+		target  string
+		handler func(http.ResponseWriter, *http.Request)
+		size    int // of the stream's frames in pixels
+	}{
+		{`/jab/f.bin?fps=60`, srv.jab, (97 + 4) * 8},
+		{`/qr/f.bin`, srv.qr, (117 + 8) * 8},
+	} {
+		logged.Reset()
+		ctx, cancel := context.WithTimeout(t.Context(), 700*time.Millisecond)
+		defer cancel()
+		rec := httptest.NewRecorder()
+		tt.handler(rec, httptest.NewRequest(http.MethodGet, tt.target, nil).WithContext(ctx))
+		if ctx.Err() == nil {
+			t.Errorf("%s: the request ended before the client left", tt.target)
+		}
+		// twice, as Chromium shows a frame when the next one starts
+		parts := strings.Split(rec.Body.String(), "Content-Type: image/png\r\n\r\n")
+		if len(parts) != 3 {
+			t.Fatalf("%s: %d frames, want 2", tt.target, len(parts)-1)
+		}
+		if !strings.HasPrefix(parts[1], parts[2]) {
+			t.Errorf("%s: the code changed", tt.target)
+		}
+		if config, err := png.DecodeConfig(strings.NewReader(parts[1])); err != nil || config.Width >= tt.size {
+			t.Errorf("%s: frame %d pixels wide, %v, want less than %d", tt.target, config.Width, err, tt.size)
+		}
+		if tt.target[1] == 'j' && !strings.Contains(logged.String(), ` first=0 `) {
+			t.Errorf("%s logged %q, want first=0", tt.target, logged.String())
+		}
+	}
+	// what the still code showed does not count as sent
+	logged.Reset()
+	barcodeStreamFrames(t, srv.jab, `/jab/f.bin?version=4&fps=60`, 1)
+	if strings.Contains(logged.String(), ` first=0 `) {
+		t.Errorf("the stream after the still code started again: %q", logged.String())
+	}
+}
+
 // TestBarcodeSendersDoNotRepeatEarly uses a file of one source block,
-// whose loop at the packages' default redundancy has two frames.
+// whose loop at the packages' default redundancy has fewer frames than
+// it takes from each sender.
 func TestBarcodeSendersDoNotRepeatEarly(t *testing.T) {
 	srv, dir := testServer(t)
-	if err := os.WriteFile(filepath.Join(dir, `f.bin`), []byte(`payload`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, `f.bin`), streamData()[:800], 0o644); err != nil {
 		t.Fatal(err)
 	}
 	for _, tt := range []struct {
@@ -1479,8 +1539,8 @@ func TestBarcodeSendersDoNotRepeatEarly(t *testing.T) {
 		handler func(http.ResponseWriter, *http.Request)
 		frames  int
 	}{
-		{`/jab/f.bin?version=4&module=1&fps=10`, srv.jab, 8},
-		{`/qr/f.bin`, srv.qr, 3},
+		{`/jab/f.bin?version=4&module=1&fps=60`, srv.jab, 24},
+		{`/qr/f.bin`, srv.qr, 4},
 	} {
 		frames := barcodeStreamFrames(t, tt.handler, tt.target, tt.frames)
 		for i := range frames {
@@ -1495,13 +1555,13 @@ func TestBarcodeSendersDoNotRepeatEarly(t *testing.T) {
 
 func TestJABSenderStreamsFileAndDirectory(t *testing.T) {
 	srv, dir := testServer(t)
-	if err := os.WriteFile(filepath.Join(dir, `payload.bin`), []byte(`jab payload`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, `payload.bin`), streamData(), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Join(dir, `tree`, `nested`), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, `tree`, `nested`, `f.txt`), []byte(`in archive`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, `tree`, `nested`, `f.txt`), streamData(), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1594,7 +1654,7 @@ func TestJABRejectsOversizedFile(t *testing.T) {
 
 func TestJABSenderRejectsBadSettings(t *testing.T) {
 	srv, dir := testServer(t)
-	if err := os.WriteFile(filepath.Join(dir, `f.bin`), []byte(`payload`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, `f.bin`), streamData(), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	for _, query := range []string{
@@ -1626,7 +1686,7 @@ func TestJABSenderSettings(t *testing.T) {
 	logLine := regexp.MustCompile(`(?m)^jab stream (start|end) t=(\d+) (stream=\d+ first=\d+ path="/jab/f\.bin" file_id=[0-9a-f]{8}) (.*)$`)
 	var logged bytes.Buffer
 	srv, dir := testServerWithLogging(t, log.New(&logged, ``, 0), false)
-	if err := os.WriteFile(filepath.Join(dir, `f.bin`), []byte(`payload`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, `f.bin`), streamData(), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	for _, tt := range []struct {
@@ -1672,7 +1732,7 @@ func TestJABSenderSettings(t *testing.T) {
 func TestJABSenderFillsAnArea(t *testing.T) {
 	var logged bytes.Buffer
 	srv, dir := testServerWithLogging(t, log.New(&logged, ``, 0), false)
-	if err := os.WriteFile(filepath.Join(dir, `f.bin`), []byte(`payload`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, `f.bin`), streamData(), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	for _, tt := range []struct {
@@ -1697,7 +1757,7 @@ func TestJABSenderFillsAnArea(t *testing.T) {
 
 func TestJABSenderColorSelection(t *testing.T) {
 	srv, dir := testServer(t)
-	if err := os.WriteFile(filepath.Join(dir, `f.bin`), []byte(`payload`), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, `f.bin`), streamData(), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	// values no build accepts; build-dependent modes are handled in

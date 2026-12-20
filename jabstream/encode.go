@@ -6,6 +6,7 @@ import (
 	"iter"
 	"math"
 	"slices"
+	"sort"
 	"sync"
 
 	"github.com/srlehn/jabcode/jabenc"
@@ -149,6 +150,15 @@ type Options struct {
 	// Redundancy is the coded parts of one loop as a multiple of the
 	// message's parts in fountain mode; default 2.
 	Redundancy float64
+
+	// Still shows a file that one symbol completes as that one code,
+	// which does not change, rather than as a stream. It takes the
+	// smallest symbol that does, within the plan's size and in about
+	// its proportions, so that its modules can be larger on the same
+	// screen. Stream.Options names that symbol as the plan's Area. Docked
+	// symbols are never used for it: one that a receiver cannot read
+	// would keep its parts from it for good.
+	Still bool
 }
 
 func (o Options) withDefaults() (Options, error) {
@@ -190,6 +200,7 @@ type Stream struct {
 	opt     Options
 	symbols []symbol
 	per     int // parts per frame, over all its symbols
+	still   bool
 }
 
 // symbol is one symbol's place in the content of a code.
@@ -218,7 +229,7 @@ func Encode(name string, data []byte, options *Options) (*Stream, error) {
 	if err != nil {
 		return nil, err
 	}
-	return s, nil
+	return s.orStill()
 }
 
 // WithPlan returns a stream of the same message for another symbol
@@ -234,7 +245,49 @@ func (s *Stream) WithPlan(plan Plan) (*Stream, error) {
 		return nil, err
 	}
 	next.core = s.core
-	return next, nil
+	return next.orStill()
+}
+
+// orStill returns the stream that shows s's file as one still code, if
+// the options ask for it and one symbol within the plan's size completes
+// the file, or else s.
+func (s *Stream) orStill() (*Stream, error) {
+	if !s.opt.Still {
+		return s, nil
+	}
+	whole := s.opt.Plan.Area
+	if whole == (image.Point{}) {
+		whole = image.Pt(side(s.opt.Plan.Version), side(s.opt.Plan.Version))
+	}
+	long := max(whole.X, whole.Y)
+	scaled := func(length int) (*Stream, error) {
+		options := s.opt
+		options.Plan.Version, options.Plan.Single = 0, true
+		options.Plan.Area = image.Pt(
+			max(whole.X*length/long, side(minVersion)),
+			max(whole.Y*length/long, side(minVersion)))
+		return newStream(options)
+	}
+	largest, err := scaled(long)
+	if err != nil {
+		return nil, err
+	}
+	need, ok := s.core.FirstParts(largest.per)
+	if !ok {
+		return s, nil
+	}
+	smallest := side(minVersion)
+	length := smallest + sort.Search(long-smallest, func(i int) bool {
+		// a symbol too small for a frame is an error
+		still, err := scaled(smallest + i)
+		return err == nil && still.per >= need
+	})
+	still, err := scaled(length)
+	if err != nil {
+		return nil, err
+	}
+	still.core, still.still = s.core, true
+	return still, nil
 }
 
 // newStream resolves the options and their symbol plan; the caller
@@ -269,10 +322,24 @@ func (s *Stream) Options() Options {
 	return s.opt
 }
 
+// Still reports whether the stream is one code that does not change, see
+// Options.Still.
+func (s *Stream) Still() bool {
+	return s.still
+}
+
+// loopParts returns the parts in one loop, for a still code its own.
+func (s *Stream) loopParts() uint64 {
+	if s.still {
+		return min(s.core.LoopParts(), uint64(s.per))
+	}
+	return s.core.LoopParts()
+}
+
 // NumFrames returns the number of JAB codes in one loop iteration.
 func (s *Stream) NumFrames() int {
 	per := uint64(s.per)
-	return int((s.core.LoopParts() + per - 1) / per)
+	return int((s.loopParts() + per - 1) / per)
 }
 
 // PartsPerFrame returns the message or coded parts one frame carries.
@@ -303,7 +370,7 @@ func (s *Stream) FrameBytes() iter.Seq[[]byte] {
 
 // FrameBytesFrom yields one loop like FrameBytes, each frame with the
 // index of its first part, starting at the part first, modulo the
-// loop's parts.
+// loop's parts. A still code always starts at part 0.
 func (s *Stream) FrameBytesFrom(first uint64) iter.Seq2[uint64, []byte] {
 	return func(yield func(uint64, []byte) bool) {
 		for f := range s.frames(first) {
@@ -326,11 +393,14 @@ type codeFrame struct {
 // the loop's parts.
 func (s *Stream) frames(first uint64) iter.Seq[codeFrame] {
 	return func(yield func(codeFrame) bool) {
-		loop := s.core.LoopParts()
+		loop := s.loopParts()
 		if loop == 0 {
 			return
 		}
 		part := first % loop
+		if s.still {
+			part = 0
+		}
 		for sent := uint64(0); sent < loop; {
 			f := codeFrame{part: part}
 			for _, symbol := range s.symbols {
