@@ -20,18 +20,22 @@ func side(version int) int { return 4*version + 17 }
 // so the code has no gaps. Sides grow in steps of 4 modules, so fewer
 // than 4 stay free each way, unless the rectangle is larger than three
 // of the largest symbols. A direction too short for three symbols has
-// only the primary's.
+// only the primary's, and with single set both do.
 //
 // The first position and version are the primary's. The positions are
 // those of ISO/IEC 23634, which also fixes the hosts: the corners dock
 // to the symbols above and below the primary, so the docking tree
 // mirrors about both axes.
-func fillArea(area image.Point) (positions []int, versions []image.Point, err error) {
+func fillArea(area image.Point, single bool) (positions []int, versions []image.Point, err error) {
 	if min(area.X, area.Y) < side(minVersion) {
 		return nil, nil, fmt.Errorf(`jabstream: an area of %dx%d modules is too small for a symbol`, area.X, area.Y)
 	}
-	outerX, innerX := divide(area.X)
-	outerY, innerY := divide(area.Y)
+	var outerX, outerY int
+	innerX, innerY := largest(area.X), largest(area.Y)
+	if !single {
+		outerX, innerX = divide(area.X)
+		outerY, innerY = divide(area.Y)
+	}
 	for _, symbol := range []struct {
 		position int
 		version  image.Point
@@ -55,12 +59,15 @@ func fillArea(area image.Point) (positions []int, versions []image.Point, err er
 	return positions, versions, nil
 }
 
+// largest returns the largest side version that fits a length in modules.
+func largest(length int) int { return min((length-side(0))/4, maxVersion) }
+
 // divide splits a length in modules into an outer, an inner and an
 // equal outer side version, the inner side nearest to half the length.
 // The outer version is 0 if the length holds only one symbol.
 func divide(length int) (outer, inner int) {
 	if length < 3*side(minVersion) {
-		return 0, min((length-side(0))/4, maxVersion)
+		return 0, largest(length)
 	}
 	// three sides add up to 4 modules per version step and 3*side(0)
 	steps := min((length-3*side(0))/4, 3*maxVersion)

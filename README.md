@@ -59,6 +59,9 @@ example `/jab/photo.jpg?colors=8&ecc=6`:
 - `area` a width and height in modules, such as `239x135`, for one code that
   fills them with a primary symbol and up to eight docked ones, in place of
   `version`; a receiver that misses some of the symbols keeps the others
+- `single` `1` fills the `area` with one symbol of at most 145 modules a side;
+  it spends less on color palettes than docked symbols, but is read whole or
+  not at all (default `0`)
 - `quiet` `0` leaves out the white quiet zone around the code, which JAB Code
   does not require (default `1`)
 - `module` pixels per module, `1` to `16` (default `8`)

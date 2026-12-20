@@ -950,6 +950,16 @@ func jabOptions(query url.Values) (*jabstream.Options, error) {
 		}
 		options.Plan.Area = area
 	}
+	switch query.Get(`single`) {
+	case ``, `0`:
+	case `1`:
+		if options.Plan.Area == (image.Point{}) {
+			return nil, errors.New(`single needs an area`)
+		}
+		options.Plan.Single = true
+	default:
+		return nil, errors.New(`single must be 1 for an area of one symbol or 0 for docked ones`)
+	}
 	switch query.Get(`quiet`) {
 	case ``, `1`:
 	case `0`:
@@ -1059,6 +1069,9 @@ func (s *server) jab(w http.ResponseWriter, req *http.Request) {
 	geometry := fmt.Sprintf(`version=%d`, used.Plan.Version)
 	if area := used.Plan.Area; area != (image.Point{}) {
 		geometry = fmt.Sprintf(`area=%dx%d`, area.X, area.Y)
+	}
+	if used.Plan.Single {
+		geometry += ` single=1`
 	}
 	if used.Plan.NoQuietZone {
 		geometry += ` quiet=0`

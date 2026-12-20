@@ -13,9 +13,9 @@ import (
 	"github.com/srlehn/serve/jabstream/receive"
 )
 
-// Plan is a fixed JAB Code symbol plan: one square primary symbol
-// whose color count, version and error correction never change within
-// a stream, so every frame shares exact geometry and byte capacity.
+// Plan is a fixed JAB Code symbol plan: the color count, the symbols and
+// their error correction never change within a stream, so every frame
+// shares exact geometry and byte capacity.
 type Plan struct {
 	// Colors is the module color count; default 8. 4 and 8 are the
 	// ISO modes; the higher powers of two through 256 use the
@@ -36,6 +36,10 @@ type Plan struct {
 	// frame of its own, so a receiver can use those it reads when it
 	// misses others.
 	Area image.Point
+	// Single fills Area with one symbol instead, up to the largest
+	// version each way. It spends fewer modules on palettes and
+	// patterns than docked symbols do, but is read whole or not at all.
+	Single bool
 	// NoQuietZone leaves out the white margin around the code, which
 	// JAB Code does not require, whatever Options.MarginModules says.
 	NoQuietZone bool
@@ -100,7 +104,7 @@ func (p Plan) opaquePlan(modulePx int) (*jabenc.OpaquePlan, error) {
 	}, profileOptions(p.Colors)...)
 	version := image.Pt(p.Version, p.Version)
 	if p.Area != (image.Point{}) {
-		positions, versions, err := fillArea(p.Area)
+		positions, versions, err := fillArea(p.Area, p.Single)
 		if err != nil {
 			return nil, err
 		}

@@ -117,6 +117,7 @@ func TestJabcodeStreamDecode(t *testing.T) {
 		{`filled area`, Options{Plan: Plan{Area: image.Pt(86, 66)}, ModulePx: 6}},
 		{`no quiet zone`, Options{Plan: Plan{Version: 4, NoQuietZone: true}, ModulePx: 4}},
 		{`filled area, no quiet zone`, Options{Plan: Plan{Area: image.Pt(86, 66), NoQuietZone: true}, ModulePx: 6}},
+		{`area of one symbol`, Options{Plan: Plan{Area: image.Pt(86, 42), Single: true}, ModulePx: 6}},
 		{`filled upright area, own ECC`, Options{Plan: Plan{Area: image.Pt(66, 86), ECC: 5}, ModulePx: 6}},
 	} {
 		t.Run(tt.name, func(t *testing.T) { decodeLoop(t, tt.opt) })

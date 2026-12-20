@@ -31,25 +31,30 @@ func TestDivideFillsTheLength(t *testing.T) {
 func TestAreaPlan(t *testing.T) {
 	for _, tt := range []struct {
 		area    image.Point
+		single  bool
 		symbols int
 		modules image.Point
 	}{
-		{image.Pt(239, 135), 9, image.Pt(239, 135)},
-		{image.Pt(138, 242), 9, image.Pt(135, 239)},
-		{image.Pt(90, 40), 3, image.Pt(87, 37)},
-		{image.Pt(40, 90), 3, image.Pt(37, 87)},
-		{image.Pt(50, 50), 1, image.Pt(49, 49)},
+		{image.Pt(239, 135), false, 9, image.Pt(239, 135)},
+		{image.Pt(138, 242), false, 9, image.Pt(135, 239)},
+		{image.Pt(90, 40), false, 3, image.Pt(87, 37)},
+		{image.Pt(40, 90), false, 3, image.Pt(37, 87)},
+		{image.Pt(143, 86), true, 1, image.Pt(141, 85)},
+		{image.Pt(86, 143), true, 1, image.Pt(85, 141)},
+		{image.Pt(239, 135), true, 1, image.Pt(145, 133)},
+		{image.Pt(21, 21), true, 1, image.Pt(21, 21)},
+		{image.Pt(50, 50), false, 1, image.Pt(49, 49)},
 	} {
-		plan, err := Plan{Area: tt.area}.withDefaults().opaquePlan(1)
+		plan, err := Plan{Area: tt.area, Single: tt.single}.withDefaults().opaquePlan(1)
 		if err != nil {
-			t.Errorf("area %v: %v", tt.area, err)
+			t.Errorf("area %v, single %t: %v", tt.area, tt.single, err)
 			continue
 		}
 		if got := len(plan.SymbolCapacities()); got != tt.symbols {
-			t.Errorf("area %v has %d symbols, want %d", tt.area, got, tt.symbols)
+			t.Errorf("area %v, single %t has %d symbols, want %d", tt.area, tt.single, got, tt.symbols)
 		}
 		if got := plan.ModuleDimensions(); got != tt.modules {
-			t.Errorf("area %v fills %v, want %v", tt.area, got, tt.modules)
+			t.Errorf("area %v, single %t fills %v, want %v", tt.area, tt.single, got, tt.modules)
 		}
 	}
 	for _, area := range []image.Point{{20, 100}, {100, 20}, {-1, -1}, {0, 100}} {

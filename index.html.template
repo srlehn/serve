@@ -904,14 +904,12 @@
     // Some browsers start scrolling on a middle press.
     senderStage.addEventListener('mousedown', e => { if (e.button === 1 && jabShown()) e.preventDefault(); });
     senderStage.addEventListener('auxclick', e => { if (e.button === 1 && jabShown()) setModule(''); });
-    // jabGeometry returns the area in modules that docked symbols fill,
-    // or the version of a single symbol, or neither where no symbol fits.
+    // jabGeometry returns the area in modules that the code fills, with
+    // docked symbols or a single one, or nothing where no symbol fits.
     function jabGeometry() {
         const modules = stagePixels().map(side => Math.floor(side / jabModulePx()) - quietZone());
-        if (developerMode && jabLayout.value === 'symbol') {
-            return {version: Math.max(1, Math.min(32, Math.floor((Math.min(...modules) - 17) / 4)))};
-        }
-        return Math.min(...modules) < smallestSymbol ? {} : {area: modules};
+        if (Math.min(...modules) < smallestSymbol) return {};
+        return developerMode && jabLayout.value === 'symbol' ? {area: modules, single: true} : {area: modules};
     }
     // A code is laid out again once the window has kept a new size for a
     // moment. Until the first frame the status line can take some of the
@@ -959,9 +957,9 @@
             if (!quietZone()) target.searchParams.set('quiet', '0');
             if (jabRate()) target.searchParams.set('fps', String(jabRate()));
         }
-        const {area, version} = takeGeometry();
+        const {area, single} = takeGeometry();
         if (area) target.searchParams.set('area', area.join('x'));
-        if (version) target.searchParams.set('version', String(version));
+        if (single) target.searchParams.set('single', '1');
         return target.href;
     }
     for (const link of document.querySelectorAll('.barcode-transfer')) {
