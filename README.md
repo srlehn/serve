@@ -45,8 +45,10 @@ or `WASM_OPT=/path/to/wasm-opt` to select an installed optimizer.
 
 `/jab/<file>` shows a file or folder as a loop of JAB Code symbols, an
 experimental color alternative to the QR codes. The page opens it with the
-defaults and an `area` that fills the sender; opened by its URL it takes these
-query parameters, for example `/jab/photo.jpg?colors=8&ecc=6`:
+defaults and an `area` that fills the sender. The wheel or a pinch on the code
+makes its modules larger or smaller, and a middle click sets them back to the
+default. Opened by its URL, the stream takes these query parameters, for
+example `/jab/photo.jpg?colors=8&ecc=6`:
 
 - `colors` module colors, `4` or `8` (default `8`); builds with the tag
   `jabcode_non_iso_encode` add `16` to `256`

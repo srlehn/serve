@@ -626,6 +626,43 @@
             travel = 0;
         }, { passive: false });
     }
+    // onPinch calls start when a second finger is down and then change
+    // with the factor by which their distance grew since the last call.
+    // The target needs touch-action: none. The result drops the fingers.
+    function onPinch(target, change, start = () => {}) {
+        const pointers = new Map();
+        let span = 0;
+        function currentSpan() {
+            const [a, b] = [...pointers.values()];
+            return Math.hypot(a[0] - b[0], a[1] - b[1]);
+        }
+        function clear() {
+            pointers.clear();
+            span = 0;
+        }
+        target.addEventListener('pointerdown', e => {
+            if (e.pointerType === 'mouse') return;
+            pointers.set(e.pointerId, [e.clientX, e.clientY]);
+            if (pointers.size !== 2) return;
+            span = currentSpan();
+            start();
+        });
+        target.addEventListener('pointermove', e => {
+            if (!pointers.has(e.pointerId)) return;
+            pointers.set(e.pointerId, [e.clientX, e.clientY]);
+            if (pointers.size !== 2) return;
+            const next = currentSpan();
+            if (span > 0 && next > 0) change(next / span);
+            span = next;
+        });
+        for (const type of ['pointerup', 'pointercancel']) {
+            target.addEventListener(type, e => {
+                pointers.delete(e.pointerId);
+                span = 0;
+            });
+        }
+        return clear;
+    }
     // Settings that change step by step take effect once they rest.
     const settleDelay = 400;
     // autoRate is what the sender does while the field is empty. Browsers
@@ -811,10 +848,47 @@
     function defaultModulePx() {
         return Math.max(smallestModulePx, Math.floor(Math.min(...stagePixels()) / (4 * defaultVersion + 17 + quietZone)));
     }
-    function jabModulePx() {
-        const px = developerMode && Number(jabModule.value) || defaultModulePx();
-        return Math.max(1, Math.min(px, Math.floor(Math.min(...stagePixels()) / (smallestSymbol + quietZone))));
+    function largestModulePx() {
+        return Math.max(1, Math.floor(Math.min(...stagePixels()) / (smallestSymbol + quietZone)));
     }
+    function jabModulePx() {
+        return Math.min(Number(jabModule.value) || defaultModulePx(), largestModulePx());
+    }
+    // The wheel and a pinch on the code step through the sizes of the
+    // setting that fit the stage, the default at its place among them, and
+    // a middle click returns to the default. They change the setting, and
+    // work without developer mode, which only shows it.
+    const jabShown = () => !!activeBarcodeLink && activeBarcodeLink.dataset.transportId === 'jab';
+    function moduleStops() {
+        const stops = new Map();
+        // The default comes last and replaces an equal size.
+        for (const {value} of [...jabModule.options].reverse()) {
+            const px = Number(value) || defaultModulePx();
+            if (!value || px <= largestModulePx()) stops.set(px, value);
+        }
+        return [...stops].sort(([a], [b]) => a - b);
+    }
+    function setModule(value) {
+        if (value === jabModule.value) return;
+        jabModule.value = value;
+        fitFrame();
+        followStage();
+    }
+    onWheelStep(senderStage, direction => {
+        const px = jabModulePx(), stops = moduleStops();
+        const next = direction > 0 ? stops.find(([size]) => size > px) : stops.findLast(([size]) => size < px);
+        if (next) setModule(next[1]);
+    }, jabShown);
+    let pinchedPx = 0;
+    const endSenderPinch = onPinch(senderStage, factor => {
+        if (!jabShown()) return;
+        pinchedPx *= factor;
+        const distance = ([size]) => Math.abs(Math.log(size / pinchedPx));
+        setModule(moduleStops().reduce((best, stop) => distance(stop) < distance(best) ? stop : best)[1]);
+    }, () => { if (jabShown()) pinchedPx = jabModulePx(); });
+    // Some browsers start scrolling on a middle press.
+    senderStage.addEventListener('mousedown', e => { if (e.button === 1 && jabShown()) e.preventDefault(); });
+    senderStage.addEventListener('auxclick', e => { if (e.button === 1 && jabShown()) setModule(''); });
     // jabGeometry returns the area in modules that docked symbols fill,
     // or the version of a single symbol, or neither for the sender's
     // default symbol.
@@ -972,6 +1046,7 @@
         closeColorPicker();
         {{if .Offline}}stopOfflineSender();{{end}}
         stopQrPreparing();
+        endSenderPinch();
         activeBarcodeLink = null;
         lastFit = '';
         stream.style.visibility = 'hidden';
@@ -1057,33 +1132,7 @@
         camZoom *= e.deltaY < 0 ? 1.15 : 1 / 1.15;
         applyZoom();
     }, { passive: false });
-    const pinchPointers = new Map();
-    let pinchSpan = 0;
-    function currentSpan() {
-        const [a, b] = [...pinchPointers.values()];
-        return Math.hypot(a[0] - b[0], a[1] - b[1]);
-    }
-    stage.addEventListener('pointerdown', e => {
-        pinchPointers.set(e.pointerId, [e.clientX, e.clientY]);
-        if (pinchPointers.size === 2) pinchSpan = currentSpan();
-    });
-    stage.addEventListener('pointermove', e => {
-        if (!pinchPointers.has(e.pointerId)) return;
-        pinchPointers.set(e.pointerId, [e.clientX, e.clientY]);
-        if (pinchPointers.size !== 2) return;
-        const span = currentSpan();
-        if (pinchSpan > 0 && span > 0) {
-            camZoom *= span / pinchSpan;
-            applyZoom();
-        }
-        pinchSpan = span;
-    });
-    for (const type of ['pointerup', 'pointercancel']) {
-        stage.addEventListener(type, e => {
-            pinchPointers.delete(e.pointerId);
-            pinchSpan = 0;
-        });
-    }
+    const endCameraPinch = onPinch(stage, factor => { camZoom *= factor; applyZoom(); });
     function stopDecoder() {
         const worker = scanWorker;
         scanWorker = null;
@@ -1369,8 +1418,7 @@
         openingCamera = false;
         cameraButton.disabled = false;
         zoomControls.hidden = true;
-        pinchPointers.clear();
-        pinchSpan = 0;
+        endCameraPinch();
         scanning = false;
         clearInterval(scanTimer);
         stopDecoder();
