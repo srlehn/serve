@@ -150,6 +150,8 @@ dialog::backdrop { background: var(--backdrop); }
     overflow: hidden;
     overscroll-behavior: contain;
 }
+/* They cover the page, so its scrollbar has nothing to scroll beside them. */
+html:has(:is(.qr-dialog, .camera-dialog)[open]) { overflow: hidden; }
 .qr-dialog[open] { display: grid; grid-template-rows: 44px minmax(0, 1fr) auto; }
 .sender-header, .camera-header {
     display: flex;
