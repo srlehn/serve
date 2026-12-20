@@ -3,6 +3,9 @@ package jabstream
 import (
 	"fmt"
 	"image"
+
+	"github.com/srlehn/serve/internal/barcodestream"
+	"github.com/srlehn/serve/jabstream/receive"
 )
 
 const (
@@ -12,6 +15,10 @@ const (
 
 // side returns the modules along a symbol side of the given version.
 func side(version int) int { return 4*version + 17 }
+
+// Nine of the largest symbols, with a byte in every module, have fewer
+// parts than a docked frame can count; this does not compile otherwise.
+const _ = uint(receive.MaxDockedOffset - 9*(4*maxVersion+17)*(4*maxVersion+17)/barcodestream.PartLen)
 
 // fillArea lays out the symbols of one code that fills a rectangle of
 // modules: the primary in the middle with about half of each side, and

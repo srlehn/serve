@@ -1,6 +1,7 @@
 package barcodestream
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -23,7 +24,7 @@ const PartLen = 8
 //	11  3   k: the message's part count (big endian)
 const (
 	magic0, magic1 = 'q', 'S'
-	formatVersion  = 4
+	formatVersion  = 5
 	headerLen      = 14
 	maxParts       = 1<<24 - 1
 
@@ -57,6 +58,15 @@ func (h header) marshal(dst []byte) {
 	binary.BigEndian.PutUint32(dst[3:7], h.fileID)
 	binary.BigEndian.PutUint32(dst[7:11], h.part)
 	dst[11], dst[12], dst[13] = byte(h.k>>16), byte(h.k>>8), byte(h.k)
+}
+
+// HeaderAfter returns the header of the frame of the same stream whose
+// first part is the given number of parts after that of frame, so that
+// a carrier can leave out headers that follow from another frame's.
+func HeaderAfter(frame []byte, parts int) []byte {
+	raw := bytes.Clone(frame[:headerLen])
+	binary.BigEndian.PutUint32(raw[7:11], binary.BigEndian.Uint32(raw[7:11])+uint32(parts))
+	return raw
 }
 
 // FrameID returns the stream fileID in a raw frame's header without

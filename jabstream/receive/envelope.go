@@ -12,11 +12,14 @@
 // checksum detects corruption; it does not authenticate the sender.
 // qrstream/FORMAT.md specifies everything inside the seal.
 //
-// A code of docked symbols carries one sealed frame in every symbol, in
-// docking order, with zero bytes between a frame and the next symbol. A
-// caller passes the content of a code it read whole like that of a
-// single symbol, and of a code it read in part the content of the
-// symbols it has, one by one or joined.
+// A code of docked symbols carries a frame in every symbol, in docking
+// order, with zero bytes between a frame and the next symbol. Only the
+// first names the stream; the docked ones leave out what follows from
+// it. No docked symbol reads without the first, whose content describes
+// where they are, so every code still stands alone. A caller passes the
+// content of a code it read whole like that of a single symbol, and of
+// a code it read in part the content of the symbols it has, joined in
+// docking order.
 package receive
 
 import (
@@ -37,6 +40,17 @@ const (
 	// header, one part, and the checksum.
 	minSealedLen = headerLen + barcodestream.PartLen + SealLen
 	headerLen    = 14
+
+	// A docked frame starts with two bytes: this bit, which neither the
+	// magic nor the zero bytes between symbols have, and how many parts
+	// after the code's first one its own start.
+	docked          = 1 << 15
+	dockedHeaderLen = 2
+	minDockedLen    = dockedHeaderLen + barcodestream.PartLen + SealLen
+	// MaxDockedOffset is the last part a docked frame can start at,
+	// counted from the code's first.
+	MaxDockedOffset = docked - 1
+
 	// maxStarts bounds the work on content made to look like the start
 	// of a frame everywhere. A code has at most 61 symbols.
 	maxStarts = 256
@@ -57,6 +71,24 @@ func Seal(frame []byte) []byte {
 	return binary.BigEndian.AppendUint32(frame, crc32.Checksum(frame, crcTable))
 }
 
+// SealDocked seals a raw qS frame for a docked symbol of a code whose
+// first part is offset parts before the frame's, at most
+// MaxDockedOffset. The checksum is that of the whole frame, so it also
+// covers what is left out: next to another stream's first frame it does
+// not verify.
+func SealDocked(frame []byte, offset int) []byte {
+	out := make([]byte, dockedHeaderLen, len(frame)-headerLen+dockedHeaderLen+SealLen)
+	binary.BigEndian.PutUint16(out, docked|uint16(offset))
+	out = append(out, frame[headerLen:]...)
+	return binary.BigEndian.AppendUint32(out, crc32.Checksum(frame, crcTable))
+}
+
+// DockedParts returns how many parts a docked symbol of this byte
+// capacity holds, 0 if it is too small for any.
+func DockedParts(capacity int) int {
+	return max(capacity-dockedHeaderLen-SealLen, 0) / barcodestream.PartLen
+}
+
 // OpenFrame verifies a sealed frame's checksum and returns the raw qS
 // frame inside, which aliases sealed; of a code of docked symbols it
 // returns the first frame that verifies. Receivers call it, directly or
@@ -72,29 +104,56 @@ func OpenFrame(sealed []byte) ([]byte, error) {
 	return nil, ErrFrameChecksum
 }
 
-// frames yields the raw frames that verify in the content of a code.
+// frames yields the raw frames that verify in the content of a code,
+// those of docked symbols with the header they leave out.
 func frames(content []byte) iter.Seq[[]byte] {
 	return func(yield func([]byte) bool) {
 		if n := len(content) - SealLen; n > 0 && sealedBy(content[:n], content[n:]) {
 			yield(content[:n])
 			return
 		}
-		for range maxStarts {
-			start := bytes.Index(content, magic)
-			if start < 0 {
-				return
+		var first []byte // the last frame with a header of its own
+		next := 0        // where its code goes on, in parts from first's
+		lost := 0        // bytes passed over since a frame verified
+		for starts := 0; starts < maxStarts && len(content) >= minDockedLen; {
+			var frame []byte
+			size := 0
+			offset := int(binary.BigEndian.Uint16(content))
+			switch {
+			case bytes.HasPrefix(content, magic) && len(content) >= minSealedLen:
+				starts++
+				offset = 0
+				if n := partsLen(content[headerLen:], content[:headerLen], lost > 0); n > 0 {
+					frame, size = content[:headerLen+n], headerLen+n+SealLen
+					first = frame
+				}
+			case first != nil && offset&docked != 0:
+				offset &^= docked
+				// Between two frames that verify, symbols may be missing.
+				// After a damaged one, the parts it held must explain the
+				// offset, or most of its bytes would pass for a start.
+				if offset < next || lost > 0 && offset > next+lost/barcodestream.PartLen {
+					break
+				}
+				starts++
+				header := barcodestream.HeaderAfter(first, offset)
+				if n := partsLen(content[dockedHeaderLen:], header, lost > 0); n > 0 {
+					frame, size = append(header, content[dockedHeaderLen:dockedHeaderLen+n]...), dockedHeaderLen+n+SealLen
+				}
 			}
-			content = content[start:]
-			frame := cutFrame(content)
 			if frame == nil {
-				// a damaged frame, or the magic inside one
-				content = content[len(magic):]
+				// a damaged frame, or zero bytes before the next symbol
+				if lost > 0 || content[0] != 0 {
+					lost++
+				}
+				content = content[1:]
 				continue
 			}
 			if !yield(frame) {
 				return
 			}
-			content = content[len(frame)+SealLen:]
+			next, lost = offset+barcodestream.FrameParts(frame), 0
+			content = content[size:]
 		}
 	}
 }
@@ -103,25 +162,24 @@ func sealedBy(frame, seal []byte) bool {
 	return binary.BigEndian.Uint32(seal) == crc32.Checksum(frame, crcTable)
 }
 
-// cutFrame returns the frame that content starts with, or nil. The
-// frame does not say how long it is: it ends at the part after which
-// its checksum stands, followed by nothing but zero bytes up to another
-// frame or the end.
-func cutFrame(content []byte) []byte {
-	if len(content) < minSealedLen {
-		return nil
-	}
-	sum := crc32.Checksum(content[:headerLen], crcTable)
-	for end := headerLen + barcodestream.PartLen; end+SealLen <= len(content); end += barcodestream.PartLen {
+// partsLen returns the length of the parts that content starts with, or
+// 0. A frame does not say how long it is: it ends at the part after
+// which the checksum of its header and parts stands. Where the start is
+// a guess, inside damaged content, the next frame or the end must follow
+// as well, so that chance does not pass for a frame.
+func partsLen(content, header []byte, guess bool) int {
+	sum := crc32.Checksum(header, crcTable)
+	for end := barcodestream.PartLen; end+SealLen <= len(content); end += barcodestream.PartLen {
 		sum = crc32.Update(sum, crcTable, content[end-barcodestream.PartLen:end])
 		if binary.BigEndian.Uint32(content[end:]) != sum {
 			continue
 		}
-		if rest := bytes.TrimLeft(content[end+SealLen:], "\x00"); len(rest) == 0 || bytes.HasPrefix(rest, magic) {
-			return content[:end]
+		rest := bytes.TrimLeft(content[end+SealLen:], "\x00")
+		if !guess || len(rest) == 0 || bytes.HasPrefix(rest, magic) || rest[0]&(docked>>8) != 0 {
+			return end
 		}
 	}
-	return nil
+	return 0
 }
 
 // FrameID returns the stream fileID in a sealed frame's header without
@@ -136,11 +194,24 @@ func FrameID(sealed []byte) (fileID uint32, ok bool) {
 	return barcodestream.FrameID(frame)
 }
 
+// FrameSeqs returns the index of the first part of every frame in the
+// content of a code, so that a receiver that read a code in part can
+// log which of its symbols it has.
+func FrameSeqs(content []byte) []uint32 {
+	var seqs []uint32
+	for frame := range frames(content) {
+		if part, ok := barcodestream.FrameSeq(frame); ok {
+			seqs = append(seqs, part)
+		}
+	}
+	return seqs
+}
+
 // FrameSeq returns the index of a sealed frame's first part, which
-// names the symbol within its stream whatever the sender's symbol
-// plan. With it a receiver can log which symbol of the sender it has
-// read. ok is false if the envelope checksum or the frame header is
-// invalid.
+// names the code within its stream whatever the sender's symbol plan;
+// of a code of docked symbols it is the first frame's. With it a
+// receiver can log which code of the sender it has read. ok is false if
+// the envelope checksum or the frame header is invalid.
 func FrameSeq(sealed []byte) (part uint32, ok bool) {
 	frame, err := OpenFrame(sealed)
 	if err != nil {

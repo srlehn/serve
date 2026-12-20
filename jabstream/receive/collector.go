@@ -32,9 +32,10 @@ func NewCollector(limits Limits) *Collector {
 }
 
 // AddBytes verifies and registers a sealed frame, or every one of a
-// code of docked symbols. A frame that fails the envelope check is
-// rejected before any header field is read or collector state is
-// touched; it is an error if none passes.
+// code of docked symbols, whose contents it takes joined: those after
+// the first do not name their stream. A frame that fails the envelope
+// check is rejected before any header field is read or collector state
+// is touched; it is an error if none passes.
 func (c *Collector) AddBytes(sealed []byte) (Progress, error) {
 	if _, err := OpenFrame(sealed); err != nil {
 		return Progress{}, err

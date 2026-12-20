@@ -120,8 +120,10 @@ func (p Plan) opaquePlan(modulePx int) (*jabenc.OpaquePlan, error) {
 	return plan, nil
 }
 
-// Capacity returns the payload bytes per frame a plan can carry after
-// the four envelope checksum bytes, or 0 for an invalid plan.
+// Capacity returns the payload bytes per frame a plan of one symbol can
+// carry after the four envelope checksum bytes, or 0 for an invalid
+// plan. With docked symbols, each takes a header and a checksum of its
+// own from it; Stream.PartsPerFrame counts what is left.
 func Capacity(plan Plan) int {
 	p, err := plan.opaquePlan(1)
 	if err != nil {
@@ -305,9 +307,11 @@ func newStream(options Options) (*Stream, error) {
 	s := &Stream{plan: plan, opt: options}
 	start := 0
 	for i, capacity := range plan.SymbolCapacities() {
-		parts, err := barcodestream.PartsPerFrame(capacity - receive.SealLen)
-		if i == 0 && err != nil {
-			return nil, err
+		parts := receive.DockedParts(capacity)
+		if i == 0 {
+			if parts, err = barcodestream.PartsPerFrame(capacity - receive.SealLen); err != nil {
+				return nil, err
+			}
 		}
 		s.symbols = append(s.symbols, symbol{start, parts})
 		s.per += parts
@@ -362,8 +366,8 @@ func (s *Stream) FileID() uint32 {
 
 // FrameBytes yields the sealed content of each frame in loop order: the
 // raw qS frame followed by its envelope checksum, and for a code of
-// docked symbols one such sealed frame for every symbol, with zero
-// bytes up to the next symbol's. Every yielded slice is freshly
+// docked symbols a sealed docked frame for every further symbol, with
+// zero bytes up to the next symbol's. Every yielded slice is freshly
 // allocated, so callers may retain them.
 func (s *Stream) FrameBytes() iter.Seq[[]byte] {
 	return func(yield func([]byte) bool) {
@@ -416,10 +420,21 @@ func (s *Stream) frames(first uint64) iter.Seq[codeFrame] {
 					continue
 				}
 				f.sealed = append(f.sealed, make([]byte, symbol.start-len(f.sealed))...)
-				f.sealed = append(f.sealed, receive.Seal(s.core.Frame(part, int(n)))...)
+				frame := s.core.Frame(part, int(n))
+				if len(f.parts) == 0 {
+					frame = receive.Seal(frame)
+				} else {
+					frame = receive.SealDocked(frame, int(part-f.part))
+				}
+				f.sealed = append(f.sealed, frame...)
 				f.parts = append(f.parts, int(n))
 				sent += n
 				part = (part + n) % loop
+				if part == 0 {
+					// docked frames count on from the code's first part,
+					// so the start of the loop waits for the next code
+					break
+				}
 			}
 			if !yield(f) {
 				return

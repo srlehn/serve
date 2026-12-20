@@ -140,14 +140,61 @@ func TestAllByteValuesRoundTrip(t *testing.T) {
 	}
 }
 
+// A loop of docked codes holds every part once from wherever it starts,
+// also where a code would run over the end of the loop.
+func TestDockedCodesRotateTheLoop(t *testing.T) {
+	data := make([]byte, 3000)
+	rand.NewChaCha8([32]byte{6}).Read(data)
+	for _, fountain := range []bool{false, true} {
+		st, err := Encode(`f.bin`, data, &Options{Plan: Plan{Area: image.Pt(86, 66)}, Fountain: fountain, Redundancy: 2})
+		if err != nil {
+			t.Fatal(err)
+		}
+		loop := st.core.LoopParts()
+		if loop <= uint64(st.PartsPerFrame()) {
+			t.Fatalf("the loop of %d parts fits one code of %d", loop, st.PartsPerFrame())
+		}
+		for _, first := range []uint64{0, 1, loop / 2, loop - 1, loop, loop + 5} {
+			c := receive.NewCollector(receive.Limits{})
+			next := first % loop
+			sent := uint64(0)
+			for f := range st.frames(first) {
+				if f.part != next {
+					t.Fatalf("fountain=%t, from %d: a code starts at part %d, want %d", fountain, first, f.part, next)
+				}
+				seqs := receive.FrameSeqs(f.sealed)
+				if len(seqs) != len(f.parts) {
+					t.Fatalf("fountain=%t, from %d: %d of %d frames open", fountain, first, len(seqs), len(f.parts))
+				}
+				for i, n := range f.parts {
+					if uint64(seqs[i]) != next {
+						t.Fatalf("fountain=%t, from %d: a frame starts at part %d, want %d", fountain, first, seqs[i], next)
+					}
+					next = (next + uint64(n)) % loop
+					sent += uint64(n)
+				}
+				if _, err := c.AddBytes(f.sealed); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if sent != loop {
+				t.Errorf("fountain=%t, from %d: %d parts sent of %d", fountain, first, sent, loop)
+			}
+			if _, got, err := c.FileByID(st.FileID()); err != nil || !bytes.Equal(got, data) {
+				t.Errorf("fountain=%t, from %d: %d bytes, %v", fountain, first, len(got), err)
+			}
+		}
+	}
+}
+
 func TestFrameSizesRespectCapacity(t *testing.T) {
 	capacity := Capacity(smallPlan)
 	st, err := Encode(`f.bin`, bytes.Repeat([]byte{0x33}, 4096), &Options{Plan: smallPlan})
 	if err != nil {
 		t.Fatal(err)
 	}
-	// qS header, one payload byte, and the seal
-	const minSealedLen = 11 + 1 + receive.SealLen
+	// qS header, one part, and the seal
+	const minSealedLen = 14 + barcodestream.PartLen + receive.SealLen
 	for sealed := range st.FrameBytes() {
 		if len(sealed) < minSealedLen || len(sealed) > capacity+receive.SealLen {
 			t.Fatalf("sealed frame length %d outside [%d,%d]", len(sealed), minSealedLen, capacity+receive.SealLen)

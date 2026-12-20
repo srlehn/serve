@@ -1,4 +1,4 @@
-# qrstream wire format, version 4
+# qrstream wire format, version 5
 
 Normative description; enough to write an independent implementation.
 The same frames travel in QR symbols (`/qr/`) and, sealed, in JAB Code
@@ -16,21 +16,37 @@ so less than one part of its capacity goes unused; the last frame of
 a loop may carry fewer. Standard 4-module quiet zone.
 
 A JAB Code symbol carries a sealed frame: the frame followed by its
-CRC-32C, big endian. In a code of docked symbols every symbol carries
-a sealed frame of its own, and the code's content is theirs in docking
-order, with zero bytes from the end of each to the start of the next
-symbol. A symbol too small for a frame holds only zero bytes. So a
-receiver can use the symbols it reads when it misses others. A frame
-does not say how long it is: in the content of a whole code it ends at
-the first part after which its checksum stands, followed by only zero
-bytes up to the next frame's magic or the end.
+CRC-32C, big endian. In a code of docked symbols the primary carries
+one, and every docked symbol a docked frame:
+
+```text
+offset length field
+0      2      big endian: 0x8000 + d, where the frame's first part has
+              the index of the primary's first part + d, 0 < d < 2^15
+2      8*n    n >= 1 parts of 8 bytes
+2+8*n  4      CRC-32C, big endian, of the frame this stands for: the
+              primary's header with that part index, then the parts
+```
+
+A docked symbol does not read without the primary, whose content
+describes where it is, so the stream needs naming only once and every
+code still stands alone. The parts of a code follow one another from
+symbol to symbol in docking order, and none is on the far side of a
+loop's end.
+
+The content of a code is that of its symbols in docking order, with
+zero bytes from the end of each frame to the start of the next symbol.
+A symbol too small for a frame holds only zero bytes. A frame does not
+say how long it is: it ends at the first part after which its checksum
+stands. A receiver that reads a code in part joins the symbols it has,
+in the same order, and uses the frames that verify.
 
 ## Frame
 
 ```text
 offset length field
 0      2      magic: 0x71 0x53 ("qS")
-2      1      high nibble: format version = 4
+2      1      high nibble: format version = 5
               low nibble: flags
 3      4      fileID, big endian: CRC-32C (Castagnoli) of the
               complete payload (the possibly-compressed container)

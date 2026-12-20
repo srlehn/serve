@@ -88,34 +88,28 @@ func main() {
 			return miss(fmt.Sprintf(`pixel copy %d of %d bytes`, n, len(img.Pix)))
 		}
 		msg, err := decoder.DecodeMessage(img)
-		contents := [][]byte{msg.Data}
+		content := msg.Data
 		if err != nil {
-			contents = nil
+			content = nil
 			if partial := (*jabcode.PartialError)(nil); errors.As(err, &partial) {
 				// each docked symbol carries a frame of its own, so
 				// those that read count without the others
 				for _, part := range partial.Parts {
-					if content, ok := part.Bytes(); ok {
-						contents = append(contents, content)
+					if data, ok := part.Bytes(); ok {
+						content = append(content, data...)
 					}
 				}
 			}
-			if len(contents) == 0 {
+			if len(content) == 0 {
 				return miss(fmt.Sprintf(`decode %dx%d: %v`, w, h, err))
 			}
 		}
-		var sealed [][]byte
-		for _, content := range contents {
-			if _, err = receive.OpenFrame(content); err == nil {
-				sealed = append(sealed, content)
-			}
-		}
-		if len(sealed) == 0 {
+		if _, err = receive.OpenFrame(content); err != nil {
 			// decoded symbol, but not an intact sealed qS frame:
 			// corrupt envelope or foreign JAB content
-			return miss(fmt.Sprintf(`envelope (%d symbols, the last of %d bytes): %v`, len(contents), len(contents[len(contents)-1]), err))
+			return miss(fmt.Sprintf(`envelope (%d bytes): %v`, len(content), err))
 		}
-		id, ok := receive.FrameID(sealed[0])
+		id, ok := receive.FrameID(content)
 		if !ok {
 			return miss(`sealed frame with invalid qS header`)
 		}
@@ -137,12 +131,10 @@ func main() {
 		}
 		curID, collecting = id, true
 
-		var prog receive.Progress
-		for _, content := range sealed {
-			if prog, err = c.AddBytes(content); err != nil {
-				reset()
-				return setError(result, err)
-			}
+		prog, err := c.AddBytes(content)
+		if err != nil {
+			reset()
+			return setError(result, err)
 		}
 		result.Set(`have`, prog.Have)
 		result.Set(`total`, prog.Total)

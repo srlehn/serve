@@ -23,7 +23,7 @@ func decodeLoop(t *testing.T, options Options) {
 	t.Helper()
 	data := make([]byte, 600)
 	if options.Plan.Area != (image.Point{}) {
-		data = make([]byte, 2000)
+		data = make([]byte, 5000)
 	}
 	rand.NewChaCha8([32]byte{1}).Read(data)
 	st, err := Encode(`stream.bin`, data, &options)
@@ -86,15 +86,16 @@ func TestCoveredSymbolCostsOnlyItsParts(t *testing.T) {
 		if len(partial.Parts) != 8 {
 			t.Errorf("frame %d: %d symbols read, want 8", frames, len(partial.Parts))
 		}
+		var content []byte
 		for _, part := range partial.Parts {
-			content, ok := part.Bytes()
+			data, ok := part.Bytes()
 			if !ok {
 				t.Errorf("frame %d, position %d: no whole bytes", frames, part.Position)
-				continue
 			}
-			if _, err := c.AddBytes(content); err != nil {
-				t.Errorf("frame %d, position %d: %v", frames, part.Position, err)
-			}
+			content = append(content, data...)
+		}
+		if _, err := c.AddBytes(content); err != nil {
+			t.Errorf("frame %d: %v", frames, err)
 		}
 		if c.Done() {
 			break

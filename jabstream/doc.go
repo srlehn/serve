@@ -6,7 +6,9 @@
 //
 // Every raw qS frame is sealed as frame || CRC-32C(frame) with four
 // big-endian checksum bytes, reducing the advertised per-frame
-// capacity by four. QR symbols leave residual per-frame integrity to
+// capacity by four. In a code of docked symbols only the first names
+// the stream, and the others' frames are shortened to their place in
+// it, their parts and the checksum. QR symbols leave residual per-frame integrity to
 // Reed-Solomon plus the stream fileID; JAB Code's soft-decision LDPC
 // correction of a camera-damaged color symbol can instead produce a
 // confidently wrong codeword, so a receiver must verify the envelope
@@ -20,6 +22,6 @@
 // reader, and the browser worker or a native app feeds the decoded
 // symbol bytes to receive.Collector.
 //
-// qrstream/FORMAT.md remains the normative wire-format specification
-// for everything inside the envelope.
+// qrstream/FORMAT.md is the normative wire-format specification, also of
+// the envelope.
 package jabstream

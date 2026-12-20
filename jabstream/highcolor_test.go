@@ -3,9 +3,23 @@
 package jabstream
 
 import (
+	"image"
 	"slices"
 	"testing"
 )
+
+func TestHighColorStreamDecode(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		plan Plan
+	}{
+		{`64 colors, docked`, Plan{Colors: 64, Area: image.Pt(86, 66)}},
+		{`256 colors, docked`, Plan{Colors: 256, Area: image.Pt(86, 66)}},
+		{`128 colors, one symbol`, Plan{Colors: 128, Area: image.Pt(58, 30), Single: true}},
+	} {
+		t.Run(tt.name, func(t *testing.T) { decodeLoop(t, Options{Plan: tt.plan, ModulePx: 6}) })
+	}
+}
 
 func TestHighColorSupported(t *testing.T) {
 	if got := SupportedColors(); !slices.Equal(got, []int{4, 8, 16, 32, 64, 128, 256}) {

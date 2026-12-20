@@ -97,7 +97,7 @@ func TestWireFingerprint(t *testing.T) {
 			data:       data,
 			fileID:     0xb3b858c5,
 			frames:     9,
-			hash:       "ad211267d33c84b3d9bce94966aff59d5c0153a84149533121c8bfd66ba12f30",
+			hash:       "29ea0b2454ead65ca7e153bc051fc7cb01803601cefa50dacc737f93641680bb",
 		},
 		{
 			name:       "compressed",
@@ -105,7 +105,7 @@ func TestWireFingerprint(t *testing.T) {
 			data:       make([]byte, 4096),
 			fileID:     0xdaba7ddb,
 			frames:     1,
-			hash:       "bacc30b734d04a7e271f437c9de5b9e9389303194dd78f00736a8ad2a7ea1a99",
+			hash:       "de0138e0bcacfb0d8f7fcc69796e1207efe87463ca98b57b93549d0da62c4117",
 		},
 		{
 			name:       "fountain",
@@ -114,7 +114,7 @@ func TestWireFingerprint(t *testing.T) {
 			options:    []Option{WithFountain(2)},
 			fileID:     0xb3b858c5,
 			frames:     17,
-			hash:       "0cba4d5b93f010a81dc1f32ed19b29c60a3c43075b94614ca2818cb63ce6c514",
+			hash:       "2393f73ea17886b88ca43e825698ee9994bea36d09eef8b511654cf9b669efe6",
 		},
 		{
 			name:       "fountain blocks",
@@ -123,7 +123,7 @@ func TestWireFingerprint(t *testing.T) {
 			options:    []Option{WithFountain(2)},
 			fileID:     0x8289ee01,
 			frames:     9601,
-			hash:       "4f22f99280ea3c203e618ccc88186d6d928f15a8bbec2a83adfc28d133854efb",
+			hash:       "bd8ece90450be477ecdd9413dc288a7d8c4b7e93ee2c3e7aa98d6251209d66d6",
 		},
 	}
 	for _, test := range tests {
