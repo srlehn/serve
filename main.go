@@ -934,6 +934,16 @@ func jabOptions(query url.Values) (*jabstream.Options, error) {
 		}
 		*setting.target = n
 	}
+	switch query.Get(`single`) {
+	case ``, `0`:
+	case `1`:
+		if query.Get(`area`) == `` {
+			return nil, errors.New(`single needs an area`)
+		}
+		options.Plan.Single = true
+	default:
+		return nil, errors.New(`single must be 1 for an area of one symbol or 0 for docked ones`)
+	}
 	if value := query.Get(`area`); value != `` {
 		area, err := parseArea(value)
 		if err != nil {
@@ -946,20 +956,11 @@ func jabOptions(query url.Values) (*jabstream.Options, error) {
 		if module == 0 {
 			module = opticalModulePx
 		}
-		if area.X*module > maxJABPixels/(area.Y*module) {
+		// one symbol fills no more of the area than the largest has
+		if !options.Plan.Single && area.X*module > maxJABPixels/(area.Y*module) {
 			return nil, errors.New(`area is too large for this module size`)
 		}
 		options.Plan.Area = area
-	}
-	switch query.Get(`single`) {
-	case ``, `0`:
-	case `1`:
-		if options.Plan.Area == (image.Point{}) {
-			return nil, errors.New(`single needs an area`)
-		}
-		options.Plan.Single = true
-	default:
-		return nil, errors.New(`single must be 1 for an area of one symbol or 0 for docked ones`)
 	}
 	switch query.Get(`quiet`) {
 	case ``, `1`:

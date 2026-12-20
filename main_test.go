@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -1666,7 +1667,7 @@ func TestJABSenderRejectsBadSettings(t *testing.T) {
 		// each value is allowed, but the symbol cannot hold a frame
 		`colors=4&version=1&ecc=10`,
 		`area=239`, `area=239x`, `area=x135`, `area=0x135`, `area=-239x135`, `area=239x135x2`, `area=1e2x100`,
-		`area=20x135`, `area=400x400`, `area=65535x65535&module=16`, `area=99999999999x21`,
+		`area=20x135`, `area=400x400`, `area=239x135&module=16`, `area=65535x65535&module=16`, `area=99999999999x21`,
 		`area=239x135&version=4`,
 		`single=1`, `single=1&version=4`, `area=239x135&single=2`,
 		`quiet=2`, `quiet=no`, `quiet=-1`,
@@ -1737,19 +1738,22 @@ func TestJABSenderFillsAnArea(t *testing.T) {
 	}
 	for _, tt := range []struct {
 		query    string
+		module   int
 		modules  image.Point
 		settings string
 	}{
-		{`area=102x74`, image.Pt(99, 71), `area=102x74`}, // 9 symbols
-		{`area=102x74&single=1`, image.Pt(101, 73), `area=102x74 single=1`},
-		{`area=160x74&single=1`, image.Pt(145, 73), `area=160x74 single=1`},
+		{`area=102x74`, 2, image.Pt(99, 71), `area=102x74`}, // 9 symbols
+		{`area=102x74&single=1`, 2, image.Pt(101, 73), `area=102x74 single=1`},
+		{`area=160x74&single=1`, 2, image.Pt(145, 73), `area=160x74 single=1`},
+		// too many pixels for docked symbols, but not for one
+		{`area=239x135&single=1`, 16, image.Pt(145, 133), `area=239x135 single=1`},
 	} {
 		logged.Reset()
-		config := barcodeStreamFirstFrame(t, srv.jab, `/jab/f.bin?module=2&`+tt.query)
-		if want := tt.modules.Add(image.Pt(4, 4)).Mul(2); image.Pt(config.Width, config.Height) != want {
+		config := barcodeStreamFirstFrame(t, srv.jab, fmt.Sprintf(`/jab/f.bin?module=%d&%s`, tt.module, tt.query))
+		if want := tt.modules.Add(image.Pt(4, 4)).Mul(tt.module); image.Pt(config.Width, config.Height) != want {
 			t.Errorf("%s: frame = %dx%d, want %v", tt.query, config.Width, config.Height, want)
 		}
-		if want := ` colors=8 ecc=3 ` + tt.settings + ` module=2 fps=5`; !strings.Contains(logged.String(), want) {
+		if want := fmt.Sprintf(` colors=8 ecc=3 %s module=%d fps=5`, tt.settings, tt.module); !strings.Contains(logged.String(), want) {
 			t.Errorf("%s: logged %q, want %q", tt.query, logged.String(), want)
 		}
 	}
