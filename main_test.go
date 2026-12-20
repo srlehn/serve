@@ -945,7 +945,7 @@ func TestUploadPageUsesControlledSubmission(t *testing.T) {
 			t.Errorf("page still contains %q", unwanted)
 		}
 	}
-	for _, want := range []string{`id="jabOptions"`, `id="jabFPS"`} {
+	for _, want := range []string{`id="jabOptions"`, `id="jabFPS"`, `id="jabModule" type="number"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page does not contain %q", want)
 		}

@@ -217,8 +217,8 @@
                     <select id="jabECC"><option value="">default</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option></select></div>
                 <div><label for="jabLayout">Layout</label>
                     <select id="jabLayout"><option value="filled">filled</option><option value="symbol">one symbol</option></select></div>
-                <div><label for="jabModule">Module size</label>
-                    <select id="jabModule"><option value="">default</option><option value="5">5 px</option><option value="6">6 px</option><option value="8">8 px</option><option value="10">10 px</option><option value="12">12 px</option><option value="16">16 px</option><option value="20">20 px</option></select></div>
+                <div><label for="jabModule">Module size (px)</label>
+                    <input id="jabModule" type="number" min="5" max="20" step="1" placeholder="default" inputmode="numeric"></div>
                 <div><label for="jabQuiet">Quiet zone</label>
                     <input id="jabQuiet" type="checkbox" title="A white margin around the code" checked></div>
                 <div><label for="jabFPS">Symbols/s</label>
@@ -664,43 +664,54 @@
     }
     // Settings that change step by step take effect once they rest.
     const settleDelay = 400;
-    // autoRate is what the sender does while the field is empty. Browsers
-    // step an empty field from its minimum instead.
-    const defaultJABRate = 5;
-    let autoRate = defaultJABRate;
-    if (jabFPS) {
-        const stepRate = direction => {
-            const rate = Number(jabFPS.value) || autoRate;
-            jabFPS.value = direction > 0 ? Math.min(60, Math.floor(rate) + 1) : Math.max(Math.min(rate, 1), Math.ceil(rate) - 1);
-            jabFPS.dispatchEvent(new Event('change'));
-        };
-        onWheelStep(jabFPS, stepRate);
-        jabFPS.addEventListener('keydown', e => {
+    let settleTimer;
+    function settle(control) {
+        clearTimeout(settleTimer);
+        settleTimer = setTimeout(() => control.dispatchEvent(new Event('change')), settleDelay);
+    }
+    // An empty number field stands for a default, and steps from current,
+    // the value in use. Browsers step it from its minimum instead.
+    function steppedField(field, current, step) {
+        onWheelStep(field, step);
+        field.addEventListener('keydown', e => {
             if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
             e.preventDefault();
-            stepRate(e.key === 'ArrowUp' ? 1 : -1);
+            step(e.key === 'ArrowUp' ? 1 : -1);
         });
         // The field's own buttons step after mousedown and are not told
-        // apart from its text, so any press fills in the rate to step
+        // apart from its text, so any press fills in the value to step
         // from, and the release empties the field if nothing stepped.
         let filled = false;
-        jabFPS.addEventListener('mousedown', e => {
-            if (e.button !== 0 || jabFPS.value || jabFPS.validity.badInput) return;
-            jabFPS.value = autoRate;
+        field.addEventListener('mousedown', e => {
+            if (e.button !== 0 || field.value || field.validity.badInput) return;
+            field.value = current();
             filled = true;
         });
-        jabFPS.addEventListener('input', () => { filled = false; });
+        field.addEventListener('input', () => { filled = false; });
         window.addEventListener('mouseup', () => {
-            if (filled) jabFPS.value = '';
+            if (filled) field.value = '';
             filled = false;
         });
     }
+    if (jabModule) {
+        steppedField(jabModule, () => jabModulePx(), direction => setModule(jabModulePx() + direction));
+        // the field shows the size in use
+        jabModule.addEventListener('change', () => { if (jabModule.value) jabModule.value = jabModulePx(); });
+    }
+    // autoRate is what the sender does while the rate field is empty.
+    const defaultJABRate = 5;
+    let autoRate = defaultJABRate;
+    if (jabFPS) steppedField(jabFPS, () => autoRate, direction => {
+        const rate = Number(jabFPS.value) || autoRate;
+        jabFPS.value = direction > 0 ? Math.min(60, Math.floor(rate) + 1) : Math.max(Math.min(rate, 1), Math.ceil(rate) - 1);
+        jabFPS.dispatchEvent(new Event('change'));
+    });
     // A browser keeps the wheel to itself in the list of a dropdown, so a
     // mouse opens this one instead. As a separate top-layer modal it owns
     // the entire gesture that dismisses it. Touch and the keyboard open the
     // browser's.
     const optionPicker = document.querySelector('#optionPicker');
-    let picking, pickTimer;
+    let picking;
     function closePicker() {
         if (optionPicker.open) optionPicker.close();
     }
@@ -730,7 +741,7 @@
             choice.addEventListener('click', () => {
                 closePicker();
                 if (i === dropdown.selectedIndex) return;
-                clearTimeout(pickTimer);
+                clearTimeout(settleTimer);
                 dropdown.selectedIndex = i;
                 dropdown.dispatchEvent(new Event('change'));
             });
@@ -747,10 +758,9 @@
         if (next < 0 || next >= dropdown.length) return;
         dropdown.selectedIndex = next;
         if (optionPicker.open) showPicked();
-        clearTimeout(pickTimer);
-        pickTimer = setTimeout(() => dropdown.dispatchEvent(new Event('change')), settleDelay);
+        settle(dropdown);
     }
-    for (const dropdown of [jabColors, jabECC, jabLayout, jabModule]) {
+    for (const dropdown of [jabColors, jabECC, jabLayout]) {
         if (!dropdown) continue;
         let mouse = false;
         dropdown.addEventListener('pointerdown', e => { mouse = e.pointerType === 'mouse'; });
@@ -882,44 +892,41 @@
     function largestModulePx() {
         return Math.max(1, Math.floor(Math.min(...stagePixels()) / (smallestSymbol + quietZone())));
     }
+    // moduleRange returns the least and the largest size to choose, which
+    // always include the default.
+    function moduleRange() {
+        const px = defaultModulePx();
+        return [Math.min(5, px), Math.min(Math.max(20, px), largestModulePx())];
+    }
+    // An empty entry stands for the default, and one out of range for the
+    // nearest size in it.
     function jabModulePx() {
-        return Math.min(Number(jabModule.value) || defaultModulePx(), largestModulePx());
+        const px = Math.round(Number(jabModule.value)), [least, largest] = moduleRange();
+        return px ? Math.max(least, Math.min(px, largest)) : defaultModulePx();
     }
-    // The wheel and a pinch on the code step through the sizes of the
-    // setting that fit the stage, the default at its place among them, and
-    // a middle click returns to the default. They change the setting, and
-    // work without developer mode, which only shows it.
+    // The wheel and a pinch on the code change the setting as well, within
+    // its range, and a middle click returns to the default. They work
+    // without developer mode, which only shows the setting.
     const jabShown = () => !!activeBarcodeLink && activeBarcodeLink.dataset.transportId === 'jab';
-    function moduleStops() {
-        const stops = new Map();
-        // The default comes last and replaces an equal size.
-        for (const {value} of [...jabModule.options].reverse()) {
-            const px = Number(value) || defaultModulePx();
-            if (!value || px <= largestModulePx()) stops.set(px, value);
-        }
-        return [...stops].sort(([a], [b]) => a - b);
-    }
-    function setModule(value) {
+    function setModule(px) {
+        const [least, largest] = moduleRange();
+        px = Math.max(least, Math.min(px, largest));
+        const value = px === defaultModulePx() ? '' : String(px);
         if (value === jabModule.value) return;
         jabModule.value = value;
         fitFrame();
-        followStage();
+        settle(jabModule);
     }
-    onWheelStep(senderStage, direction => {
-        const px = jabModulePx(), stops = moduleStops();
-        const next = direction > 0 ? stops.find(([size]) => size > px) : stops.findLast(([size]) => size < px);
-        if (next) setModule(next[1]);
-    }, jabShown);
+    onWheelStep(senderStage, direction => setModule(jabModulePx() + direction), jabShown);
     let pinchedPx = 0;
     const endSenderPinch = onPinch(senderStage, factor => {
         if (!jabShown()) return;
         pinchedPx *= factor;
-        const distance = ([size]) => Math.abs(Math.log(size / pinchedPx));
-        setModule(moduleStops().reduce((best, stop) => distance(stop) < distance(best) ? stop : best)[1]);
+        setModule(Math.round(pinchedPx));
     }, () => { if (jabShown()) pinchedPx = jabModulePx(); });
     // Some browsers start scrolling on a middle press.
     senderStage.addEventListener('mousedown', e => { if (e.button === 1 && jabShown()) e.preventDefault(); });
-    senderStage.addEventListener('auxclick', e => { if (e.button === 1 && jabShown()) setModule(''); });
+    senderStage.addEventListener('auxclick', e => { if (e.button === 1 && jabShown()) setModule(defaultModulePx()); });
     // jabGeometry returns the area in modules that the code fills, with
     // docked symbols or a single one, or nothing where no symbol fits.
     function jabGeometry() {
@@ -934,7 +941,8 @@
     const defaultECC = {{.JABDefaultECC}};
     function nameDefaults() {
         if (!jabModule) return;
-        jabModule.options[0].textContent = 'default (' + defaultModulePx() + ' px)';
+        jabModule.placeholder = 'default (' + defaultModulePx() + ')';
+        [jabModule.min, jabModule.max] = moduleRange();
         jabECC.options[0].textContent = 'default (' + defaultECC[jabColorCount()] + ')';
     }
     function takeGeometry() {
