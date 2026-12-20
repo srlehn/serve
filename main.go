@@ -1218,16 +1218,17 @@ func (s *server) renderDirectory(w io.Writer, req *http.Request, directory fileb
 		frameStoreURL = frameStorePath
 	}
 	currentPath := `/`
-	crumbs := []pageCrumb{{Name: `Root`, Href: `/`}}
+	var crumbs []pageCrumb // none in the root, which has nothing above it
 	if directory.Name != `.` {
+		crumbs = append(crumbs, pageCrumb{Name: `Root`, Href: `/`})
 		currentPath += directory.Name + `/`
 		prefix := `/`
 		for _, part := range strings.Split(directory.Name, `/`) {
 			prefix += part + `/`
 			crumbs = append(crumbs, pageCrumb{Name: part, Href: (&url.URL{Path: prefix}).EscapedPath()})
 		}
+		crumbs[len(crumbs)-1].Current = true
 	}
-	crumbs[len(crumbs)-1].Current = true
 	connectURL := connectionURL(req, req.URL.Path)
 	data := pageData{
 		CurrentPath:    currentPath,

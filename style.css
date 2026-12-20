@@ -59,7 +59,7 @@ button:not(:disabled):hover { background: var(--hover); }
 .breadcrumbs a { padding: 5px 2px; overflow-wrap: anywhere; min-height: 32px; }
 .breadcrumbs a + a::before { content: '/'; color: var(--muted); display: inline-block; margin-right: 8px; text-decoration: none; }
 .breadcrumbs a:last-child { font-weight: 600; }
-.toolbar-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.toolbar-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
 .toolbar-actions button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 34px; }
 .toolbar-actions svg { width: 18px; height: 18px; flex: none; }
 .listing-head, .file-entry {

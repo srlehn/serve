@@ -901,6 +901,25 @@ func TestResponsiveDirectoryPage(t *testing.T) {
 	}
 }
 
+func TestRootHasNoBreadcrumbs(t *testing.T) {
+	srv, dir := testServer(t)
+	if err := os.MkdirAll(filepath.Join(dir, `a`, `b`), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]string{
+		`/`:     ``,
+		`/a/`:   `<a href="/">Root</a><a href="/a/" aria-current="page">a</a>`,
+		`/a/b/`: `<a href="/">Root</a><a href="/a/">a</a><a href="/a/b/" aria-current="page">b</a>`,
+	} {
+		rec := httptest.NewRecorder()
+		srv.page(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		_, nav, found := strings.Cut(rec.Body.String(), `<nav class="breadcrumbs"`)
+		if found != (want != ``) || !strings.Contains(nav, want) {
+			t.Errorf("%s: breadcrumbs %t, want %q", path, found, want)
+		}
+	}
+}
+
 func TestUploadPageUsesControlledSubmission(t *testing.T) {
 	srv, _ := testServer(t)
 	rec := httptest.NewRecorder()
