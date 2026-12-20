@@ -610,6 +610,55 @@
         const fps = jabFPS ? Number(jabFPS.value) : 0;
         return fps >= 0.1 && fps <= 60 ? fps : 0;
     }
+    // A mouse sends one wheel event for a notch, a touchpad many small
+    // ones, for a pinch as well. step gets 1 for a notch's worth upwards
+    // and -1 downwards. While active is false the browser keeps the wheel.
+    function onWheelStep(target, step, active = () => true) {
+        const notch = 45;
+        let travel = 0;
+        target.addEventListener('wheel', e => {
+            if (!e.deltaY || !active()) return;
+            e.preventDefault();
+            if (travel * e.deltaY < 0) travel = 0;
+            travel += e.deltaY;
+            if (Math.abs(travel) < notch) return;
+            step(travel < 0 ? 1 : -1);
+            travel = 0;
+        }, { passive: false });
+    }
+    // Settings that change step by step take effect once they rest.
+    const settleDelay = 400;
+    // autoRate is what the sender does while the field is empty. Browsers
+    // step an empty field from its minimum instead.
+    const defaultJABRate = 5;
+    let autoRate = defaultJABRate;
+    if (jabFPS) {
+        const stepRate = direction => {
+            const rate = Number(jabFPS.value) || autoRate;
+            jabFPS.value = direction > 0 ? Math.min(60, Math.floor(rate) + 1) : Math.max(Math.min(rate, 1), Math.ceil(rate) - 1);
+            jabFPS.dispatchEvent(new Event('change'));
+        };
+        onWheelStep(jabFPS, stepRate);
+        jabFPS.addEventListener('keydown', e => {
+            if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+            e.preventDefault();
+            stepRate(e.key === 'ArrowUp' ? 1 : -1);
+        });
+        // The field's own buttons step after mousedown and are not told
+        // apart from its text, so any press fills in the rate to step
+        // from, and the release empties the field if nothing stepped.
+        let filled = false;
+        jabFPS.addEventListener('mousedown', e => {
+            if (e.button !== 0 || jabFPS.value || jabFPS.validity.badInput) return;
+            jabFPS.value = autoRate;
+            filled = true;
+        });
+        jabFPS.addEventListener('input', () => { filled = false; });
+        window.addEventListener('mouseup', () => {
+            if (filled) jabFPS.value = '';
+            filled = false;
+        });
+    }
     const colorPicker = document.querySelector('#jabColorPicker');
     const colorChoices = colorPicker ? [...colorPicker.querySelectorAll('button')] : [];
     function closeColorPicker() {
@@ -793,7 +842,7 @@
             if (!shownGeometry || !qrDialog.open) return;
             if (!qrFrameShown()) followStage();
             else if (JSON.stringify(jabGeometry()) !== shownGeometry) relayoutJAB();
-        }, 400);
+        }, settleDelay);
     }
     if (window.ResizeObserver) new ResizeObserver(followStage).observe(senderStage);
     if (window.ResizeObserver) new ResizeObserver(frameReady).observe(senderStage);
@@ -860,7 +909,11 @@
     if (jabColors) jabColors.addEventListener('change', restartJABStream);
     for (const control of [jabECC, jabLayout, jabModule]) if (control) control.addEventListener('change', restartJABStream);
     relayoutJAB = restartJABStream;
-    if (jabFPS) jabFPS.addEventListener('change', () => { if (!jabFPS.validity.badInput && (!jabFPS.value || jabRate())) restartJABStream(); });
+    let rateTimer;
+    if (jabFPS) jabFPS.addEventListener('change', () => {
+        clearTimeout(rateTimer);
+        rateTimer = setTimeout(() => { if (!jabFPS.validity.badInput && (!jabFPS.value || jabRate())) restartJABStream(); }, settleDelay);
+    });
     {{if .DecoderDiag}}
     // serve steers a stream that sets no rate while it runs, and each
     // new stream starts again at the default, so "auto" alone says
@@ -870,6 +923,7 @@
         clearInterval(autoRateTimer);
         if (!jabFPS) return;
         jabFPS.placeholder = 'auto';
+        autoRate = defaultJABRate;
         if (!developerMode || link.dataset.transportId !== 'jab' || jabRate()) return;
         const target = new URL('/diag/rate', location.href);
         target.searchParams.set('path', new URL(link.href, location.href).pathname);
@@ -879,7 +933,8 @@
                 const response = await fetch(target, {cache: 'no-store'});
                 if (!response.ok) return;
                 const {fps} = await response.json();
-                jabFPS.placeholder = 'auto (' + Number(fps.toFixed(1)) + ')';
+                autoRate = Number(fps.toFixed(1));
+                jabFPS.placeholder = 'auto (' + autoRate + ')';
             } catch {}
         };
         autoRateTimer = setInterval(update, 1000);

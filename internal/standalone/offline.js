@@ -108,11 +108,11 @@ async function startOfflineSender(file, button) {
                 frameURL = url;
                 pendingFrameURL = null;
                 frameReady();
-                // The server's nominal rates, 2 fps for QR and 5 for JAB
-                // unless developer mode sets one, as display time per
-                // generated frame; the worker's encoding comes on top.
+                // The server's nominal rates, 2 fps for QR and its default
+                // for JAB unless developer mode sets one, as display time
+                // per generated frame; the worker's encoding comes on top.
                 // No reception assumed.
-                const rate = backend !== 'jab' ? 2 : developerMode && jabRate() ? jabRate() : 5;
+                const rate = backend !== 'jab' ? 2 : developerMode && jabRate() || defaultJABRate;
                 senderTimer = setTimeout(() => {
                     if (generation === sendGeneration) worker.postMessage({type: 'frame'});
                 }, 1000 / rate);
