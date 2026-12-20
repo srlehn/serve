@@ -31,15 +31,22 @@ func NewCollector(limits Limits) *Collector {
 	return &Collector{core: barcodestream.NewCollector(limits)}
 }
 
-// AddBytes verifies and registers a sealed frame. A frame that fails
-// the envelope check is rejected before any header field is read or
-// collector state is touched.
+// AddBytes verifies and registers a sealed frame, or every one of a
+// code of docked symbols. A frame that fails the envelope check is
+// rejected before any header field is read or collector state is
+// touched; it is an error if none passes.
 func (c *Collector) AddBytes(sealed []byte) (Progress, error) {
-	frame, err := OpenFrame(sealed)
-	if err != nil {
+	if _, err := OpenFrame(sealed); err != nil {
 		return Progress{}, err
 	}
-	return c.core.AddBytes(frame)
+	var progress Progress
+	for frame := range frames(sealed) {
+		var err error
+		if progress, err = c.core.AddBytes(frame); err != nil {
+			return Progress{}, err
+		}
+	}
+	return progress, nil
 }
 
 // Missing lists the part indices still needed for a sequential stream.

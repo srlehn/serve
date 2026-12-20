@@ -30,6 +30,12 @@ type Plan struct {
 	// encoder's. A higher level repairs more wrong modules and leaves
 	// fewer bytes per frame.
 	ECC int
+	// Area, if not zero, is a rectangle in modules, without the quiet
+	// zone, that one code of a primary and docked secondary symbols
+	// fills, and Version is not used. Every symbol carries a sealed
+	// frame of its own, so a receiver can use those it reads when it
+	// misses others.
+	Area image.Point
 }
 
 // SupportedColors lists the color modes this build accepts, in
@@ -74,7 +80,7 @@ func (p Plan) withDefaults() Plan {
 	if p.Colors == 0 {
 		p.Colors = 8
 	}
-	if p.Version == 0 {
+	if p.Version == 0 && p.Area == (image.Point{}) {
 		p.Version = 20
 	}
 	return p
@@ -89,7 +95,17 @@ func (p Plan) opaquePlan(modulePx int) (*jabenc.OpaquePlan, error) {
 		jabenc.WithModuleSize(modulePx),
 		jabenc.WithECCLevel(p.ECC),
 	}, profileOptions(p.Colors)...)
-	plan, err := jabenc.NewOpaquePlan(image.Pt(p.Version, p.Version), options...)
+	version := image.Pt(p.Version, p.Version)
+	if p.Area != (image.Point{}) {
+		positions, versions, err := fillArea(p.Area)
+		if err != nil {
+			return nil, err
+		}
+		version = versions[0]
+		// ECC level 0 gives a secondary its host's level
+		options = append(options, jabenc.WithSymbols(positions, versions, make([]int, len(positions))))
+	}
+	plan, err := jabenc.NewOpaquePlan(version, options...)
 	if err != nil {
 		return nil, fmt.Errorf(`jabstream: %w`, err)
 	}
@@ -162,10 +178,17 @@ func (o Options) withDefaults() (Options, error) {
 // the same message, so a receiver keeps its progress when a sender
 // changes plan and goes on with the parts after the last it sent.
 type Stream struct {
-	core *barcodestream.Stream
-	plan *jabenc.OpaquePlan
-	opt  Options
-	per  int // parts per frame
+	core    *barcodestream.Stream
+	plan    *jabenc.OpaquePlan
+	opt     Options
+	symbols []symbol
+	per     int // parts per frame, over all its symbols
+}
+
+// symbol is one symbol's place in the content of a code.
+type symbol struct {
+	start int // where its bytes begin
+	parts int // the parts it holds, 0 if it is too small for a frame
 }
 
 // Encode prepares name and data as a JAB Code frame sequence. The
@@ -219,11 +242,18 @@ func newStream(options Options) (*Stream, error) {
 		return nil, err
 	}
 	options.Plan.ECC = plan.ECCLevel()
-	per, err := barcodestream.PartsPerFrame(plan.Capacity() - receive.SealLen)
-	if err != nil {
-		return nil, err
+	s := &Stream{plan: plan, opt: options}
+	start := 0
+	for i, capacity := range plan.SymbolCapacities() {
+		parts, err := barcodestream.PartsPerFrame(capacity - receive.SealLen)
+		if i == 0 && err != nil {
+			return nil, err
+		}
+		s.symbols = append(s.symbols, symbol{start, parts})
+		s.per += parts
+		start += capacity
 	}
-	return &Stream{plan: plan, opt: options, per: per}, nil
+	return s, nil
 }
 
 // Options returns the settings the stream was encoded with, every
@@ -232,10 +262,10 @@ func (s *Stream) Options() Options {
 	return s.opt
 }
 
-// NumFrames returns the number of JAB symbols in one loop iteration.
+// NumFrames returns the number of JAB codes in one loop iteration.
 func (s *Stream) NumFrames() int {
-	n, _ := s.core.NumFrames(s.plan.Capacity() - receive.SealLen)
-	return n
+	per := uint64(s.per)
+	return int((s.core.LoopParts() + per - 1) / per)
 }
 
 // PartsPerFrame returns the message or coded parts one frame carries.
@@ -249,13 +279,15 @@ func (s *Stream) FileID() uint32 {
 	return s.core.FileID()
 }
 
-// FrameBytes yields the sealed symbol content of each frame in loop
-// order: the raw qS frame followed by its envelope checksum. Every
-// yielded slice is freshly allocated, so callers may retain them.
+// FrameBytes yields the sealed content of each frame in loop order: the
+// raw qS frame followed by its envelope checksum, and for a code of
+// docked symbols one such sealed frame for every symbol, with zero
+// bytes up to the next symbol's. Every yielded slice is freshly
+// allocated, so callers may retain them.
 func (s *Stream) FrameBytes() iter.Seq[[]byte] {
 	return func(yield func([]byte) bool) {
-		for _, sealed := range s.FrameBytesFrom(0) {
-			if !yield(sealed) {
+		for f := range s.frames(0) {
+			if !yield(f.sealed) {
 				return
 			}
 		}
@@ -267,8 +299,45 @@ func (s *Stream) FrameBytes() iter.Seq[[]byte] {
 // loop's parts.
 func (s *Stream) FrameBytesFrom(first uint64) iter.Seq2[uint64, []byte] {
 	return func(yield func(uint64, []byte) bool) {
-		for part, raw := range s.core.Frames(s.plan.Capacity()-receive.SealLen, first) {
-			if !yield(part, receive.Seal(raw)) {
+		for f := range s.frames(first) {
+			if !yield(f.part, f.sealed) {
+				return
+			}
+		}
+	}
+}
+
+// codeFrame is the content of one code: the parts from part on, in the
+// sealed frames of its symbols.
+type codeFrame struct {
+	part   uint64
+	parts  []int // of each frame
+	sealed []byte
+}
+
+// frames yields one loop of codes starting at the part first, modulo
+// the loop's parts.
+func (s *Stream) frames(first uint64) iter.Seq[codeFrame] {
+	return func(yield func(codeFrame) bool) {
+		loop := s.core.LoopParts()
+		if loop == 0 {
+			return
+		}
+		part := first % loop
+		for sent := uint64(0); sent < loop; {
+			f := codeFrame{part: part}
+			for _, symbol := range s.symbols {
+				n := min(uint64(symbol.parts), loop-part, loop-sent)
+				if n == 0 {
+					continue
+				}
+				f.sealed = append(f.sealed, make([]byte, symbol.start-len(f.sealed))...)
+				f.sealed = append(f.sealed, receive.Seal(s.core.Frame(part, int(n)))...)
+				f.parts = append(f.parts, int(n))
+				sent += n
+				part = (part + n) % loop
+			}
+			if !yield(f) {
 				return
 			}
 		}

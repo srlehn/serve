@@ -15,6 +15,16 @@ byte mode. A frame carries as many whole parts as the symbol holds,
 so less than one part of its capacity goes unused; the last frame of
 a loop may carry fewer. Standard 4-module quiet zone.
 
+A JAB Code symbol carries a sealed frame: the frame followed by its
+CRC-32C, big endian. In a code of docked symbols every symbol carries
+a sealed frame of its own, and the code's content is theirs in docking
+order, with zero bytes from the end of each to the start of the next
+symbol. A symbol too small for a frame holds only zero bytes. So a
+receiver can use the symbols it reads when it misses others. A frame
+does not say how long it is: in the content of a whole code it ends at
+the first part after which its checksum stands, followed by only zero
+bytes up to the next frame's magic or the end.
+
 ## Frame
 
 ```text

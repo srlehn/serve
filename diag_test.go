@@ -6,6 +6,7 @@ import (
 	"compress/gzip"
 	"encoding/json"
 	"fmt"
+	"image"
 	"io"
 	"log"
 	"net/http"
@@ -172,6 +173,7 @@ func TestDecoderRecordsIntake(t *testing.T) {
 		`null`:          {[]byte(`null`), nil, http.StatusBadRequest},
 		`seq text`:      {[]byte(`{"seq":"5"}`), nil, http.StatusBadRequest},
 		`seq range`:     {[]byte(`{"file_id":"46b77308","seq":4294967296}`), nil, http.StatusBadRequest},
+		`seqs range`:    {[]byte(`{"file_id":"46b77308","seq":1,"seqs":[1,-1]}`), nil, http.StatusBadRequest},
 		`file_id upper`: {[]byte(`{"file_id":"46B77308","seq":1}`), nil, http.StatusBadRequest},
 		`not gzip`:      {[]byte(`{"v":1}`), map[string]string{`Content-Encoding`: `gzip`}, http.StatusBadRequest},
 		`brotli`:        {[]byte(`{"v":1}`), map[string]string{`Content-Encoding`: `br`}, http.StatusUnsupportedMediaType},
@@ -230,7 +232,7 @@ func TestSteeringSettlesOnTheBestRate(t *testing.T) {
 		end := now.Add(time.Duration(levels) * (steerSettle + steerWindow + steerLag))
 		for seq := int64(0); now.Before(end); seq++ {
 			fps := sender.FPS()
-			d.sent(ls, seq, now)
+			d.sent(ls, seq, []int{1}, now)
 			if fps <= 8 {
 				d.records([]decoderRecord{{FileID: fileID, Seq: &seq, CaptureMS: now.Add(40 * time.Millisecond).UnixMilli()}})
 			} else {
@@ -266,6 +268,68 @@ func TestSteeringSettlesOnTheBestRate(t *testing.T) {
 	}
 	if !strings.Contains(logged.String(), `jab diag stream=2 fps=5 shown=15 `) || strings.Contains(logged.String(), `next_fps`) {
 		t.Errorf("fixed stream log:\n%s", logged.String())
+	}
+}
+
+// A read of some symbols of a docked code counts for their parts: one
+// without the primary counts too, and one of the primary alone does not
+// count for the whole code.
+func TestDiagnosticsCountDockedSymbols(t *testing.T) {
+	st, err := jabstream.Encode(`f.bin`, []byte(`payload`), &jabstream.Options{Plan: jabstream.Plan{Area: image.Pt(86, 66)}, Fountain: true, Redundancy: everyCode})
+	if err != nil {
+		t.Fatal(err)
+	}
+	per := st.PartsPerFrame()
+	primary := per / 2
+	parts := []int{primary, per / 4, per - primary - per/4}
+	fileID := fmt.Sprintf(`%08x`, st.FileID())
+	for name, tt := range map[string]struct {
+		records func(first int64) []decoderRecord
+		want    int // parts counted of each code
+	}{
+		`whole code`: {func(first int64) []decoderRecord {
+			return []decoderRecord{{FileID: fileID, Seq: &first}}
+		}, per},
+		`primary alone`: {func(first int64) []decoderRecord {
+			return []decoderRecord{{FileID: fileID, Seq: &first, Seqs: []int64{first}}}
+		}, parts[0]},
+		`a secondary alone`: {func(first int64) []decoderRecord {
+			second := first + int64(parts[0])
+			return []decoderRecord{{FileID: fileID, Seq: &second, Seqs: []int64{second}}}
+		}, parts[1]},
+		`a secondary alone, without seqs`: {func(first int64) []decoderRecord {
+			second := first + int64(parts[0])
+			return []decoderRecord{{FileID: fileID, Seq: &second}}
+		}, parts[1]},
+		`two overlapping reads`: {func(first int64) []decoderRecord {
+			second := first + int64(parts[0])
+			return []decoderRecord{
+				{FileID: fileID, Seq: &first, Seqs: []int64{first, second}},
+				{FileID: fileID, Seq: &second, Seqs: []int64{second, second + int64(parts[1])}},
+			}
+		}, per},
+	} {
+		var logged bytes.Buffer
+		d, err := newDecoderDiag(t.TempDir()+`/`, log.New(&logged, ``, 0))
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := time.UnixMilli(1_800_000_000_000)
+		ls := d.open(1, `/jab/f.bin`, st, &jabstream.Sender{Stream: st}, false, now)
+		end := now.Add(steerSettle + steerWindow + steerLag)
+		shown := 0
+		for first := int64(0); !now.After(end); first += int64(per) {
+			d.sent(ls, first, parts, now)
+			if now.Before(end) && ls.inWindow(now) {
+				shown++
+			}
+			d.records(tt.records(first))
+			now = now.Add(200 * time.Millisecond)
+		}
+		kib := float64(shown*tt.want*8) / 1024 / steerWindow.Seconds()
+		if want := fmt.Sprintf(` KiB/s=%.2f`, kib); !strings.Contains(logged.String(), want) {
+			t.Errorf("%s: logged %q, want%s", name, logged.String(), want)
+		}
 	}
 }
 

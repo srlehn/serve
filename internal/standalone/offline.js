@@ -34,6 +34,7 @@ function stopOfflineSender() {
     if (frameURL) URL.revokeObjectURL(frameURL);
     if (pendingFrameURL) URL.revokeObjectURL(pendingFrameURL);
     frameURL = pendingFrameURL = null;
+    shownGeometry = '';
 }
 
 function resetOfflineFrame() {
@@ -46,7 +47,7 @@ function resetOfflineFrame() {
 }
 
 function jabSettings() {
-    return {colors: developerMode ? Number(jabColors.value) : 8, ecc: developerMode ? Number(jabECC.value) : 0};
+    return {colors: developerMode ? Number(jabColors.value) : 8, ecc: developerMode ? Number(jabECC.value) : 0, ...takeGeometry()};
 }
 
 async function startOfflineSender(file, button) {
@@ -117,14 +118,18 @@ async function startOfflineSender(file, button) {
                 }, 1000 / rate);
             } catch (err) { fail(err.message); }
         };
-        worker.postMessage({type: 'prepare', backend, name: file.name, buffer, ...jabSettings()}, [buffer]);
+        worker.postMessage({type: 'prepare', backend, name: file.name, buffer, ...(backend === 'jab' ? jabSettings() : {})}, [buffer]);
     } catch (err) { fail(err.message); }
 }
 for (const button of sendButtons) button.addEventListener('click', () => {
     if (localFile.files.length) startOfflineSender(localFile.files[0], button);
 });
 // The next frame the worker draws has the new settings and goes on where
-// the last one stopped.
-for (const control of [jabColors, jabECC]) control.addEventListener('change', () => {
-    if (sender && activeBarcodeLink.dataset.transportId === 'jab') sender.postMessage({type: 'change', ...jabSettings()});
-});
+// the last one stopped. Settings that no code can have end the sender, and
+// the next change starts it again.
+relayoutJAB = () => {
+    if (!qrDialog.open || activeBarcodeLink.dataset.transportId !== 'jab') return;
+    if (sender) sender.postMessage({type: 'change', ...jabSettings()});
+    else if (localFile.files.length) startOfflineSender(localFile.files[0], activeBarcodeLink);
+};
+for (const control of [jabColors, jabECC, jabLayout, jabModule]) control.addEventListener('change', () => relayoutJAB());

@@ -63,8 +63,11 @@ const (
 	maxJABVersion  = 32
 	maxJABECC      = 10
 	maxJABModulePx = 16
-	minJABFPS      = 0.1
-	maxJABFPS      = 60
+	// a code that fills an area may have no more pixels than the
+	// largest single symbol
+	maxJABPixels = (4*maxJABVersion + 17) * maxJABModulePx * (4*maxJABVersion + 17) * maxJABModulePx
+	minJABFPS    = 0.1
+	maxJABFPS    = 60
 
 	// everyCode is the redundancy that makes a stream send coded parts
 	// without end: the format's 2^32 part indices before it repeats
@@ -930,6 +933,23 @@ func jabOptions(query url.Values) (*jabstream.Options, error) {
 		}
 		*setting.target = n
 	}
+	if value := query.Get(`area`); value != `` {
+		area, err := parseArea(value)
+		if err != nil {
+			return nil, err
+		}
+		if options.Plan.Version != 0 {
+			return nil, errors.New(`area and version exclude each other`)
+		}
+		module := options.ModulePx
+		if module == 0 {
+			module = opticalModulePx
+		}
+		if area.X*module > maxJABPixels/(area.Y*module) {
+			return nil, errors.New(`area is too large for this module size`)
+		}
+		options.Plan.Area = area
+	}
 	if value := query.Get(`fps`); value != `` {
 		fps, err := strconv.ParseFloat(value, 64)
 		// the accepted range is tested, not the rejected one, so that
@@ -940,6 +960,28 @@ func jabOptions(query url.Values) (*jabstream.Options, error) {
 		options.FPS = fps
 	}
 	return &options, nil
+}
+
+// parseArea reads a rectangle in modules such as 239x135. The sides are
+// bounded so that their pixel count cannot overflow.
+func parseArea(value string) (image.Point, error) {
+	errArea := errors.New(`area must be a width and height in modules such as 239x135`)
+	width, height, ok := strings.Cut(value, `x`)
+	if !ok {
+		return image.Point{}, errArea
+	}
+	var area image.Point
+	for _, side := range []struct {
+		text   string
+		target *int
+	}{{width, &area.X}, {height, &area.Y}} {
+		n, err := strconv.ParseUint(side.text, 10, 16)
+		if err != nil || n == 0 {
+			return image.Point{}, errArea
+		}
+		*side.target = int(n)
+	}
+	return area, nil
 }
 
 // jab serves the file or directory archive named after /jab/ as an
@@ -997,14 +1039,22 @@ func (s *server) jab(w http.ResponseWriter, req *http.Request) {
 		live = s.diag.open(id, req.URL.Path, st, sender, steered, time.Now())
 		defer func() { s.diag.close(live, time.Now()) }()
 	}
-	sender.Sent = func(part uint64, parts int, at time.Time) {
-		s.parts.sent(st.FileID(), part+uint64(parts))
+	sender.Sent = func(part uint64, parts []int, at time.Time) {
+		next := part
+		for _, n := range parts {
+			next += uint64(n)
+		}
+		s.parts.sent(st.FileID(), next)
 		if live != nil {
-			s.diag.sent(live, int64(part), at)
+			s.diag.sent(live, int64(part), parts, at)
 		}
 	}
-	stream := fmt.Sprintf("stream=%d first=%d path=%q file_id=%08x colors=%d ecc=%d version=%d module=%d fps=%g",
-		id, sender.First, req.URL.Path, st.FileID(), used.Plan.Colors, used.Plan.ECC, used.Plan.Version, used.ModulePx, used.FPS)
+	geometry := fmt.Sprintf(`version=%d`, used.Plan.Version)
+	if area := used.Plan.Area; area != (image.Point{}) {
+		geometry = fmt.Sprintf(`area=%dx%d`, area.X, area.Y)
+	}
+	stream := fmt.Sprintf("stream=%d first=%d path=%q file_id=%08x colors=%d ecc=%d %s module=%d fps=%g",
+		id, sender.First, req.URL.Path, st.FileID(), used.Plan.Colors, used.Plan.ECC, geometry, used.ModulePx, used.FPS)
 	s.logger.Printf(`jab stream start t=%d %s`, time.Now().UnixMilli(), stream)
 	sender.ServeHTTP(w, req)
 	s.logger.Printf(`jab stream end t=%d %s`, time.Now().UnixMilli(), stream)
@@ -1057,6 +1107,7 @@ type transferBackend struct {
 	SenderAvailable  bool
 	ScannerAvailable bool
 	SenderPathPrefix string
+	SenderModulePx   int // pixels per module of the images the page asks for
 	WasmURL          string
 	ActionLabel      string
 	ActionClass      string
@@ -1072,6 +1123,7 @@ func configuredTransferBackends(browserLogging bool) []transferBackend {
 			SenderAvailable:  true,
 			ScannerAvailable: true,
 			SenderPathPrefix: `/qr/`,
+			SenderModulePx:   opticalModulePx,
 			WasmURL:          `/qrstream.wasm`,
 			ActionLabel:      `QR codes`,
 			ActionClass:      `qr-transfer`,
@@ -1084,6 +1136,7 @@ func configuredTransferBackends(browserLogging bool) []transferBackend {
 			SenderAvailable:  true,
 			ScannerAvailable: true,
 			SenderPathPrefix: `/jab/`,
+			SenderModulePx:   1, // the page scales the image to the module size shown
 			WasmURL:          `/jabstream.wasm`,
 			ActionLabel:      `JAB Code`,
 			ActionClass:      `jab-transfer`,
@@ -1122,7 +1175,7 @@ func transferActions(backends []transferBackend, name, path string, directory bo
 		}
 		action := pageAction{
 			Name:           name,
-			ModulePx:       opticalModulePx,
+			ModulePx:       backend.SenderModulePx,
 			BackendID:      backend.ID,
 			CSSClass:       backend.ActionClass,
 			Href:           (&url.URL{Path: target}).EscapedPath(),

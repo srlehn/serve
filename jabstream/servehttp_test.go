@@ -51,7 +51,7 @@ func TestServeHTTPSendsFramesInLoopOrder(t *testing.T) {
 		first := starts[frame]
 		var mu sync.Mutex
 		var sent []uint64
-		sender := &Sender{Stream: st, First: first, Sent: func(part uint64, parts int, _ time.Time) {
+		sender := &Sender{Stream: st, First: first, Sent: func(part uint64, _ []int, _ time.Time) {
 			mu.Lock()
 			sent = append(sent, part)
 			mu.Unlock()
@@ -109,7 +109,7 @@ func TestSenderSetFPS(t *testing.T) {
 		t.Fatalf("FPS before SetFPS = %g, want the stream's 0.5", got)
 	}
 	var count atomic.Int32
-	sender.Sent = func(uint64, int, time.Time) {
+	sender.Sent = func(uint64, []int, time.Time) {
 		// at 0.5 fps the second frame would wait two seconds
 		if count.Add(1) == 1 {
 			if err := sender.SetFPS(1000); err != nil {

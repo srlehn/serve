@@ -6,7 +6,7 @@ require (
 	github.com/klauspost/compress v1.19.2
 	github.com/makiuchi-d/gozxing v0.1.1
 	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
-	github.com/srlehn/jabcode v0.0.0-20261215195739-b280c7411375
+	github.com/srlehn/jabcode v0.0.0-20261220071411-87994b4ef1f0
 	golang.org/x/sys v0.50.0
 	golang.org/x/text v0.41.0
 )

@@ -209,7 +209,7 @@ func (s *Stream) Frames(capacity int, first uint64) iter.Seq2[uint64, []byte] {
 		part := first % s.loop
 		for sent := uint64(0); sent < s.loop; {
 			n := min(uint64(per), s.loop-part, s.loop-sent)
-			if !yield(part, s.frame(part, int(n))) {
+			if !yield(part, s.Frame(part, int(n))) {
 				return
 			}
 			sent += n
@@ -218,8 +218,9 @@ func (s *Stream) Frames(capacity int, first uint64) iter.Seq2[uint64, []byte] {
 	}
 }
 
-// frame builds the frame of the n parts from first on.
-func (s *Stream) frame(first uint64, n int) []byte {
+// Frame builds the raw frame of the n parts from first on, which must
+// lie within the loop.
+func (s *Stream) Frame(first uint64, n int) []byte {
 	raw := make([]byte, headerLen+n*PartLen)
 	header{flags: s.flags, fileID: s.fileID, part: uint32(first), k: s.k}.marshal(raw)
 	parts := raw[headerLen:]

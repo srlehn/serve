@@ -18,9 +18,6 @@ import (
 	"strconv"
 	"sync/atomic"
 	"time"
-
-	"github.com/srlehn/serve/internal/barcodestream"
-	"github.com/srlehn/serve/jabstream/receive"
 )
 
 // ServeHTTP streams the frame loop as a multipart/x-mixed-replace
@@ -47,8 +44,9 @@ type Sender struct {
 	// set; below the stream's own rate it has no effect.
 	MaxFPS float64
 	// Sent, if set, is called after each frame is written and
-	// flushed, with the index of its first part and its part count.
-	Sent func(part uint64, parts int, at time.Time)
+	// flushed, with the index of its first part and the part count of
+	// each of its symbols, whose parts follow one another.
+	Sent func(part uint64, parts []int, at time.Time)
 
 	fps atomic.Uint64 // math.Float64bits; zero is the stream's rate
 }
@@ -148,15 +146,14 @@ func (s *Sender) parallelism() int {
 
 type renderedFrame struct {
 	part  uint64
-	parts int
+	parts []int
 	png   []byte
 	err   error
 }
 
 type renderJob struct {
-	part   uint64
-	sealed []byte
-	done   chan<- renderedFrame
+	codeFrame
+	done chan<- renderedFrame
 }
 
 // renderAhead renders the frame loop from the part first, repeated
@@ -171,8 +168,7 @@ func (s *Stream) renderAhead(ctx context.Context, first uint64, parallel int) <-
 			var buf bytes.Buffer
 			for job := range jobs {
 				frame := s.renderPNG(ctx, job.sealed, &buf)
-				frame.part = job.part
-				frame.parts = barcodestream.FrameParts(job.sealed[:len(job.sealed)-receive.SealLen])
+				frame.part, frame.parts = job.part, job.parts
 				job.done <- frame
 			}
 		}()
@@ -184,7 +180,7 @@ func (s *Stream) renderAhead(ctx context.Context, first uint64, parallel int) <-
 			return
 		}
 		for {
-			for part, sealed := range s.FrameBytesFrom(first) {
+			for frame := range s.frames(first) {
 				done := make(chan renderedFrame, 1)
 				// queue the result slot first: it bounds the lookahead
 				// before the frame is handed to a worker
@@ -194,7 +190,7 @@ func (s *Stream) renderAhead(ctx context.Context, first uint64, parallel int) <-
 					return
 				}
 				select {
-				case jobs <- renderJob{part, sealed, done}:
+				case jobs <- renderJob{frame, done}:
 				case <-ctx.Done():
 					return
 				}

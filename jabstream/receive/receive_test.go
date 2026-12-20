@@ -145,6 +145,53 @@ func TestRoundTrip(t *testing.T) {
 	}
 }
 
+// The content of a code of docked symbols is one sealed frame for each,
+// padded to the next symbol.
+func TestDockedSymbols(t *testing.T) {
+	data := noise(1000)
+	id, sealed := sealedStream(t, `noise.bin`, data)
+	starts := make([]int, len(sealed))
+	var code []byte
+	for i, frame := range sealed {
+		// also a symbol that is too small for a frame
+		code = append(code, make([]byte, []int{0, 3, 40}[i%3])...)
+		starts[i] = len(code)
+		code = append(code, frame...)
+	}
+	if got, ok := FrameID(code); !ok || got != id {
+		t.Errorf("FrameID = %08x/%t, want %08x/true", got, ok, id)
+	}
+	if part, ok := FrameSeq(code); !ok || part != 0 {
+		t.Errorf("FrameSeq = %d/%t, want 0/true", part, ok)
+	}
+	c := NewCollector(Limits{})
+	if p, err := c.AddBytes(code); err != nil || !p.Done {
+		t.Fatalf("whole code: %+v, %v", p, err)
+	}
+	if _, got, err := c.FileByID(id); err != nil || !bytes.Equal(got, data) {
+		t.Fatalf("whole code: %d bytes, %v", len(got), err)
+	}
+
+	// a damaged symbol costs its own parts and no others, also where
+	// the damage looks like the start of a frame
+	for i := range sealed {
+		damaged := bytes.Clone(code)
+		copy(damaged[starts[i]+20:], `qSqS`)
+		c := NewCollector(Limits{})
+		p, err := c.AddBytes(damaged)
+		lost := barcodestream.FrameParts(sealed[i][:len(sealed[i])-SealLen])
+		if err != nil || p.Have != p.Total-lost {
+			t.Errorf("symbol %d damaged: %+v, %v, want %d parts lost", i, p, err, lost)
+		}
+		if p, err := c.AddBytes(sealed[i]); err != nil || !p.Done {
+			t.Errorf("symbol %d read later: %+v, %v", i, p, err)
+		}
+	}
+	if _, err := OpenFrame(bytes.Repeat([]byte(`qS`), 1<<16)); !errors.Is(err, ErrFrameChecksum) {
+		t.Errorf("content of nothing but magic: %v", err)
+	}
+}
+
 func TestRejectionLeavesCollectorUntouched(t *testing.T) {
 	_, frames := sealedStream(t, `f.bin`, []byte(`payload`))
 	corrupt := bytes.Clone(frames[0])

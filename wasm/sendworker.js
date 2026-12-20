@@ -8,11 +8,11 @@ onmessage = async e => {
     try {
         await ready;
         if (e.data.type === 'prepare') {
-            const err = servePrepare(e.data.backend, e.data.name, new Uint8Array(e.data.buffer), e.data.colors, e.data.ecc);
+            const err = servePrepare(e.data.backend, e.data.name, new Uint8Array(e.data.buffer), e.data);
             if (err) throw new Error(err);
             postMessage({ready: true});
         } else if (e.data.type === 'change') {
-            const err = serveChange(e.data.colors, e.data.ecc);
+            const err = serveChange(e.data);
             if (err) throw new Error(err);
         } else {
             const frame = serveFrame();

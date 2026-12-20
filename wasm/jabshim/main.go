@@ -22,6 +22,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"image"
 	"syscall/js"
@@ -49,7 +50,7 @@ func main() {
 	// than the collector returns garbage. The Stream decoder copies
 	// everything it carries across calls (working bitmaps, remembered
 	// geometry, observation snapshots) and holds no reference into
-	// the input pixels once DecodeMessage returns, so reuse is safe.
+	// the input pixels once a decode returns, so reuse is safe.
 	var img *image.RGBA
 
 	reset := func() {
@@ -87,15 +88,34 @@ func main() {
 			return miss(fmt.Sprintf(`pixel copy %d of %d bytes`, n, len(img.Pix)))
 		}
 		msg, err := decoder.DecodeMessage(img)
+		contents := [][]byte{msg.Data}
 		if err != nil {
-			return miss(fmt.Sprintf(`decode %dx%d: %v`, w, h, err))
+			contents = nil
+			if partial := (*jabcode.PartialError)(nil); errors.As(err, &partial) {
+				// each docked symbol carries a frame of its own, so
+				// those that read count without the others
+				for _, part := range partial.Parts {
+					if content, ok := part.Bytes(); ok {
+						contents = append(contents, content)
+					}
+				}
+			}
+			if len(contents) == 0 {
+				return miss(fmt.Sprintf(`decode %dx%d: %v`, w, h, err))
+			}
 		}
-		if _, err := receive.OpenFrame(msg.Data); err != nil {
+		var sealed [][]byte
+		for _, content := range contents {
+			if _, err = receive.OpenFrame(content); err == nil {
+				sealed = append(sealed, content)
+			}
+		}
+		if len(sealed) == 0 {
 			// decoded symbol, but not an intact sealed qS frame:
 			// corrupt envelope or foreign JAB content
-			return miss(fmt.Sprintf(`envelope (%d symbol bytes): %v`, len(msg.Data), err))
+			return miss(fmt.Sprintf(`envelope (%d symbols, the last of %d bytes): %v`, len(contents), len(contents[len(contents)-1]), err))
 		}
-		id, ok := receive.FrameID(msg.Data)
+		id, ok := receive.FrameID(sealed[0])
 		if !ok {
 			return miss(`sealed frame with invalid qS header`)
 		}
@@ -117,10 +137,12 @@ func main() {
 		}
 		curID, collecting = id, true
 
-		prog, err := c.AddBytes(msg.Data)
-		if err != nil {
-			reset()
-			return setError(result, err)
+		var prog receive.Progress
+		for _, content := range sealed {
+			if prog, err = c.AddBytes(content); err != nil {
+				reset()
+				return setError(result, err)
+			}
 		}
 		result.Set(`have`, prog.Have)
 		result.Set(`total`, prog.Total)

@@ -1605,6 +1605,9 @@ func TestJABSenderRejectsBadSettings(t *testing.T) {
 		`ecc=6&version=33`,
 		// each value is allowed, but the symbol cannot hold a frame
 		`colors=4&version=1&ecc=10`,
+		`area=239`, `area=239x`, `area=x135`, `area=0x135`, `area=-239x135`, `area=239x135x2`, `area=1e2x100`,
+		`area=20x135`, `area=400x400`, `area=65535x65535&module=16`, `area=99999999999x21`,
+		`area=239x135&version=4`,
 	} {
 		rec := httptest.NewRecorder()
 		srv.jab(rec, httptest.NewRequest(http.MethodGet, `/jab/f.bin?`+query, nil))
@@ -1659,6 +1662,22 @@ func TestJABSenderSettings(t *testing.T) {
 				t.Errorf("%q logged %q, want settings %q", tt.query, line[0], tt.settings)
 			}
 		}
+	}
+}
+
+func TestJABSenderFillsAnArea(t *testing.T) {
+	var logged bytes.Buffer
+	srv, dir := testServerWithLogging(t, log.New(&logged, ``, 0), false)
+	if err := os.WriteFile(filepath.Join(dir, `f.bin`), []byte(`payload`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	config := barcodeStreamFirstFrame(t, srv.jab, `/jab/f.bin?area=102x74&module=2`)
+	// 99x71 modules of 9 symbols and the quiet zone
+	if want := image.Pt((99+4)*2, (71+4)*2); image.Pt(config.Width, config.Height) != want {
+		t.Errorf("frame = %dx%d, want %v", config.Width, config.Height, want)
+	}
+	if want := ` colors=8 ecc=3 area=102x74 module=2 fps=5`; !strings.Contains(logged.String(), want) {
+		t.Errorf("logged %q, want %q", logged.String(), want)
 	}
 }
 

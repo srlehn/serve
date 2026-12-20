@@ -45,8 +45,8 @@ or `WASM_OPT=/path/to/wasm-opt` to select an installed optimizer.
 
 `/jab/<file>` shows a file or folder as a loop of JAB Code symbols, an
 experimental color alternative to the QR codes. The page opens it with the
-defaults; opened by its URL it takes these query parameters, for example
-`/jab/photo.jpg?colors=8&ecc=6`:
+defaults and an `area` that fills the sender; opened by its URL it takes these
+query parameters, for example `/jab/photo.jpg?colors=8&ecc=6`:
 
 - `colors` module colors, `4` or `8` (default `8`); builds with the tag
   `jabcode_non_iso_encode` add `16` to `256`
@@ -54,6 +54,9 @@ defaults; opened by its URL it takes these query parameters, for example
   repairs more and carries less per symbol
 - `version` symbol size, `1` to `32` (default `20`); a lower version has fewer
   modules, which are larger at the same size on screen
+- `area` a width and height in modules, such as `239x135`, for one code that
+  fills them with a primary symbol and up to eight docked ones, in place of
+  `version`; a receiver that misses some of the symbols keeps the others
 - `module` pixels per module, `1` to `16` (default `8`)
 - `fps` symbols per second, `0.1` to `60` (default `5`); symbols are rendered
   on several CPU cores, and a rate beyond what the cores keep up with sends
@@ -75,7 +78,9 @@ refused whole. Serve stores the records as sent in `<prefix><start>-decoder.json
 and reads these keys:
 
 - `file_id` and `seq`, the stream's file ID as 8 lowercase hex digits and the
-  index of the symbol's first part, on a read symbol
+  index of the code's first part, on a read code
+- `seqs`, on a code of docked symbols that read only in part, the index of the
+  first part of each symbol that did, so that only their parts are counted
 - `capture_ms`, the camera frame's time in Unix milliseconds
 - `outcome`, on a frame that was not read, where its decode stopped
 

@@ -2,6 +2,9 @@ package jabstream
 
 import (
 	"bytes"
+	"errors"
+	"image"
+	"image/draw"
 	"math/rand/v2"
 	"testing"
 
@@ -17,6 +20,9 @@ import (
 func decodeLoop(t *testing.T, options Options) {
 	t.Helper()
 	data := make([]byte, 600)
+	if options.Plan.Area != (image.Point{}) {
+		data = make([]byte, 2000)
+	}
 	rand.NewChaCha8([32]byte{1}).Read(data)
 	st, err := Encode(`stream.bin`, data, &options)
 	if err != nil {
@@ -50,6 +56,53 @@ func decodeLoop(t *testing.T, options Options) {
 	}
 }
 
+// A receiver that never sees one corner of a docked code finishes the
+// file from the other symbols.
+func TestCoveredSymbolCostsOnlyItsParts(t *testing.T) {
+	data := make([]byte, 4000)
+	rand.NewChaCha8([32]byte{2}).Read(data)
+	st, err := Encode(`f.bin`, data, &Options{Plan: Plan{Area: image.Pt(86, 66)}, ModulePx: 6, Fountain: true, Redundancy: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoder := jabcode.NewStream()
+	c := receive.NewCollector(receive.Limits{})
+	frames := 0
+	for img, err := range st.Frames() {
+		if err != nil {
+			t.Fatal(err)
+		}
+		frames++
+		covered := img.(*image.RGBA)
+		corner := image.Rect(0, 0, (2+side(1))*6, (2+side(1))*6)
+		draw.Draw(covered, corner.Add(covered.Rect.Max.Sub(corner.Max)), image.White, image.Point{}, draw.Src)
+		_, err := decoder.DecodeMessage(covered)
+		var partial *jabcode.PartialError
+		if !errors.As(err, &partial) {
+			t.Fatalf("frame %d with a covered corner: %v, want a partial read", frames, err)
+		}
+		if len(partial.Parts) != 8 {
+			t.Errorf("frame %d: %d symbols read, want 8", frames, len(partial.Parts))
+		}
+		for _, part := range partial.Parts {
+			content, ok := part.Bytes()
+			if !ok {
+				t.Errorf("frame %d, position %d: no whole bytes", frames, part.Position)
+				continue
+			}
+			if _, err := c.AddBytes(content); err != nil {
+				t.Errorf("frame %d, position %d: %v", frames, part.Position, err)
+			}
+		}
+		if c.Done() {
+			break
+		}
+	}
+	if _, got, err := c.FileByID(st.FileID()); err != nil || !bytes.Equal(got, data) {
+		t.Errorf("after %d frames: %d bytes, %v", frames, len(got), err)
+	}
+}
+
 func TestJabcodeStreamDecode(t *testing.T) {
 	for _, tt := range []struct {
 		name string
@@ -61,6 +114,8 @@ func TestJabcodeStreamDecode(t *testing.T) {
 		{`4 colors`, Options{Plan: Plan{Colors: 4, Version: 6}, ModulePx: 4}},
 		{`other module size and rate`, Options{Plan: Plan{Version: 4}, ModulePx: 7, FPS: 5}},
 		{`fountain`, Options{Plan: Plan{Version: 4, ECC: 6}, ModulePx: 4, Fountain: true}},
+		{`filled area`, Options{Plan: Plan{Area: image.Pt(86, 66)}, ModulePx: 6}},
+		{`filled upright area, own ECC`, Options{Plan: Plan{Area: image.Pt(66, 86), ECC: 5}, ModulePx: 6}},
 	} {
 		t.Run(tt.name, func(t *testing.T) { decodeLoop(t, tt.opt) })
 	}

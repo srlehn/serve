@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"iter"
 	"log"
 	"maps"
 	"math"
@@ -40,7 +41,7 @@ const (
 	steerLag    = 2 * time.Second
 	// steerStep is the factor by which a steered rate rises.
 	steerStep = 1.25
-	// writtenKept is how many recent symbols of a stream are kept to
+	// writtenKept is how many recent codes of a stream are kept to
 	// match reads to: a minute at the highest rate.
 	writtenKept = maxJABFPS * 60
 )
@@ -105,11 +106,15 @@ func newDecoderDiag(prefix string, logger *log.Logger) (*decoderDiag, error) {
 
 // decoderRecord holds the keys serve reads from a decoder record; a
 // record may carry any others, which serve stores without reading. A
-// record with a file ID and a seq, the symbol's first part, is a read
-// symbol, any other an unread frame.
+// record with a file ID and a seq, the code's first part, is a read
+// code, any other an unread frame.
 type decoderRecord struct {
 	FileID string `json:"file_id"`
 	Seq    *int64 `json:"seq"`
+	// Seqs names the first part of each docked symbol that read, for a
+	// code that read in part. Without it all of the code did, or if Seq
+	// is not the code's first part, the one symbol that Seq names.
+	Seqs []int64 `json:"seqs"`
 	// CaptureMS is the camera frame's time in Unix milliseconds.
 	CaptureMS int64 `json:"capture_ms"`
 	// Outcome says where the decode of an unread frame stopped.
@@ -124,8 +129,8 @@ type liveStream struct {
 	frameBytes int // the parts of one frame
 	sender     *jabstream.Sender
 	steered    bool
-	written    map[int64]time.Time // recent symbols by first part
-	order      []int64             // the written symbols, oldest first
+	written    map[int64]writtenSymbol // recent symbols by first part
+	order      []*writtenCode          // the written codes, oldest first
 
 	// offset is the least capture time minus write time over the
 	// reads: the phone's clock against serve's, plus the delay to
@@ -135,14 +140,41 @@ type liveStream struct {
 
 	// the current level
 	levelStart time.Time
-	shown      int            // symbols written in the window
+	shown      int            // codes written in the window
 	reads      int            // reads received
 	read       map[int64]bool // symbols written in the window and read
+	readParts  int            // the parts they carry
 	misses     map[string]int
 
-	best    float64 // the most new symbols a second of a level
+	best    float64 // the most new codes a second of a level
 	bestFPS float64
 	done    bool // steering settled on its limit
+}
+
+// writtenCode is a code as it went out: each symbol's parts follow those
+// of the one before, from the part first on.
+type writtenCode struct {
+	first int64
+	parts []int
+	at    time.Time
+}
+
+type writtenSymbol struct {
+	code  *writtenCode
+	parts int
+}
+
+// symbols yields the first part and the part count of each symbol.
+func (c *writtenCode) symbols() iter.Seq2[int64, int] {
+	return func(yield func(int64, int) bool) {
+		first := c.first
+		for _, parts := range c.parts {
+			if !yield(first, parts) {
+				return
+			}
+			first += int64(parts)
+		}
+	}
 }
 
 func (ls *liveStream) inWindow(t time.Time) bool {
@@ -158,7 +190,7 @@ func (d *decoderDiag) open(id int64, path string, st *jabstream.Stream, sender *
 		frameBytes: st.PartsPerFrame() * barcodestream.PartLen,
 		sender:     sender,
 		steered:    steered,
-		written:    make(map[int64]time.Time),
+		written:    make(map[int64]writtenSymbol),
 		levelStart: at,
 		read:       make(map[int64]bool),
 		misses:     make(map[string]int),
@@ -175,14 +207,15 @@ func (d *decoderDiag) open(id int64, path string, st *jabstream.Stream, sender *
 		FileID  string  `json:"file_id"`
 		Colors  int     `json:"colors"`
 		ECC     int     `json:"ecc"`
-		Version int     `json:"version"`
+		Version int     `json:"version,omitzero"`
+		Area    [2]int  `json:"area,omitzero"`
 		Module  int     `json:"module"`
 		FPS     float64 `json:"fps"`
 		Steered bool    `json:"steered"`
 		Parts   int     `json:"parts"`
 		First   uint64  `json:"first"`
 	}{at.UnixMilli(), `start`, id, path, fmt.Sprintf(`%08x`, ls.fileID),
-		used.Plan.Colors, used.Plan.ECC, used.Plan.Version, used.ModulePx,
+		used.Plan.Colors, used.Plan.ECC, used.Plan.Version, [2]int{used.Plan.Area.X, used.Plan.Area.Y}, used.ModulePx,
 		sender.FPS(), steered, st.PartsPerFrame(), sender.First})
 	if err == nil {
 		d.display(append(line, '\n'))
@@ -203,16 +236,21 @@ func (d *decoderDiag) close(ls *liveStream, at time.Time) {
 	d.display(fmt.Appendf(nil, `{"t":%d,"event":"end","stream":%d}`+"\n", at.UnixMilli(), ls.id))
 }
 
-// sent records a symbol that went out, and at the end of a level
-// reports it and steers.
-func (d *decoderDiag) sent(ls *liveStream, seq int64, at time.Time) {
+// sent records a code that went out, with the parts of each of its
+// symbols, and at the end of a level reports it and steers.
+func (d *decoderDiag) sent(ls *liveStream, seq int64, parts []int, at time.Time) {
 	d.mu.Lock()
 	if len(ls.order) == writtenKept {
-		delete(ls.written, ls.order[0])
+		for first := range ls.order[0].symbols() {
+			delete(ls.written, first)
+		}
 		ls.order = ls.order[1:]
 	}
-	ls.written[seq] = at
-	ls.order = append(ls.order, seq)
+	code := &writtenCode{seq, parts, at}
+	for first, n := range code.symbols() {
+		ls.written[first] = writtenSymbol{code, n}
+	}
+	ls.order = append(ls.order, code)
 	if ls.inWindow(at) {
 		ls.shown++
 	}
@@ -233,17 +271,19 @@ func (d *decoderDiag) sent(ls *liveStream, seq int64, at time.Time) {
 
 // endLevel reports the level that ends at at and starts the next. For
 // a steered stream it returns the next rate, or 0 to keep the rate:
-// the rate rises while the new symbols read a second rise, and settles
-// on the best one once they fall. Until a read arrives there is
-// nothing to judge, and the rate stays.
+// the rate rises while the new parts read a second rise, and settles on
+// the best one once they fall. Until a read arrives there is nothing to
+// judge, and the rate stays. New parts are counted in codes' worth, so a
+// docked code of which some symbols read counts as a fraction.
 func (ls *liveStream) endLevel(at time.Time) (report string, next float64) {
 	fps := ls.sender.FPS()
-	rate := float64(len(ls.read)) / steerWindow.Seconds()
+	fresh := float64(ls.readParts*barcodestream.PartLen) / float64(ls.frameBytes)
+	rate := fresh / steerWindow.Seconds()
 	kib := rate * float64(ls.frameBytes) / 1024
 	if ls.reads > 0 || len(ls.misses) > 0 {
 		var b strings.Builder
-		fmt.Fprintf(&b, `jab diag stream=%d fps=%g shown=%d reads=%d new=%d symbols/s=%.2f KiB/s=%.2f`,
-			ls.id, fps, ls.shown, ls.reads, len(ls.read), rate, kib)
+		fmt.Fprintf(&b, `jab diag stream=%d fps=%g shown=%d reads=%d new=%.4g symbols/s=%.2f KiB/s=%.2f`,
+			ls.id, fps, ls.shown, ls.reads, fresh, rate, kib)
 		if len(ls.misses) > 0 {
 			b.WriteString(` misses=`)
 			for i, outcome := range slices.Sorted(maps.Keys(ls.misses)) {
@@ -279,15 +319,15 @@ func (ls *liveStream) endLevel(at time.Time) (report string, next float64) {
 		}
 	}
 	ls.levelStart = at
-	ls.shown, ls.reads = 0, 0
+	ls.shown, ls.reads, ls.readParts = 0, 0, 0
 	clear(ls.read)
 	clear(ls.misses)
 	return report, next
 }
 
-// records matches a batch of decoder records to the symbols written.
-// A read belongs to the live stream of its file that wrote its seq
-// last.
+// records matches a batch of decoder records to the codes written. A
+// read belongs to the live stream of its file that wrote one of its
+// symbols last.
 func (d *decoderDiag) records(batch []decoderRecord) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -299,11 +339,17 @@ func (d *decoderDiag) records(batch []decoderRecord) {
 			continue
 		}
 		id, _ := strconv.ParseUint(r.FileID, 16, 32)
+		seqs := r.Seqs
+		if len(seqs) == 0 {
+			seqs = []int64{*r.Seq}
+		}
 		var ls *liveStream
-		var written time.Time
+		var code *writtenCode
 		for _, c := range d.streams[uint32(id)] {
-			if t, ok := c.written[*r.Seq]; ok && t.After(written) {
-				ls, written = c, t
+			for _, seq := range seqs {
+				if w, ok := c.written[seq]; ok && (code == nil || w.code.at.After(code.at)) {
+					ls, code = c, w.code
+				}
 			}
 		}
 		if ls == nil {
@@ -311,11 +357,17 @@ func (d *decoderDiag) records(batch []decoderRecord) {
 		}
 		d.lastRead = ls
 		ls.reads++
-		if ls.inWindow(written) {
-			ls.read[*r.Seq] = true
+		if ls.inWindow(code.at) {
+			whole := len(r.Seqs) == 0 && *r.Seq == code.first
+			for first, parts := range code.symbols() {
+				if (whole || slices.Contains(seqs, first)) && !ls.read[first] {
+					ls.read[first] = true
+					ls.readParts += parts
+				}
+			}
 		}
 		if r.CaptureMS != 0 {
-			offset := time.UnixMilli(r.CaptureMS).Sub(written)
+			offset := time.UnixMilli(r.CaptureMS).Sub(code.at)
 			if !ls.haveOffset || offset < ls.offset {
 				ls.offset, ls.haveOffset = offset, true
 			}
@@ -426,8 +478,9 @@ func parseDecoderRecords(data []byte) ([]byte, []decoderRecord, error) {
 		if r.FileID != `` && !validFileID(r.FileID) {
 			return nil, nil, fmt.Errorf(`record %d: file_id must be 8 lowercase hex digits`, n+1)
 		}
-		if r.Seq != nil && (*r.Seq < 0 || *r.Seq > math.MaxUint32) {
-			return nil, nil, fmt.Errorf(`record %d: seq must be 0 to %d`, n+1, uint32(math.MaxUint32))
+		outside := func(seq int64) bool { return seq < 0 || seq > math.MaxUint32 }
+		if r.Seq != nil && outside(*r.Seq) || slices.ContainsFunc(r.Seqs, outside) {
+			return nil, nil, fmt.Errorf(`record %d: seq and seqs must be 0 to %d`, n+1, uint32(math.MaxUint32))
 		}
 		lines = append(append(lines, line...), '\n')
 		batch = append(batch, r)

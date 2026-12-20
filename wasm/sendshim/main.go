@@ -2,9 +2,8 @@
 
 // Browser-side QR/JAB sender. The worker requests one frame at a time;
 // no frame cache or HTTP server is needed. A JAB stream changes its
-// colors and error correction without a new start: it goes on with the
-// parts after the last ones sent, so a receiver keeps its progress and
-// gets new parts.
+// symbol plan without a new start: it goes on with the parts after the
+// last ones sent, so a receiver keeps its progress and gets new parts.
 package main
 
 import (
@@ -53,6 +52,18 @@ func nextQR(s *qrstream.Stream) func() (image.Image, error) {
 	}
 }
 
+// plan reads the symbol plan out of the worker's message.
+func plan(settings js.Value) jabstream.Plan {
+	p := jabstream.Plan{Colors: settings.Get("colors").Int(), ECC: settings.Get("ecc").Int()}
+	if version := settings.Get("version"); version.Truthy() {
+		p.Version = version.Int()
+	}
+	if area := settings.Get("area"); area.Truthy() {
+		p.Area = image.Pt(area.Index(0).Int(), area.Index(1).Int())
+	}
+	return p
+}
+
 // prepare starts a worker's one stream.
 func prepare(_ js.Value, args []js.Value) any {
 	data := make([]byte, args[2].Get("byteLength").Int())
@@ -68,7 +79,7 @@ func prepare(_ js.Value, args []js.Value) any {
 		}
 		next = nextQR(s)
 	case "jab":
-		s, err := jabstream.Encode(args[1].String(), data, &jabstream.Options{Fountain: true, Redundancy: redundancy, ModulePx: 1, Plan: jabstream.Plan{Colors: args[3].Int(), ECC: args[4].Int()}})
+		s, err := jabstream.Encode(args[1].String(), data, &jabstream.Options{Fountain: true, Redundancy: redundancy, ModulePx: 1, Plan: plan(args[3])})
 		if err != nil {
 			return err.Error()
 		}
@@ -83,7 +94,7 @@ func change(_ js.Value, args []js.Value) any {
 	if jab == nil {
 		return "no JAB stream to change"
 	}
-	s, err := jab.WithPlan(jabstream.Plan{Colors: args[0].Int(), ECC: args[1].Int()})
+	s, err := jab.WithPlan(plan(args[0]))
 	if err != nil {
 		return err.Error()
 	}
