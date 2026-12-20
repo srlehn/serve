@@ -204,7 +204,7 @@
         <p id="settingsStatus" role="status"></p>
     </dialog>
     <dialog class="qr-dialog" aria-labelledby="senderTitle">
-        <header class="sender-header"><strong id="senderTitle">Send</strong><p class="qr-caption"></p><button type="button" id="senderFullscreen" hidden>Fullscreen</button><button class="close" type="button" id="closeSenderButton" title="Close sender" aria-label="Close sender" autofocus>&times;</button></header>
+        <header class="sender-header"><strong id="senderTitle">Send</strong><p class="qr-caption"></p><button type="button" id="senderFullscreen" title="Show only the code; a click on it or Escape brings this back">Fullscreen</button><button class="close" type="button" id="closeSenderButton" title="Close sender" aria-label="Close sender" autofocus>&times;</button></header>
         <div class="qr-stage">
             <img alt="Optical transfer stream" src="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==">
         </div>
@@ -761,28 +761,28 @@
     }
     const senderFullscreen = document.querySelector('#senderFullscreen');
     const senderStage = qrDialog.querySelector('.qr-stage');
-    const fullScreenRoot = document.documentElement;
     const senderTitle = document.querySelector('#senderTitle');
     document.querySelector('#closeSenderButton').addEventListener('click', closeSender);
-    qrDialog.addEventListener('cancel', e => { e.preventDefault(); closeSender(); });
-    senderFullscreen.hidden = !document.fullscreenEnabled || !fullScreenRoot.requestFullscreen;
-    senderFullscreen.addEventListener('click', async () => {
-        senderFullscreen.disabled = true;
+    // In fullscreen the code has the screen to itself. A browser that does
+    // not let pages go fullscreen, as on iPhones, fills its window with it.
+    const codeOnly = () => qrDialog.classList.contains('code-only');
+    async function setFullscreen(on) {
+        qrDialog.classList.toggle('code-only', on);
         try {
-            if (document.fullscreenElement === fullScreenRoot) await document.exitFullscreen();
-            else {
-                await fullScreenRoot.requestFullscreen();
-                if (!qrDialog.open) await document.exitFullscreen();
-                else senderOwnsFullscreen = true;
-            }
-        } catch { qrStatus.textContent = 'Fullscreen unavailable.'; qrStatus.hidden = false; }
-        finally { senderFullscreen.disabled = false; }
+            if (on) await document.documentElement.requestFullscreen();
+            // It may have been left while the browser was still entering.
+            if (!codeOnly() && document.fullscreenElement) await document.exitFullscreen();
+        } catch {}
+    }
+    senderFullscreen.addEventListener('click', () => setFullscreen(true));
+    senderStage.addEventListener('click', () => setFullscreen(!codeOnly()));
+    document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement) qrDialog.classList.remove('code-only'); });
+    qrDialog.addEventListener('cancel', e => {
+        e.preventDefault();
+        if (codeOnly()) setFullscreen(false);
+        else closeSender();
     });
-    document.addEventListener('fullscreenchange', () => {
-        senderFullscreen.textContent = document.fullscreenElement === fullScreenRoot ? 'Exit fullscreen' : 'Fullscreen';
-        if (!document.fullscreenElement) senderOwnsFullscreen = false;
-    });
-    let activeBarcodeLink, senderOwnsFullscreen = false;
+    let activeBarcodeLink;
     let qrPrepareTimer, qrPollTimer;
     /* a decoded stream frame gives the img a real intrinsic size; the
        blank gif swapped in on close is 1x1, so >1 means a frame shows */
@@ -1050,8 +1050,7 @@
         activeBarcodeLink = null;
         lastFit = '';
         stream.style.visibility = 'hidden';
-        if (senderOwnsFullscreen && document.fullscreenElement === fullScreenRoot) document.exitFullscreen().catch(() => {});
-        senderOwnsFullscreen = false;
+        setFullscreen(false);
         if (jabOptions) jabOptions.hidden = true;
         stream.src = blankFrame;
         qrDialog.close();
