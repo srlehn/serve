@@ -812,6 +812,9 @@ func (s *server) requestError(w http.ResponseWriter, req *http.Request, status i
 // tree.
 func (s *server) barcodeSource(w http.ResponseWriter, req *http.Request, prefix string) (payload.Source, bool) {
 	name := strings.TrimPrefix(req.URL.Path, prefix)
+	if name == `` {
+		name = `.` // the root folder
+	}
 	if !fs.ValidPath(name) {
 		http.NotFound(w, req)
 		return nil, false
@@ -1112,12 +1115,17 @@ func transferActions(backends []transferBackend, name, path string, directory bo
 		if !backend.SenderAvailable {
 			continue
 		}
+		target := backend.SenderPathPrefix + path
+		if path == `.` {
+			// a browser drops a final "/." from a link
+			target = backend.SenderPathPrefix
+		}
 		action := pageAction{
 			Name:           name,
 			ModulePx:       opticalModulePx,
 			BackendID:      backend.ID,
 			CSSClass:       backend.ActionClass,
-			Href:           (&url.URL{Path: backend.SenderPathPrefix + path}).EscapedPath(),
+			Href:           (&url.URL{Path: target}).EscapedPath(),
 			Title:          `transfer via ` + backend.ActionLabel,
 			AccessibleName: `transfer ` + name + ` via ` + backend.ActionLabel,
 			IconID:         backend.ActionIconID,

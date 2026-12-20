@@ -1143,8 +1143,8 @@ func TestTransferActionsRendered(t *testing.T) {
 		`class="row-actions"`,
 		`download title="Download file"`,
 		`href="#action-icon-download"`,
-		`href="/qr/."`,
-		`href="/jab/."`,
+		`href="/qr/"`,
+		`href="/jab/"`,
 		`aria-label="transfer this directory as a compressed archive via QR codes"`,
 		`aria-label="transfer this directory as a compressed archive via JAB Code"`,
 		// shared dialog handling
@@ -1508,10 +1508,32 @@ func TestJABSenderStreamsFileAndDirectory(t *testing.T) {
 	// the default plan is fixed: version 20 is a 97-module square at
 	// 8 px per module with a 2-module margin on each side
 	const wantSize = (97 + 2*2) * 8
-	for _, target := range []string{`/jab/payload.bin`, `/jab/tree`, `/jab/.`} {
+	for _, target := range []string{`/jab/payload.bin`, `/jab/tree`} {
 		config := barcodeStreamFirstFrame(t, srv.jab, target)
 		if config.Width != wantSize || config.Height != wantSize {
 			t.Fatalf("%s frame = %dx%d, want %dx%d", target, config.Width, config.Height, wantSize, wantSize)
+		}
+	}
+}
+
+// The page of the root folder sends it at the senders' own paths, which
+// is what a browser requests for a link to "/jab/." too.
+func TestRootFolderSends(t *testing.T) {
+	srv, dir := testServer(t)
+	if err := os.WriteFile(filepath.Join(dir, `f.txt`), []byte(`in archive`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	srv.page(rec, httptest.NewRequest(http.MethodGet, `/`, nil))
+	for _, want := range []string{`data-transport-id="qr" data-name="this directory" data-module-px="8" href="/qr/"`, `data-transport-id="jab" data-name="this directory"`, `href="/jab/"`} {
+		if !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("root page does not contain %q", want)
+		}
+	}
+	mux := srv.mux()
+	for _, target := range []string{`/qr/`, `/jab/`} {
+		if config := barcodeStreamFirstFrame(t, mux.ServeHTTP, target); config.Width == 0 {
+			t.Errorf("%s: empty frame", target)
 		}
 	}
 }
@@ -1541,7 +1563,7 @@ func TestJABSenderMethodAndPathFailures(t *testing.T) {
 		t.Fatalf("wrong-method response = %d Allow=%q", rec.Code, rec.Header().Get(`Allow`))
 	}
 
-	for _, target := range []string{`/jab/`, `/jab/missing`, `/jab/../escape`, `/jab/linked-dir`} {
+	for _, target := range []string{`/jab/missing`, `/jab/../escape`, `/jab/linked-dir`} {
 		rec := httptest.NewRecorder()
 		srv.jab(rec, httptest.NewRequest(http.MethodGet, target, nil))
 		if rec.Code != http.StatusNotFound {
