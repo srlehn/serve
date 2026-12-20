@@ -71,7 +71,9 @@ button:not(:disabled):hover { background: var(--hover); }
     padding: 0 12px;
     border-bottom: 1px solid var(--border);
 }
-.listing-head { background: var(--surface-bg); min-height: 40px; }
+.listing-head { position: sticky; top: env(safe-area-inset-top, 0px); background: var(--surface-bg); min-height: 40px; }
+/* A focused row scrolls clear of the pinned head. */
+:root:has(.listing-head) { scroll-padding-top: calc(env(safe-area-inset-top, 0px) + 48px); }
 .listing-head > button { justify-self: start; border-color: transparent; padding-left: 0; font-weight: 600; }
 .file-size { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap; }
 .listing-head > #sortSize { justify-self: end; padding-right: 0; }
