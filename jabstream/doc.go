@@ -8,11 +8,12 @@
 // big-endian checksum bytes, reducing the advertised per-frame
 // capacity by four. In a code of docked symbols only the first names
 // the stream, and the others' frames are shortened to their place in
-// it, their parts and the checksum. QR symbols leave residual per-frame integrity to
-// Reed-Solomon plus the stream fileID; JAB Code's soft-decision LDPC
-// correction of a camera-damaged color symbol can instead produce a
-// confidently wrong codeword, so a receiver must verify the envelope
-// before reading any header field or collecting a frame.
+// it, their parts and the checksum. QR symbols leave residual per-frame
+// integrity to Reed-Solomon plus the stream fileID; JAB Code's
+// soft-decision LDPC correction of a camera-damaged color symbol can
+// instead produce a confidently wrong codeword, so a receiver must
+// verify the envelope before reading any header field or collecting a
+// frame.
 //
 // The encode side depends only on the dependency-light
 // github.com/srlehn/jabcode/jabenc package. The receive side, the

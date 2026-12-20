@@ -214,7 +214,7 @@
                 {{if or .Offline (gt (len .JABColors) 2)}}<div><label for="jabColors">JAB Code colors</label>
                     <button id="jabColors" class="color-picker-trigger" type="button" value="8" aria-label="JAB Code colors: 8" aria-haspopup="dialog" aria-controls="jabColorPicker" aria-expanded="false">8</button></div>{{end}}
                 <div><label for="jabECC">ECC</label>
-                    <select id="jabECC"><option value="">default ({{.JABDefaultECC}})</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option></select></div>
+                    <select id="jabECC"><option value="">default</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option></select></div>
                 <div><label for="jabLayout">Layout</label>
                     <select id="jabLayout"><option value="filled">filled</option><option value="symbol">one symbol</option></select></div>
                 <div><label for="jabModule">Module size</label>
@@ -915,11 +915,14 @@
     // moment. Until the first frame the status line can take some of the
     // stage, which then says nothing about the window.
     let shownGeometry = '', relayoutJAB = () => {}, stageTimer;
-    function nameDefaultSize() {
-        if (jabModule) jabModule.options[0].textContent = 'default (' + defaultModulePx() + ' px)';
+    const defaultECC = {{.JABDefaultECC}};
+    function nameDefaults() {
+        if (!jabModule) return;
+        jabModule.options[0].textContent = 'default (' + defaultModulePx() + ' px)';
+        jabECC.options[0].textContent = 'default (' + defaultECC[jabColorCount()] + ')';
     }
     function takeGeometry() {
-        nameDefaultSize();
+        nameDefaults();
         const geometry = jabGeometry();
         shownGeometry = JSON.stringify(geometry);
         return geometry;
@@ -934,7 +937,7 @@
         return !!area && [modulesX, modulesY].some((modules, i) => modules - quietZone() + 4 <= Math.min(area[i], most));
     }
     function followStage() {
-        nameDefaultSize();
+        nameDefaults();
         clearTimeout(stageTimer);
         stageTimer = setTimeout(() => {
             if (!shownGeometry || !qrDialog.open) return;

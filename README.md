@@ -52,8 +52,8 @@ example `/jab/photo.jpg?colors=8&ecc=6`:
 
 - `colors` module colors, `4` or `8` (default `8`); builds with the tag
   `jabcode_non_iso_encode` add `16` to `256`
-- `ecc` error correction level, `1` to `10` (default `3`); a higher level
-  repairs more and carries less per symbol
+- `ecc` error correction level, `1` to `10` (default `3`, and `4` from 128
+  colors on); a higher level repairs more and carries less per symbol
 - `version` symbol size, `1` to `32` (default `20`); a lower version has fewer
   modules, which are larger at the same size on screen
 - `area` a width and height in modules, such as `239x135`, for one code that

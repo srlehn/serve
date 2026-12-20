@@ -35,7 +35,7 @@ type pageData struct {
 	Scanner                 webui.ScannerBackend
 	Scanners                []webui.ScannerBackend
 	JABColors               []int
-	JABDefaultECC           int
+	JABDefaultECC           map[int]int
 	HTTPSURL, FrameStoreURL string
 	DecoderDiag             bool
 }

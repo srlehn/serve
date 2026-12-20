@@ -1243,7 +1243,7 @@ type pageData struct {
 	Files          []pageEntry
 	Backends       []transferBackend
 	JABColors      []int
-	JABDefaultECC  int
+	JABDefaultECC  map[int]int // by color count
 	ArchiveURL     string
 	DirActions     []pageAction
 	UploadURL      string

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image"
 	"iter"
+	"maps"
 	"math"
 	"slices"
 	"sort"
@@ -27,9 +28,9 @@ type Plan struct {
 	// everything past 8 as experimental.
 	Colors  int
 	Version int // square side version 1..32; default 20
-	// ECC is the error correction level 1..10; the default is the
-	// encoder's. A higher level repairs more wrong modules and leaves
-	// fewer bytes per frame.
+	// ECC is the error correction level 1..10; the default depends on
+	// the color count, see DefaultECC. A higher level repairs more
+	// wrong modules and leaves fewer bytes per frame.
 	ECC int
 	// Area, if not zero, is a rectangle in modules, without the quiet
 	// zone, that one code of a primary and docked secondary symbols
@@ -64,18 +65,21 @@ var supportedColors = sync.OnceValue(func() []int {
 	return out
 })
 
-// DefaultECC returns the error correction level the encoder picks for
-// a Plan that sets none, so that a user interface can name it.
-func DefaultECC() int {
-	return defaultECC()
+// DefaultECC returns the error correction level that a Plan which sets
+// none gets, by color count for each of SupportedColors, so that a user
+// interface can name it.
+func DefaultECC() map[int]int {
+	return maps.Clone(defaultECC())
 }
 
-var defaultECC = sync.OnceValue(func() int {
-	plan, err := Plan{}.withDefaults().opaquePlan(1)
-	if err != nil {
-		return 0
+var defaultECC = sync.OnceValue(func() map[int]int {
+	out := make(map[int]int)
+	for _, colors := range supportedColors() {
+		if plan, err := (Plan{Colors: colors}).withDefaults().opaquePlan(1); err == nil {
+			out[colors] = plan.ECCLevel()
+		}
 	}
-	return plan.ECCLevel()
+	return out
 })
 
 // The zero value selects the measured default: 8 colors at version
@@ -90,6 +94,11 @@ func (p Plan) withDefaults() Plan {
 	}
 	if p.Version == 0 && p.Area == (image.Point{}) {
 		p.Version = 20
+	}
+	// Their colors lie closer together, so more modules are misread than
+	// the encoder's default level repairs.
+	if p.ECC == 0 && p.Colors >= 128 {
+		p.ECC = 4
 	}
 	return p
 }

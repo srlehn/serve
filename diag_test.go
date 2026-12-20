@@ -334,7 +334,11 @@ func TestDiagnosticsCountDockedSymbols(t *testing.T) {
 }
 
 func TestPageNamesTheDefaults(t *testing.T) {
-	ecc := fmt.Sprintf(`<option value="">default (%d)</option>`, jabstream.DefaultECC())
+	levels, err := json.Marshal(jabstream.DefaultECC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ecc := `const defaultECC = ` + string(levels) + `;`
 	for _, tt := range []struct {
 		srv  *server
 		want []string
