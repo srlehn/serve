@@ -1,11 +1,15 @@
 //go:build js && wasm
 
 // Browser-side QR/JAB sender. The worker requests one frame at a time;
-// no frame cache or HTTP server is needed.
+// no frame cache or HTTP server is needed. A JAB stream changes its
+// colors and error correction without a new start: it goes on with the
+// parts after the last ones sent, so a receiver keeps its progress and
+// gets new parts.
 package main
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"image"
 	"image/png"
@@ -17,16 +21,40 @@ import (
 	"github.com/srlehn/serve/qrstream"
 )
 
-var frames iter.Seq2[image.Image, error]
-var next func() (image.Image, error, bool)
-var stop func()
+// next draws the next frame of the stream being sent.
+var next func() (image.Image, error)
 
-func prepare(_ js.Value, args []js.Value) any {
-	if stop != nil {
-		stop()
-		stop = nil
+// the JAB stream being sent, nil for QR, and its next part
+var jab *jabstream.Stream
+var part uint64
+
+func nextJAB() (image.Image, error) {
+	for first, sealed := range jab.FrameBytesFrom(part) {
+		part = first + uint64(jab.PartsPerFrame())
+		return jab.Render(sealed)
 	}
-	frames = nil
+	return nil, errors.New("empty stream")
+}
+
+// nextQR goes round the stream's loop.
+func nextQR(s *qrstream.Stream) func() (image.Image, error) {
+	pull, _ := iter.Pull2(func(yield func(image.Image, error) bool) {
+		for {
+			for im, err := range s.Frames() {
+				if !yield(im, err) {
+					return
+				}
+			}
+		}
+	})
+	return func() (image.Image, error) {
+		im, err, _ := pull()
+		return im, err
+	}
+}
+
+// prepare starts a worker's one stream.
+func prepare(_ js.Value, args []js.Value) any {
 	data := make([]byte, args[2].Get("byteLength").Int())
 	js.CopyBytesToGo(data, args[2])
 	// Like the HTTP sender, send all 2^32 part indices before one
@@ -38,35 +66,38 @@ func prepare(_ js.Value, args []js.Value) any {
 		if err != nil {
 			return err.Error()
 		}
-		frames = s.Frames()
+		next = nextQR(s)
 	case "jab":
 		s, err := jabstream.Encode(args[1].String(), data, &jabstream.Options{Fountain: true, Redundancy: redundancy, ModulePx: 1, Plan: jabstream.Plan{Colors: args[3].Int(), ECC: args[4].Int()}})
 		if err != nil {
 			return err.Error()
 		}
-		frames = s.Frames()
+		jab, next = s, nextJAB
 	default:
 		return "unknown barcode type"
 	}
-	next, stop = iter.Pull2(frames)
+	return nil
+}
+
+func change(_ js.Value, args []js.Value) any {
+	if jab == nil {
+		return "no JAB stream to change"
+	}
+	s, err := jab.WithPlan(jabstream.Plan{Colors: args[0].Int(), ECC: args[1].Int()})
+	if err != nil {
+		return err.Error()
+	}
+	jab = s
 	return nil
 }
 
 func frame(_ js.Value, _ []js.Value) any {
-	if frames == nil {
+	if next == nil {
 		return "sender not prepared"
 	}
-	im, err, ok := next()
-	if !ok {
-		stop()
-		next, stop = iter.Pull2(frames)
-		im, err, ok = next()
-	}
+	im, err := next()
 	if err != nil {
 		return err.Error()
-	}
-	if !ok {
-		return "empty stream"
 	}
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, im); err != nil {
@@ -79,6 +110,7 @@ func frame(_ js.Value, _ []js.Value) any {
 
 func main() {
 	js.Global().Set("servePrepare", js.FuncOf(prepare))
+	js.Global().Set("serveChange", js.FuncOf(change))
 	js.Global().Set("serveFrame", js.FuncOf(frame))
 	select {}
 }

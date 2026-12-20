@@ -19,7 +19,7 @@ function offlineWorker(id) {
 // shared with the HTTP page. Only the frame source differs.
 const localFile = document.querySelector('#localFile');
 const sendButtons = [...document.querySelectorAll('.offline-send')];
-let sender, senderTimer, frameURL, pendingFrameURL, activeFile, sendGeneration = 0;
+let sender, senderTimer, frameURL, pendingFrameURL, sendGeneration = 0;
 function updateSendButtons() {
     for (const button of sendButtons) button.disabled = !localFile.files.length;
 }
@@ -34,7 +34,6 @@ function stopOfflineSender() {
     if (frameURL) URL.revokeObjectURL(frameURL);
     if (pendingFrameURL) URL.revokeObjectURL(pendingFrameURL);
     frameURL = pendingFrameURL = null;
-    activeFile = null;
 }
 
 function resetOfflineFrame() {
@@ -46,13 +45,16 @@ function resetOfflineFrame() {
     lastFit = '';
 }
 
+function jabSettings() {
+    return {colors: developerMode ? Number(jabColors.value) : 8, ecc: developerMode ? Number(jabECC.value) : 0};
+}
+
 async function startOfflineSender(file, button) {
     stopOfflineSender();
     stopQrPreparing();
     resetOfflineFrame();
     const generation = sendGeneration;
     const backend = button.dataset.transportId;
-    activeFile = file;
     activeBarcodeLink = button;
     caption.textContent = file.name;
     senderTitle.textContent = backend === 'jab' ? 'Send JAB Code' : 'Send QR';
@@ -115,16 +117,14 @@ async function startOfflineSender(file, button) {
                 }, 1000 / rate);
             } catch (err) { fail(err.message); }
         };
-        worker.postMessage({type: 'prepare', backend, name: file.name, buffer,
-            colors: developerMode ? Number(jabColors.value) : 8,
-            ecc: developerMode ? Number(jabECC.value) : 0}, [buffer]);
+        worker.postMessage({type: 'prepare', backend, name: file.name, buffer, ...jabSettings()}, [buffer]);
     } catch (err) { fail(err.message); }
 }
 for (const button of sendButtons) button.addEventListener('click', () => {
     if (localFile.files.length) startOfflineSender(localFile.files[0], button);
 });
+// The next frame the worker draws has the new settings and goes on where
+// the last one stopped.
 for (const control of [jabColors, jabECC]) control.addEventListener('change', () => {
-    if (qrDialog.open && activeFile && activeBarcodeLink.dataset.transportId === 'jab') {
-        startOfflineSender(activeFile, activeBarcodeLink);
-    }
+    if (sender && activeBarcodeLink.dataset.transportId === 'jab') sender.postMessage({type: 'change', ...jabSettings()});
 });

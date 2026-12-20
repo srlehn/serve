@@ -11,6 +11,9 @@ onmessage = async e => {
             const err = servePrepare(e.data.backend, e.data.name, new Uint8Array(e.data.buffer), e.data.colors, e.data.ecc);
             if (err) throw new Error(err);
             postMessage({ready: true});
+        } else if (e.data.type === 'change') {
+            const err = serveChange(e.data.colors, e.data.ecc);
+            if (err) throw new Error(err);
         } else {
             const frame = serveFrame();
             if (typeof frame === 'string') throw new Error(frame);
