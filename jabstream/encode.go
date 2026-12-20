@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"image"
 	"iter"
-	"maps"
 	"math"
 	"slices"
 	"sort"
@@ -65,22 +64,24 @@ var supportedColors = sync.OnceValue(func() []int {
 	return out
 })
 
-// DefaultECC returns the error correction level that a Plan which sets
-// none gets, by color count for each of SupportedColors, so that a user
-// interface can name it.
+// DefaultECC returns the error correction level of a stream whose Plan
+// sets none, by color count for each of SupportedColors, so that a user
+// interface can name it. The levels are the stream's own and follow no
+// default of ISO/IEC 23634, BSI TR-03137 or the encoder.
 func DefaultECC() map[int]int {
-	return maps.Clone(defaultECC())
-}
-
-var defaultECC = sync.OnceValue(func() map[int]int {
 	out := make(map[int]int)
 	for _, colors := range supportedColors() {
-		if plan, err := (Plan{Colors: colors}).withDefaults().opaquePlan(1); err == nil {
-			out[colors] = plan.ECCLevel()
-		}
+		out[colors] = streamECC(colors)
 	}
 	return out
-})
+}
+
+func streamECC(colors int) int {
+	if colors >= 128 {
+		return 4
+	}
+	return 3
+}
 
 // The zero value selects the measured default: 8 colors at version
 // 20x20 carry 1890 raw bytes per symbol in a 97-module square, which
@@ -95,10 +96,8 @@ func (p Plan) withDefaults() Plan {
 	if p.Version == 0 && p.Area == (image.Point{}) {
 		p.Version = 20
 	}
-	// Their colors lie closer together, so more modules are misread than
-	// the encoder's default level repairs.
-	if p.ECC == 0 && p.Colors >= 128 {
-		p.ECC = 4
+	if p.ECC == 0 {
+		p.ECC = streamECC(p.Colors)
 	}
 	return p
 }
@@ -130,11 +129,12 @@ func (p Plan) opaquePlan(modulePx int) (*jabenc.OpaquePlan, error) {
 }
 
 // Capacity returns the payload bytes per frame a plan of one symbol can
-// carry after the four envelope checksum bytes, or 0 for an invalid
-// plan. With docked symbols, each takes a header and a checksum of its
-// own from it; Stream.PartsPerFrame counts what is left.
+// carry after the four envelope checksum bytes, with the defaults of
+// what it leaves unset, or 0 for an invalid plan. With docked symbols,
+// each takes a header and a checksum of its own from it;
+// Stream.PartsPerFrame counts what is left.
 func Capacity(plan Plan) int {
-	p, err := plan.opaquePlan(1)
+	p, err := plan.withDefaults().opaquePlan(1)
 	if err != nil {
 		return 0
 	}

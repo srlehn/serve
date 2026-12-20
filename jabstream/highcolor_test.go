@@ -51,12 +51,13 @@ func TestHighColorSupported(t *testing.T) {
 		plan Plan
 		want int
 	}{
-		// measured per mode at version 20, minus 4 envelope bytes
+		// per mode at version 20 and the stream's default ECC, minus 4
+		// envelope bytes
 		{Plan{Colors: 16, Version: 20}, 2511},
 		{Plan{Colors: 32, Version: 20}, 3131},
 		{Plan{Colors: 64, Version: 20}, 3733},
-		{Plan{Colors: 128, Version: 20}, 4356},
-		{Plan{Colors: 256, Version: 20}, 4981},
+		{Plan{Colors: 128, Version: 20}, 3920},
+		{Plan{Colors: 256, Version: 20}, 4482},
 		{Plan{Colors: 32, Version: 8}, 763},
 	} {
 		if got := Capacity(tt.plan); got != tt.want {

@@ -24,7 +24,7 @@ func TestCapacity(t *testing.T) {
 		{Plan{Colors: 4, Version: 20}, 1254},
 		{Plan{Colors: 8, Version: 8}, 466},
 		{Plan{Colors: 4, Version: 1}, 39},
-		{Plan{}, 0},                       // no defaults outside Encode
+		{Plan{}, 1886},                    // the defaults, as in Encode
 		{Plan{Colors: 3, Version: 20}, 0}, // not a supported color count in any build
 		{Plan{Colors: 5, Version: 20}, 0},
 		{Plan{Colors: 8, Version: 33}, 0},
