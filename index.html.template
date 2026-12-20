@@ -1020,16 +1020,21 @@
         const target = new URL('/diag/rate', location.href);
         target.searchParams.set('path', new URL(link.href, location.href).pathname);
         const update = async () => {
-            if (!qrDialog.open || activeBarcodeLink !== link) { clearInterval(autoRateTimer); return; }
+            if (!qrDialog.open || activeBarcodeLink !== link) { clearInterval(timer); return; }
             try {
                 const response = await fetch(target, {cache: 'no-store'});
                 if (!response.ok) return;
                 const {fps} = await response.json();
                 autoRate = Number(fps.toFixed(1));
                 jabFPS.placeholder = 'auto (' + autoRate + ')';
-            } catch {}
+            } catch {
+                // The server is gone, and the stream with it. One started
+                // again has a new certificate, which the browser refuses.
+                clearInterval(timer);
+                if (timer === autoRateTimer) jabFPS.placeholder = 'auto';
+            }
         };
-        autoRateTimer = setInterval(update, 1000);
+        const timer = autoRateTimer = setInterval(update, 1000);
         update();
     }
     {{end}}
