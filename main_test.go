@@ -1608,6 +1608,7 @@ func TestJABSenderRejectsBadSettings(t *testing.T) {
 		`area=239`, `area=239x`, `area=x135`, `area=0x135`, `area=-239x135`, `area=239x135x2`, `area=1e2x100`,
 		`area=20x135`, `area=400x400`, `area=65535x65535&module=16`, `area=99999999999x21`,
 		`area=239x135&version=4`,
+		`quiet=2`, `quiet=no`, `quiet=-1`,
 	} {
 		rec := httptest.NewRecorder()
 		srv.jab(rec, httptest.NewRequest(http.MethodGet, `/jab/f.bin?`+query, nil))
@@ -1629,7 +1630,7 @@ func TestJABSenderSettings(t *testing.T) {
 	}
 	for _, tt := range []struct {
 		query    string
-		size     int // side in pixels, 2 margin modules per side included
+		size     int // side in pixels, with the quiet zone's 2 modules per side
 		settings string
 	}{
 		{``, (97 + 4) * 8, `colors=8 ecc=3 version=20 module=8 fps=5`},
@@ -1637,6 +1638,8 @@ func TestJABSenderSettings(t *testing.T) {
 		{`?ecc=10`, (97 + 4) * 8, `colors=8 ecc=10 version=20 module=8 fps=5`},
 		{`?version=8`, (49 + 4) * 8, `colors=8 ecc=3 version=8 module=8 fps=5`},
 		{`?module=3`, (97 + 4) * 3, `colors=8 ecc=3 version=20 module=3 fps=5`},
+		{`?quiet=1`, (97 + 4) * 8, `colors=8 ecc=3 version=20 module=8 fps=5`},
+		{`?quiet=0`, 97 * 8, `colors=8 ecc=3 version=20 quiet=0 module=8 fps=5`},
 		{`?fps=0.5`, (97 + 4) * 8, `colors=8 ecc=3 version=20 module=8 fps=0.5`},
 		{`?colors=4&ecc=6&version=12&module=16&fps=10`, (65 + 4) * 16, `colors=4 ecc=6 version=12 module=16 fps=10`},
 	} {

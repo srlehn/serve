@@ -190,6 +190,49 @@ func TestRenderedGeometryIsStable(t *testing.T) {
 	}
 }
 
+func TestNoQuietZone(t *testing.T) {
+	data := make([]byte, 1200)
+	rand.NewChaCha8([32]byte{3}).Read(data)
+	framed, err := Encode(`f.bin`, data, &Options{Plan: smallPlan, ModulePx: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan := smallPlan
+	plan.NoQuietZone = true
+	bare, err := framed.WithPlan(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// the symbol alone, with the same content
+	const margin = 2 * 2
+	want := framed.ImageDimensions().Sub(image.Pt(2*margin, 2*margin))
+	if got := bare.ImageDimensions(); got != want {
+		t.Fatalf("ImageDimensions = %v, want %v", got, want)
+	}
+	for _, sealed := range bare.FrameBytesFrom(0) {
+		got, err := bare.Render(sealed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		whole, err := framed.Render(sealed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if size := got.Bounds().Size(); size != want {
+			t.Fatalf("frame size = %v, want %v", size, want)
+		}
+		for y := range want.Y {
+			for x := range want.X {
+				r, g, b, _ := got.At(x, y).RGBA()
+				if wr, wg, wb, _ := whole.At(x+margin, y+margin).RGBA(); r != wr || g != wg || b != wb {
+					t.Fatalf("pixel %d,%d differs from the code with a quiet zone", x, y)
+				}
+			}
+		}
+		return
+	}
+}
+
 func TestRenderingHonorsCancellation(t *testing.T) {
 	st, err := Encode(`f.bin`, bytes.Repeat([]byte{0x77}, 4096), &Options{Plan: smallPlan})
 	if err != nil {

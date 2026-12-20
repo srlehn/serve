@@ -59,6 +59,8 @@ example `/jab/photo.jpg?colors=8&ecc=6`:
 - `area` a width and height in modules, such as `239x135`, for one code that
   fills them with a primary symbol and up to eight docked ones, in place of
   `version`; a receiver that misses some of the symbols keeps the others
+- `quiet` `0` leaves out the white quiet zone around the code, which JAB Code
+  does not require (default `1`)
 - `module` pixels per module, `1` to `16` (default `8`)
 - `fps` symbols per second, `0.1` to `60` (default `5`); symbols are rendered
   on several CPU cores, and a rate beyond what the cores keep up with sends

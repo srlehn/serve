@@ -47,7 +47,7 @@ function resetOfflineFrame() {
 }
 
 function jabSettings() {
-    return {colors: jabColorCount(), ecc: developerMode ? Number(jabECC.value) : 0, ...takeGeometry()};
+    return {colors: jabColorCount(), ecc: developerMode ? Number(jabECC.value) : 0, noQuietZone: !quietZone(), ...takeGeometry()};
 }
 
 async function startOfflineSender(file, button) {
@@ -132,4 +132,4 @@ relayoutJAB = () => {
     if (sender) sender.postMessage({type: 'change', ...jabSettings()});
     else if (localFile.files.length) startOfflineSender(localFile.files[0], activeBarcodeLink);
 };
-for (const control of [jabColors, jabECC, jabLayout, jabModule]) control.addEventListener('change', () => relayoutJAB());
+for (const control of [jabColors, jabECC, jabLayout, jabModule, jabQuiet]) control.addEventListener('change', () => relayoutJAB());

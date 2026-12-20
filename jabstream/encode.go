@@ -36,6 +36,9 @@ type Plan struct {
 	// frame of its own, so a receiver can use those it reads when it
 	// misses others.
 	Area image.Point
+	// NoQuietZone leaves out the white margin around the code, which
+	// JAB Code does not require, whatever Options.MarginModules says.
+	NoQuietZone bool
 }
 
 // SupportedColors lists the color modes this build accepts, in

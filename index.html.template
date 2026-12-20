@@ -219,6 +219,8 @@
                 <select id="jabLayout"><option value="filled">filled</option><option value="symbol">one symbol</option></select>
                 <label for="jabModule">Module size</label>
                 <select id="jabModule"><option value="">default</option><option value="5">5 px</option><option value="6">6 px</option><option value="8">8 px</option><option value="10">10 px</option><option value="12">12 px</option><option value="16">16 px</option><option value="20">20 px</option></select>
+                <label for="jabQuiet">Quiet zone</label>
+                <input id="jabQuiet" type="checkbox" title="A white margin around the code" checked>
                 <label for="jabFPS">Symbols/s</label>
                 <input id="jabFPS" type="number" min="1" max="60" step="1" placeholder="{{if .DecoderDiag}}auto{{else}}5{{end}}" inputmode="decimal">
             </div>{{end}}
@@ -603,6 +605,7 @@
     const jabECC = qrDialog.querySelector('#jabECC');
     const jabLayout = qrDialog.querySelector('#jabLayout');
     const jabModule = qrDialog.querySelector('#jabModule');
+    const jabQuiet = qrDialog.querySelector('#jabQuiet');
     // An empty or out-of-range entry keeps the sender's default rate. The
     // field steps by whole numbers, but a typed rate down to the sender's
     // 0.1 counts too, so its step and min validity are not consulted.
@@ -839,7 +842,12 @@
     // smaller modules would be harder to read. The defaults are rough and
     // meant to be tuned.
     const defaultModuleSizes = {4: 8, 8: 8, 16: 8, 32: 10, 64: 9, 128: 11, 256: 12};
-    const quietZone = 4, smallestSymbol = 21;
+    const smallestSymbol = 21;
+    // quietZone returns the modules the white margin takes of each side of
+    // the stage, half of them at each edge.
+    function quietZone() {
+        return developerMode && !jabQuiet.checked ? 0 : 4;
+    }
     function jabColorCount() {
         return developerMode && jabColors ? Number(jabColors.value) : 8;
     }
@@ -856,7 +864,7 @@
         return Math.min(px, largestModulePx());
     }
     function largestModulePx() {
-        return Math.max(1, Math.floor(Math.min(...stagePixels()) / (smallestSymbol + quietZone)));
+        return Math.max(1, Math.floor(Math.min(...stagePixels()) / (smallestSymbol + quietZone())));
     }
     function jabModulePx() {
         return Math.min(Number(jabModule.value) || defaultModulePx(), largestModulePx());
@@ -899,7 +907,7 @@
     // jabGeometry returns the area in modules that docked symbols fill,
     // or the version of a single symbol, or neither where no symbol fits.
     function jabGeometry() {
-        const modules = stagePixels().map(side => Math.floor(side / jabModulePx()) - quietZone);
+        const modules = stagePixels().map(side => Math.floor(side / jabModulePx()) - quietZone());
         if (developerMode && jabLayout.value === 'symbol') {
             return {version: Math.max(1, Math.min(32, Math.floor((Math.min(...modules) - 17) / 4)))};
         }
@@ -948,6 +956,7 @@
         if (developerMode) {
             if (jabColors) target.searchParams.set('colors', jabColors.value);
             if (jabECC.value) target.searchParams.set('ecc', jabECC.value);
+            if (!quietZone()) target.searchParams.set('quiet', '0');
             if (jabRate()) target.searchParams.set('fps', String(jabRate()));
         }
         const {area, version} = takeGeometry();
@@ -990,7 +999,7 @@
         qrPollTimer = setInterval(frameReady, 120);
     }
     if (jabColors) jabColors.addEventListener('change', restartJABStream);
-    for (const control of [jabECC, jabLayout, jabModule]) if (control) control.addEventListener('change', restartJABStream);
+    for (const control of [jabECC, jabLayout, jabModule, jabQuiet]) if (control) control.addEventListener('change', restartJABStream);
     relayoutJAB = restartJABStream;
     let rateTimer;
     if (jabFPS) jabFPS.addEventListener('change', () => {

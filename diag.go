@@ -209,13 +209,14 @@ func (d *decoderDiag) open(id int64, path string, st *jabstream.Stream, sender *
 		ECC     int     `json:"ecc"`
 		Version int     `json:"version,omitzero"`
 		Area    [2]int  `json:"area,omitzero"`
+		Quiet   bool    `json:"quiet"`
 		Module  int     `json:"module"`
 		FPS     float64 `json:"fps"`
 		Steered bool    `json:"steered"`
 		Parts   int     `json:"parts"`
 		First   uint64  `json:"first"`
 	}{at.UnixMilli(), `start`, id, path, fmt.Sprintf(`%08x`, ls.fileID),
-		used.Plan.Colors, used.Plan.ECC, used.Plan.Version, [2]int{used.Plan.Area.X, used.Plan.Area.Y}, used.ModulePx,
+		used.Plan.Colors, used.Plan.ECC, used.Plan.Version, [2]int{used.Plan.Area.X, used.Plan.Area.Y}, !used.Plan.NoQuietZone, used.ModulePx,
 		sender.FPS(), steered, st.PartsPerFrame(), sender.First})
 	if err == nil {
 		d.display(append(line, '\n'))

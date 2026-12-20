@@ -950,6 +950,13 @@ func jabOptions(query url.Values) (*jabstream.Options, error) {
 		}
 		options.Plan.Area = area
 	}
+	switch query.Get(`quiet`) {
+	case ``, `1`:
+	case `0`:
+		options.Plan.NoQuietZone = true
+	default:
+		return nil, errors.New(`quiet must be 1 for a quiet zone around the code or 0 for none`)
+	}
 	if value := query.Get(`fps`); value != `` {
 		fps, err := strconv.ParseFloat(value, 64)
 		// the accepted range is tested, not the rejected one, so that
@@ -1052,6 +1059,9 @@ func (s *server) jab(w http.ResponseWriter, req *http.Request) {
 	geometry := fmt.Sprintf(`version=%d`, used.Plan.Version)
 	if area := used.Plan.Area; area != (image.Point{}) {
 		geometry = fmt.Sprintf(`area=%dx%d`, area.X, area.Y)
+	}
+	if used.Plan.NoQuietZone {
+		geometry += ` quiet=0`
 	}
 	stream := fmt.Sprintf("stream=%d first=%d path=%q file_id=%08x colors=%d ecc=%d %s module=%d fps=%g",
 		id, sender.First, req.URL.Path, st.FileID(), used.Plan.Colors, used.Plan.ECC, geometry, used.ModulePx, used.FPS)
