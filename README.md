@@ -13,6 +13,10 @@ go run github.com/srlehn/serve@latest
 
 Listens on `:8000` (HTTP) and `:8443` (HTTPS, self-signed).
 
+From a checkout, `make build` builds the `serve` binary and `make run` starts
+the server. Both enable high-color JAB encoding and decoding, as do
+`make test` and `make static-html`.
+
 Flags:
 
 - `-upload-limit` maximum upload size, e.g. `500MB`, `2GiB` (`0` = unlimited)
@@ -32,8 +36,8 @@ per browser origin.
 
 `make static-html` builds `serve.html`. Open it directly in a modern browser
 (`file://`); no server, extraction or network connection is needed. It
-supports sending local files and receiving QR/JAB Code streams (ISO 4/8
-colors). Camera reception requires a browser that grants camera access to
+supports sending local files and receiving QR/JAB Code streams with 4 to 256
+JAB colors. Camera reception requires a browser that grants camera access to
 local HTML files. HTTP file browsing, uploads, directory archives and frame
 storage are not part of this offline mode.
 

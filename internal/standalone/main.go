@@ -150,7 +150,7 @@ func build() error {
 		return err
 	}
 	scanners := []webui.ScannerBackend{webui.QRScannerBackend(false), webui.JABScannerBackend(false)}
-	data := pageData{Offline: true, OfflineCSS: template.CSS(string(css) + "\n" + string(extra)), OfflineJS: template.JS(script), OfflineAssets: template.JS(encoded), Scanner: scanners[0], Scanners: scanners, JABColors: []int{4, 8}, JABDefaultECC: jabstream.DefaultECC()}
+	data := pageData{Offline: true, OfflineCSS: template.CSS(string(css) + "\n" + string(extra)), OfflineJS: template.JS(script), OfflineAssets: template.JS(encoded), Scanner: scanners[0], Scanners: scanners, JABColors: jabstream.SupportedColors(), JABDefaultECC: jabstream.DefaultECC()}
 	// Render completely before replacing the output. A failed build never
 	// leaves a partially written HTML file.
 	var html bytes.Buffer
