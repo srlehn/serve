@@ -204,6 +204,7 @@
         <p id="settingsStatus" role="status"></p>
     </dialog>
     <dialog class="qr-dialog" aria-labelledby="senderTitle">
+        {{if not .Offline}}{{with .DirectSender}}<a id="directSender" data-name="{{.Name}}" data-transport-id="{{.BackendID}}" data-module-px="{{.ModulePx}}" hidden></a>{{end}}{{end}}
         <header class="sender-header"><strong id="senderTitle">Send</strong><p class="qr-caption"></p><button type="button" id="senderFullscreen" title="Show only the code; a click on it or Escape brings this back">Fullscreen</button><button class="close" type="button" id="closeSenderButton" title="Close sender" aria-label="Close sender" autofocus>&times;</button></header>
         <div class="qr-stage">
             <img alt="Optical transfer stream" src="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==">
@@ -211,7 +212,7 @@
         <div class="qr-caption-row">
             <p class="qr-status" role="status" aria-live="polite" hidden></p>
             {{if .JABColors}}<div class="qr-options" id="jabOptions" hidden>
-                {{if or .Offline (gt (len .JABColors) 2)}}<div><label for="jabColors">JAB Code colors</label>
+                {{if or .Offline .DirectSender (gt (len .JABColors) 2)}}<div><label for="jabColors">JAB Code colors</label>
                     <select id="jabColors">{{range .JABColors}}<option{{if eq . 8}} selected{{end}}>{{.}}</option>{{end}}</select></div>{{end}}
                 <div><label for="jabECC">ECC</label>
                     <select id="jabECC"><option value="">default</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option></select></div>
@@ -595,6 +596,9 @@
     const blankFrame = stream.getAttribute('src');
     const caption = qrDialog.querySelector('.qr-caption');
     const qrStatus = qrDialog.querySelector('.qr-status');
+    const directSender = qrDialog.querySelector('#directSender');
+    const directQuery = directSender ? new URLSearchParams(location.search) : null;
+    const senderOptions = () => developerMode || !!directSender;
     const jabOptions = qrDialog.querySelector('#jabOptions');
     const jabColors = qrDialog.querySelector('#jabColors');
     const jabFPS = qrDialog.querySelector('#jabFPS');
@@ -828,7 +832,8 @@
         const inputScale = Number(activeBarcodeLink.dataset.modulePx);
         const modulesX = stream.naturalWidth / inputScale;
         const modulesY = stream.naturalHeight / inputScale;
-        const limit = jabShown() && !jabStill(modulesX, modulesY) ? jabModulePx() : Infinity;
+        const fixedScale = directSender && jabShown() && jabModule.value ? inputScale : 0;
+        const limit = fixedScale || (jabShown() && !jabStill(modulesX, modulesY) ? jabModulePx() : Infinity);
         const key = [rect.x, rect.y, rect.width, rect.height, dpr, modulesX, modulesY, limit].join('/');
         if (key === lastFit) return true;
         if (!Number.isInteger(modulesX) || !Number.isInteger(modulesY)) {
@@ -842,10 +847,10 @@
         const width = Math.floor(rect.right * dpr) - left;
         const height = Math.floor(rect.bottom * dpr) - top;
         const scale = Math.floor(Math.min(width / modulesX, height / modulesY, limit));
-        if (scale < 1) {
+        if (scale < 1 || (fixedScale && scale < fixedScale)) {
             lastFit = '';
             stream.style.visibility = 'hidden';
-            qrStatus.textContent = 'Window too small to display the code.';
+            qrStatus.textContent = fixedScale ? 'The code does not fit at this module size. Try fullscreen.' : 'Window too small to display the code.';
             qrStatus.hidden = false;
             return false;
         }
@@ -872,10 +877,10 @@
     // quietZone returns the modules the white margin takes of each side of
     // the stage, half of them at each edge.
     function quietZone() {
-        return developerMode && !jabQuiet.checked ? 0 : 4;
+        return senderOptions() && !jabQuiet.checked ? 0 : 4;
     }
     function jabColorCount() {
-        return developerMode && jabColors ? Number(jabColors.value) : 8;
+        return senderOptions() && jabColors ? Number(jabColors.value) : 8;
     }
     function stagePixels() {
         const rect = senderStage.getBoundingClientRect();
@@ -895,6 +900,7 @@
     // moduleRange returns the least and the largest size to choose, which
     // always include the default.
     function moduleRange() {
+        if (directSender) return [1, 16];
         const px = defaultModulePx();
         return [Math.min(5, px), Math.min(Math.max(20, px), largestModulePx())];
     }
@@ -911,7 +917,7 @@
     function setModule(px) {
         const [least, largest] = moduleRange();
         px = Math.max(least, Math.min(px, largest));
-        const value = px === defaultModulePx() ? '' : String(px);
+        const value = !directSender && px === defaultModulePx() ? '' : String(px);
         if (value === jabModule.value) return;
         jabModule.value = value;
         fitFrame();
@@ -930,9 +936,13 @@
     // jabGeometry returns the area in modules that the code fills, with
     // docked symbols or a single one, or nothing where no symbol fits.
     function jabGeometry() {
-        const modules = stagePixels().map(side => Math.floor(side / jabModulePx()) - quietZone());
+        if (directSender && jabLayout.value === 'version') return {version: directQuery.get('version')};
+        const fixedArea = directQuery?.get('area');
+        const modules = fixedArea ? fixedArea.split('x').map(Number) :
+            stagePixels().map(side => Math.floor(side / jabModulePx()) - quietZone());
+        if (fixedArea) return {area: modules, single: jabLayout.value === 'symbol'};
         if (Math.min(...modules) < smallestSymbol) return {};
-        return developerMode && jabLayout.value === 'symbol' ? {area: modules, single: true} : {area: modules};
+        return senderOptions() && jabLayout.value === 'symbol' ? {area: modules, single: true} : {area: modules};
     }
     // A code is laid out again once the window has kept a new size for a
     // moment. Until the first frame the status line can take some of the
@@ -986,42 +996,45 @@
         const target = new URL(link.href, location.href);
         shownGeometry = '';
         if (link.dataset.transportId !== 'jab') return target.href;
+        if (directSender) link.dataset.modulePx = jabModule.value || '1';
         target.searchParams.set('module', link.dataset.modulePx);
-        if (developerMode) {
+        if (senderOptions()) {
             if (jabColors) target.searchParams.set('colors', jabColors.value);
             if (jabECC.value) target.searchParams.set('ecc', jabECC.value);
             if (!quietZone()) target.searchParams.set('quiet', '0');
             if (jabRate()) target.searchParams.set('fps', String(jabRate()));
         }
-        const {area, single} = takeGeometry();
+        const {area, single, version} = takeGeometry();
         if (area) target.searchParams.set('area', area.join('x'));
         if (single) target.searchParams.set('single', '1');
+        if (version) target.searchParams.set('version', version);
         return target.href;
+    }
+    function openSender(link) {
+        const name = link.dataset.name;
+        lastFit = '';
+        stream.style.visibility = 'hidden';
+        caption.textContent = name;
+        activeBarcodeLink = link;
+        senderTitle.textContent = link.dataset.transportId === 'jab' ? 'Send JAB Code' : 'Send QR';
+        if (jabOptions) jabOptions.hidden = !senderOptions() || link.dataset.transportId !== 'jab';
+        /* Preparation status is separate from the symbol stage. */
+        stopQrPreparing();
+        qrPrepareTimer = setTimeout(() => {
+            if (!qrFrameShown()) {
+                qrStatus.textContent = 'preparing ' + name;
+                qrStatus.hidden = false;
+            }
+        }, 150);
+        qrPollTimer = setInterval(frameReady, 120);
+        qrDialog.showModal();
+        startStream(link);
     }
     for (const link of document.querySelectorAll('.barcode-transfer')) {
         link.addEventListener('click', e => {
             e.preventDefault();
-            const name = link.dataset.name;
             link.focus();
-            lastFit = '';
-            stream.style.visibility = 'hidden';
-            caption.textContent = name;
-            activeBarcodeLink = link;
-            senderTitle.textContent = link.dataset.transportId === 'jab' ? 'Send JAB Code' : 'Send QR';
-            if (jabOptions) jabOptions.hidden = !developerMode || link.dataset.transportId !== 'jab';
-            /* Preparation status is separate from the symbol stage. */
-            stopQrPreparing();
-            qrPrepareTimer = setTimeout(() => {
-                if (!qrFrameShown()) {
-                    qrStatus.textContent = 'preparing ' + name;
-                    qrStatus.hidden = false;
-                }
-            }, 150);
-            qrPollTimer = setInterval(() => {
-                frameReady();
-            }, 120);
-            qrDialog.showModal();
-            startStream(link);
+            openSender(link);
         });
     }
     function restartJABStream() {
@@ -1050,7 +1063,7 @@
         if (!jabFPS) return;
         jabFPS.placeholder = 'auto';
         autoRate = defaultJABRate;
-        if (!developerMode || link.dataset.transportId !== 'jab' || jabRate()) return;
+        if (!senderOptions() || link.dataset.transportId !== 'jab' || jabRate()) return;
         const target = new URL('/diag/rate', location.href);
         target.searchParams.set('path', new URL(link.href, location.href).pathname);
         const update = async () => {
@@ -1111,6 +1124,7 @@
         if (jabOptions) jabOptions.hidden = true;
         stream.src = blankFrame;
         qrDialog.close();
+        if (directSender) location.assign('/');
     }
 
     /* camera scanning: frames are decoded in the browser by the
@@ -1679,6 +1693,25 @@
         }
     }
 
+    {{if not .Offline}}
+    if (directSender) {
+        directSender.href = location.pathname;
+        if (directSender.dataset.transportId === 'jab') {
+            jabColors.value = Number(directQuery.get('colors')) || 8;
+            jabECC.value = Number(directQuery.get('ecc')) || '';
+            jabModule.value = Number(directQuery.get('module')) || '';
+            jabFPS.value = Number(directQuery.get('fps')) || '';
+            jabQuiet.checked = directQuery.get('quiet') !== '0';
+            if (directQuery.has('version') && directQuery.get('version')) {
+                jabLayout.add(new Option('version ' + Number(directQuery.get('version')), 'version'));
+                jabLayout.value = 'version';
+            } else if (directQuery.get('single') === '1') {
+                jabLayout.value = 'symbol';
+            }
+        }
+        openSender(directSender);
+    }
+    {{end}}
     if (document.documentElement.classList.contains('receive-start')) showChooser();
     </script>
 </body>

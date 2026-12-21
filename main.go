@@ -29,6 +29,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -887,6 +888,9 @@ func (s *server) qr(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
+	if s.directSender(w, req, `qr`) {
+		return
+	}
 	data, ok := s.barcodePayload(w, req, source, `QR`)
 	if !ok {
 		return
@@ -1031,6 +1035,9 @@ func (s *server) jab(w http.ResponseWriter, req *http.Request) {
 	}
 	source, ok := s.barcodeSource(w, req, `/jab/`)
 	if !ok {
+		return
+	}
+	if s.directSender(w, req, `jab`) {
 		return
 	}
 	data, ok := s.barcodePayload(w, req, source, `JAB Code`)
@@ -1236,6 +1243,7 @@ type pageCrumb struct {
 
 type pageData struct {
 	Offline        bool // standalone HTML uses the same camera and sender UI
+	DirectSender   *pageAction
 	UploadLimit    int64
 	CurrentPath    string
 	Breadcrumbs    []pageCrumb
@@ -1261,12 +1269,64 @@ func (s *server) page(w http.ResponseWriter, req *http.Request) {
 	s.browser.ServeHTTP(w, req)
 }
 
+// directSender opens the same controls used by the listing when a browser
+// navigates to a stream URL. The sender's image request still gets the frames.
+func (s *server) directSender(w http.ResponseWriter, req *http.Request, backendID string) bool {
+	w.Header().Add(`Vary`, `Accept`)
+	for _, value := range req.Header.Values(`Accept`) {
+		for media := range strings.SplitSeq(value, `,`) {
+			kind, params, err := mime.ParseMediaType(media)
+			if err != nil || kind != `text/html` {
+				continue
+			}
+			if q, exists := params[`q`]; exists {
+				if weight, err := strconv.ParseFloat(q, 64); err != nil || !(weight > 0 && weight <= 1) {
+					continue
+				}
+			}
+			backends := configuredTransferBackends(s.browserLogging)
+			data := s.senderPage(backends)
+			for _, backend := range backends {
+				if backend.ID == backendID {
+					name := path.Base(strings.TrimPrefix(req.URL.Path, backend.SenderPathPrefix))
+					if name == `.` {
+						name = `this directory`
+					}
+					data.CurrentPath = name
+					data.DirectSender = &pageAction{Name: name, BackendID: backendID, ModulePx: backend.SenderModulePx}
+					break
+				}
+			}
+			w.Header().Set(`Content-Type`, `text/html; charset=utf-8`)
+			if err := s.template.Execute(w, data); err != nil {
+				s.logger.Printf(`render sender path=%q: %v`, req.URL.Path, err)
+			}
+			return true
+		}
+	}
+	return false
+}
+
+func (s *server) senderPage(backends []transferBackend) pageData {
+	scanners := availableScanners(backends)
+	data := pageData{
+		Backends:       backends,
+		JABColors:      jabstream.SupportedColors(),
+		JABDefaultECC:  jabstream.DefaultECC(),
+		Scanner:        scanners[0],
+		Scanners:       scanners,
+		BrowserLogging: s.browserLogging,
+		DecoderDiag:    s.diag != nil,
+	}
+	if s.frameStore != nil {
+		data.FrameStoreURL = frameStorePath
+	}
+	return data
+}
+
 func (s *server) renderDirectory(w io.Writer, req *http.Request, directory filebrowser.Directory) error {
 	backends := configuredTransferBackends(s.browserLogging)
-	scanners := availableScanners(backends)
-	if len(scanners) == 0 {
-		return errors.New(`no scanner backend is available`)
-	}
+	data := s.senderPage(backends)
 	entries := make([]pageEntry, 0, len(directory.Entries))
 	for _, file := range directory.Entries {
 		entry := pageEntry{Name: file.Name, Icon: listingFileIcon(file.Name), Size: -1}
@@ -1309,10 +1369,6 @@ func (s *server) renderDirectory(w io.Writer, req *http.Request, directory fileb
 	if currentName == `.` {
 		currentName = `this directory`
 	}
-	frameStoreURL := ``
-	if s.frameStore != nil {
-		frameStoreURL = frameStorePath
-	}
 	currentPath := `/`
 	var crumbs []pageCrumb // none in the root, which has nothing above it
 	if directory.Name != `.` {
@@ -1326,27 +1382,17 @@ func (s *server) renderDirectory(w io.Writer, req *http.Request, directory fileb
 		crumbs[len(crumbs)-1].Current = true
 	}
 	connectURL := connectionURL(req, req.URL.Path)
-	data := pageData{
-		CurrentPath:    currentPath,
-		UploadLimit:    s.uploadLimit,
-		Breadcrumbs:    crumbs,
-		ConnectURL:     connectURL,
-		Files:          entries,
-		Backends:       backends,
-		JABColors:      jabstream.SupportedColors(),
-		JABDefaultECC:  jabstream.DefaultECC(),
-		ArchiveURL:     archiveURL(directory.Name),
-		DirActions:     transferActions(backends, currentName, directory.Name, true),
-		UploadURL:      uploadURL,
-		QRURL:          qrURL,
-		Scanner:        scanners[0],
-		Scanners:       scanners,
-		HTTPSURL:       httpsPageURL(req),
-		ShowQR:         connectURL != ``,
-		BrowserLogging: s.browserLogging,
-		FrameStoreURL:  frameStoreURL,
-		DecoderDiag:    s.diag != nil,
-	}
+	data.CurrentPath = currentPath
+	data.UploadLimit = s.uploadLimit
+	data.Breadcrumbs = crumbs
+	data.ConnectURL = connectURL
+	data.Files = entries
+	data.ArchiveURL = archiveURL(directory.Name)
+	data.DirActions = transferActions(backends, currentName, directory.Name, true)
+	data.UploadURL = uploadURL
+	data.QRURL = qrURL
+	data.HTTPSURL = httpsPageURL(req)
+	data.ShowQR = connectURL != ``
 	return s.template.Execute(w, data)
 }
 

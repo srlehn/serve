@@ -1577,6 +1577,45 @@ func TestJABSenderStreamsFileAndDirectory(t *testing.T) {
 	}
 }
 
+func TestDirectSenderNavigation(t *testing.T) {
+	srv, dir := testServer(t)
+	if err := os.Mkdir(filepath.Join(dir, `wasm`), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, `wasm`, `f.bin`), []byte(`payload`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mux := srv.mux()
+	for _, tc := range []struct{ target, name string }{
+		{`/qr/wasm/f.bin`, `f.bin`},
+		{`/jab/wasm?colors=8&area=273x161&module=6&fps=10`, `wasm`},
+		{`/jab/`, `this directory`},
+	} {
+		target := tc.target
+		t.Run(target, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, target, nil)
+			req.Header.Set(`Accept`, `text/html,application/xhtml+xml,*/*;q=0.8`)
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK || !strings.HasPrefix(rec.Header().Get(`Content-Type`), `text/html`) ||
+				rec.Header().Get(`Vary`) != `Accept` {
+				t.Fatalf("navigation got status %d and headers %v", rec.Code, rec.Header())
+			}
+			if !strings.Contains(rec.Body.String(), `id="directSender" data-name="`+tc.name+`"`) {
+				t.Fatalf("sender label is not %q", tc.name)
+			}
+			if strings.HasPrefix(target, `/jab/`) && !strings.Contains(rec.Body.String(), `id="jabOptions"`) {
+				t.Fatal("JAB sender settings missing")
+			}
+			imageRequest := func(w http.ResponseWriter, r *http.Request) {
+				r.Header.Set(`Accept`, `image/png,image/*,*/*;q=0.8`)
+				mux.ServeHTTP(w, r)
+			}
+			barcodeStreamFirstFrame(t, imageRequest, target)
+		})
+	}
+}
+
 // The page of the root folder sends it at the senders' own paths, which
 // is what a browser requests for a link to "/jab/." too.
 func TestRootFolderSends(t *testing.T) {
