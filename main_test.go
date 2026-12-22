@@ -1587,7 +1587,7 @@ func TestDirectSenderNavigation(t *testing.T) {
 	}
 	mux := srv.mux()
 	for _, tc := range []struct{ target, name string }{
-		{`/qr/wasm/f.bin`, `f.bin`},
+		{`/qr/wasm/f.bin?ecc=H&fps=3`, `f.bin`},
 		{`/jab/wasm?colors=8&area=273x161&module=6&fps=10`, `wasm`},
 		{`/jab/`, `this directory`},
 	} {
@@ -1607,12 +1607,35 @@ func TestDirectSenderNavigation(t *testing.T) {
 			if strings.HasPrefix(target, `/jab/`) && !strings.Contains(rec.Body.String(), `id="jabOptions"`) {
 				t.Fatal("JAB sender settings missing")
 			}
+			if strings.HasPrefix(target, `/qr/`) {
+				for _, control := range []string{`id="qrECC"`, `id="qrFPS"`} {
+					if !strings.Contains(rec.Body.String(), control) {
+						t.Fatalf("QR sender settings missing %s", control)
+					}
+				}
+			}
 			imageRequest := func(w http.ResponseWriter, r *http.Request) {
 				r.Header.Set(`Accept`, `image/png,image/*,*/*;q=0.8`)
 				mux.ServeHTTP(w, r)
 			}
 			barcodeStreamFirstFrame(t, imageRequest, target)
 		})
+	}
+}
+
+func TestQRStreamSettings(t *testing.T) {
+	srv, dir := testServer(t)
+	if err := os.WriteFile(filepath.Join(dir, "f.bin"), []byte("payload"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mux := srv.mux()
+	for _, query := range []string{"ecc=3", "fps=NaN", "fps=61"} {
+		req := httptest.NewRequest(http.MethodGet, "/qr/f.bin?"+query, nil)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("%s returned %d, want 400", query, rec.Code)
+		}
 	}
 }
 

@@ -343,8 +343,8 @@ func TestPageNamesTheDefaults(t *testing.T) {
 		srv  *server
 		want []string
 	}{
-		{func() *server { s, _ := testServer(t); return s }(), []string{`placeholder="5"`, ecc}},
-		{func() *server { s, _, _ := testServerWithDiag(t, log.New(io.Discard, ``, 0)); return s }(), []string{`placeholder="auto"`, ecc, `/diag/rate`}},
+		{func() *server { s, _ := testServer(t); return s }(), []string{`placeholder="default (2)"`, `placeholder="default (5)"`, ecc}},
+		{func() *server { s, _, _ := testServerWithDiag(t, log.New(io.Discard, ``, 0)); return s }(), []string{`placeholder="default (2)"`, `placeholder="auto (5)"`, ecc, `/diag/rate`}},
 	} {
 		rec := httptest.NewRecorder()
 		tt.srv.mux().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, `/`, nil))

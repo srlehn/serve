@@ -211,6 +211,12 @@
         </div>
         <div class="qr-caption-row">
             <p class="qr-status" role="status" aria-live="polite" hidden></p>
+            <div class="qr-options" id="qrOptions" hidden>
+                <div><label for="qrECC">ECC</label>
+                    <select id="qrECC"><option value="">default (Q)</option><option>H</option><option>Q</option><option>M</option><option>L</option></select></div>
+                <div><label for="qrFPS">Symbols/s</label>
+                    <input id="qrFPS" type="number" min="1" max="60" step="1" placeholder="default (2)" inputmode="decimal"></div>
+            </div>
             {{if .JABColors}}<div class="qr-options" id="jabOptions" hidden>
                 {{if or .Offline .DirectSender (gt (len .JABColors) 2)}}<div><label for="jabColors">JAB Code colors</label>
                     <select id="jabColors"><option value="">default (8)</option>{{range .JABColors}}<option>{{.}}</option>{{end}}</select></div>{{end}}
@@ -599,6 +605,9 @@
     const directSender = qrDialog.querySelector('#directSender');
     const directQuery = directSender ? new URLSearchParams(location.search) : null;
     const senderOptions = () => developerMode || !!directSender;
+    const qrOptions = qrDialog.querySelector('#qrOptions');
+    const qrECC = qrDialog.querySelector('#qrECC');
+    const qrFPS = qrDialog.querySelector('#qrFPS');
     const jabOptions = qrDialog.querySelector('#jabOptions');
     const jabColors = qrDialog.querySelector('#jabColors');
     const jabFPS = qrDialog.querySelector('#jabFPS');
@@ -615,8 +624,8 @@
     // An empty or out-of-range entry keeps the sender's default rate. The
     // field steps by whole numbers, but a typed rate down to the sender's
     // 0.1 counts too, so its step and min validity are not consulted.
-    function jabRate() {
-        const fps = jabFPS ? Number(jabFPS.value) : 0;
+    function senderRate(field) {
+        const fps = Number(field?.value);
         return fps >= 0.1 && fps <= 60 ? fps : 0;
     }
     // A mouse sends one wheel event for a notch, a touchpad many small
@@ -708,16 +717,20 @@
         // the field shows the size in use
         jabModule.addEventListener('change', () => { if (jabModule.value) jabModule.value = jabModulePx(); });
     }
-    // autoRate is what the sender does while the rate field is empty.
+    const defaultQRRate = 2;
     const defaultJABRate = 5;
     let autoRate = defaultJABRate;
-    if (jabFPS) steppedField(jabFPS, () => autoRate, direction => {
-        const rate = jabRate() || autoRate;
-        const next = direction > 0 ? Math.min(60, Math.floor(rate) + 1) : Math.max(Math.min(rate, 1), Math.ceil(rate) - 1);
-        if (next === rate) return;
-        jabFPS.value = next;
-        jabFPS.dispatchEvent(new Event('change'));
-    });
+    function steppedRate(field, current) {
+        steppedField(field, current, direction => {
+            const rate = senderRate(field) || current();
+            const next = direction > 0 ? Math.min(60, Math.floor(rate) + 1) : Math.max(Math.min(rate, 1), Math.ceil(rate) - 1);
+            if (next === rate) return;
+            field.value = next;
+            field.dispatchEvent(new Event('change'));
+        });
+    }
+    steppedRate(qrFPS, () => defaultQRRate);
+    if (jabFPS) steppedRate(jabFPS, () => autoRate);
     // A browser keeps the wheel to itself in the list of a dropdown, so a
     // mouse opens this one instead. As a separate top-layer modal it owns
     // the entire gesture that dismisses it. Touch and the keyboard open the
@@ -769,17 +782,19 @@
     // step from a default uses the value in effect.
     function stepDropdown(dropdown, direction) {
         const first = dropdown.options[0].value === '' ? 1 : 0;
-        const current = first && !dropdown.value
-            ? [...dropdown.options].findIndex(option =>
-                option.value === String(dropdown === jabColors ? defaultJABColors : defaultECC[jabColorCount()]))
-            : dropdown.selectedIndex;
+        let current = dropdown.selectedIndex;
+        if (first && !dropdown.value) {
+            const fallback = dropdown === qrECC ? 'Q' :
+                String(dropdown === jabColors ? defaultJABColors : defaultECC[jabColorCount()]);
+            current = [...dropdown.options].findIndex(option => option.value === fallback);
+        }
         const next = current - direction;
         if (next < first || next >= dropdown.length) return;
         dropdown.selectedIndex = next;
         if (optionPicker.open) showPicked();
         settle(dropdown);
     }
-    for (const dropdown of [jabColors, jabECC, jabLayout]) {
+    for (const dropdown of [qrECC, jabColors, jabECC, jabLayout]) {
         if (!dropdown) continue;
         let mouse = false;
         dropdown.addEventListener('pointerdown', e => { mouse = e.pointerType === 'mouse'; });
@@ -1009,14 +1024,20 @@
     function barcodeURL(link) {
         const target = new URL(link.href, location.href);
         shownGeometry = '';
-        if (link.dataset.transportId !== 'jab') return target.href;
+        if (link.dataset.transportId === 'qr') {
+            if (senderOptions()) {
+                if (qrECC.value) target.searchParams.set('ecc', qrECC.value);
+                if (senderRate(qrFPS)) target.searchParams.set('fps', String(senderRate(qrFPS)));
+            }
+            return target.href;
+        }
         if (directSender) link.dataset.modulePx = jabModule.value || '1';
         target.searchParams.set('module', link.dataset.modulePx);
         if (senderOptions()) {
             if (jabColors?.value) target.searchParams.set('colors', jabColors.value);
             if (jabECC.value) target.searchParams.set('ecc', jabECC.value);
             if (!quietZone()) target.searchParams.set('quiet', '0');
-            if (jabRate()) target.searchParams.set('fps', String(jabRate()));
+            if (senderRate(jabFPS)) target.searchParams.set('fps', String(senderRate(jabFPS)));
         }
         const {area, single, version} = takeGeometry();
         if (area) target.searchParams.set('area', area.join('x'));
@@ -1031,6 +1052,7 @@
         caption.textContent = name;
         activeBarcodeLink = link;
         senderTitle.textContent = link.dataset.transportId === 'jab' ? 'Send JAB Code' : 'Send QR';
+        qrOptions.hidden = !senderOptions() || link.dataset.transportId !== 'qr';
         if (jabOptions) jabOptions.hidden = !senderOptions() || link.dataset.transportId !== 'jab';
         /* Preparation status is separate from the symbol stage. */
         stopQrPreparing();
@@ -1051,22 +1073,29 @@
             openSender(link);
         });
     }
-    function restartJABStream() {
-        if (!activeBarcodeLink || activeBarcodeLink.dataset.transportId !== 'jab' || !qrDialog.open) return;
+    function restartStream(backend) {
+        if (!activeBarcodeLink || activeBarcodeLink.dataset.transportId !== backend || !qrDialog.open) return;
         stopQrPreparing();
         lastFit = '';
         stream.style.visibility = 'hidden';
         startStream(activeBarcodeLink);
         qrPollTimer = setInterval(frameReady, 120);
     }
+    const restartJABStream = () => restartStream('jab');
     if (jabColors) jabColors.addEventListener('change', restartJABStream);
     for (const control of [jabECC, jabLayout, jabModule, jabQuiet]) if (control) control.addEventListener('change', restartJABStream);
     relayoutJAB = restartJABStream;
-    let rateTimer;
-    if (jabFPS) jabFPS.addEventListener('change', () => {
-        clearTimeout(rateTimer);
-        rateTimer = setTimeout(() => { if (!jabFPS.validity.badInput && (!jabFPS.value || jabRate())) restartJABStream(); }, settleDelay);
-    });
+    qrECC.addEventListener('change', () => restartStream('qr'));
+    for (const [field, backend] of [[qrFPS, 'qr'], [jabFPS, 'jab']]) {
+        if (!field) continue;
+        let rateTimer;
+        field.addEventListener('change', () => {
+            clearTimeout(rateTimer);
+            rateTimer = setTimeout(() => {
+                if (!field.validity.badInput && (!field.value || senderRate(field))) restartStream(backend);
+            }, settleDelay);
+        });
+    }
     {{if .DecoderDiag}}
     // serve steers a stream that sets no rate while it runs, and each
     // new stream starts again at the default, so "auto" alone says
@@ -1077,7 +1106,7 @@
         if (!jabFPS) return;
         autoRate = defaultJABRate;
         jabFPS.placeholder = 'auto (' + autoRate + ')';
-        if (!senderOptions() || link.dataset.transportId !== 'jab' || jabRate()) return;
+        if (!senderOptions() || link.dataset.transportId !== 'jab' || senderRate(jabFPS)) return;
         const target = new URL('/diag/rate', location.href);
         target.searchParams.set('path', new URL(link.href, location.href).pathname);
         const update = async () => {
@@ -1139,6 +1168,7 @@
         lastFit = '';
         stream.style.visibility = 'hidden';
         setFullscreen(false);
+        qrOptions.hidden = true;
         if (jabOptions) jabOptions.hidden = true;
         stream.src = blankFrame;
         qrDialog.close();
@@ -1714,7 +1744,10 @@
     {{if not .Offline}}
     if (directSender) {
         directSender.href = location.pathname;
-        if (directSender.dataset.transportId === 'jab') {
+        if (directSender.dataset.transportId === 'qr') {
+            qrECC.value = directQuery.get('ecc') || '';
+            qrFPS.value = Number(directQuery.get('fps')) || '';
+        } else if (directSender.dataset.transportId === 'jab') {
             jabColors.value = Number(directQuery.get('colors')) || '';
             jabECC.value = Number(directQuery.get('ecc')) || '';
             jabModule.value = Number(directQuery.get('module')) || '';

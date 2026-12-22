@@ -16,6 +16,22 @@ const (
 	H              // ~30%
 )
 
+// ParseLevel interprets the level names shared by the QR senders.
+func ParseLevel(name string) (Level, error) {
+	switch name {
+	case "L":
+		return L, nil
+	case "M":
+		return M, nil
+	case "Q":
+		return Q, nil
+	case "H":
+		return H, nil
+	default:
+		return Q, fmt.Errorf("QR error correction must be L, M, Q or H")
+	}
+}
+
 func (l Level) String() string {
 	switch l {
 	case L:

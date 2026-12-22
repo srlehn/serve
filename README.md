@@ -71,6 +71,14 @@ the packer first optimizes temporary copies with `-Oz`. No optimizer is
 downloaded automatically. Use `make static-html WASM_OPT=none` to disable it,
 or `WASM_OPT=/path/to/wasm-opt` to select an installed optimizer.
 
+## QR streams
+
+The QR sender sidebar offers error correction (default Q) and symbols per
+second (default 2). The settings are available in Developer mode and on
+direct sender links. A link such as `/qr/photo.jpg?ecc=H&fps=3` presets
+the controls. Valid ECC levels are L, M, Q and H. The rate range is
+0.1 to 60 symbols per second. QR always includes its quiet zone.
+
 ## JAB Code streams
 
 `/jab/<file>` shows a file or folder as a loop of JAB Code symbols, an

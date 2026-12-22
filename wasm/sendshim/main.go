@@ -86,7 +86,11 @@ func prepare(_ js.Value, args []js.Value) any {
 	const redundancy = math.MaxFloat64
 	switch args[0].String() {
 	case "qr":
-		s, err := qrstream.Encode(args[1].String(), data, &qrstream.Options{Fountain: true, Redundancy: redundancy, Still: true, ModulePx: 1})
+		level, err := qrstream.ParseLevel(args[3].Get("ecc").String())
+		if err != nil {
+			return err.Error()
+		}
+		s, err := qrstream.Encode(args[1].String(), data, &qrstream.Options{Fountain: true, Redundancy: redundancy, Still: true, ModulePx: 1, Level: level})
 		if err != nil {
 			return err.Error()
 		}

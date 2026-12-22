@@ -899,6 +899,11 @@ func (s *server) qr(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
+	options, err := qrOptions(req.URL.Query())
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	if s.directSender(w, req, `qr`) {
 		return
 	}
@@ -910,12 +915,31 @@ func (s *server) qr(w http.ResponseWriter, req *http.Request) {
 	// the deficit, so there is no single "last frame" the scanner
 	// must wait a full loop to catch (sequential mode's
 	// coupon-collector tail).
-	st, err := qrstream.Encode(source.Filename(), data, &qrstream.Options{ModulePx: opticalModulePx, Fountain: true, Redundancy: everyCode, Still: true})
+	st, err := qrstream.Encode(source.Filename(), data, &options)
 	if err != nil {
 		s.requestError(w, req, http.StatusInternalServerError, `could not encode QR stream`, err)
 		return
 	}
 	st.ServeHTTP(w, req)
+}
+
+func qrOptions(query url.Values) (qrstream.Options, error) {
+	options := qrstream.Options{ModulePx: opticalModulePx, Fountain: true, Redundancy: everyCode, Still: true}
+	if value := query.Get("ecc"); value != "" {
+		var err error
+		options.Level, err = qrstream.ParseLevel(value)
+		if err != nil {
+			return options, err
+		}
+	}
+	if value := query.Get("fps"); value != "" {
+		fps, err := strconv.ParseFloat(value, 64)
+		if err != nil || !(fps >= 0.1 && fps <= 60) {
+			return options, errors.New("fps must be a number from 0.1 to 60")
+		}
+		options.FPS = fps
+	}
+	return options, nil
 }
 
 // jabOptions reads the stream settings of a /jab/ request. A setting

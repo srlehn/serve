@@ -59,6 +59,7 @@ async function startOfflineSender(file, button) {
     activeBarcodeLink = button;
     caption.textContent = file.name;
     senderTitle.textContent = backend === 'jab' ? 'Send JAB Code' : 'Send QR';
+    qrOptions.hidden = !developerMode || backend !== 'qr';
     jabOptions.hidden = !developerMode || backend !== 'jab';
     if (!qrDialog.open) {
         button.focus();
@@ -91,7 +92,8 @@ async function startOfflineSender(file, button) {
         // unless developer mode sets one, as display time per generated
         // frame; the worker's encoding comes on top. No reception assumed.
         const frameAfterDisplay = () => {
-            const rate = backend !== 'jab' ? 2 : developerMode && jabRate() || defaultJABRate;
+            const rate = backend === 'qr' ? developerMode && senderRate(qrFPS) || defaultQRRate
+                : developerMode && senderRate(jabFPS) || defaultJABRate;
             senderTimer = setTimeout(() => {
                 if (generation === sendGeneration) worker.postMessage({type: 'frame'});
             }, 1000 / rate);
@@ -122,7 +124,8 @@ async function startOfflineSender(file, button) {
                 frameAfterDisplay();
             } catch (err) { fail(err.message); }
         };
-        worker.postMessage({type: 'prepare', backend, name: file.name, buffer, ...(backend === 'jab' ? jabSettings() : {})}, [buffer]);
+        const settings = backend === 'jab' ? jabSettings() : {ecc: developerMode && qrECC.value || 'Q'};
+        worker.postMessage({type: 'prepare', backend, name: file.name, buffer, ...settings}, [buffer]);
     } catch (err) { fail(err.message); }
 }
 for (const button of sendButtons) button.addEventListener('click', () => {
@@ -137,3 +140,8 @@ relayoutJAB = () => {
     else if (localFile.files.length) startOfflineSender(localFile.files[0], activeBarcodeLink);
 };
 for (const control of [jabColors, jabECC, jabLayout, jabModule, jabQuiet]) control.addEventListener('change', () => relayoutJAB());
+qrECC.addEventListener('change', () => {
+    if (qrDialog.open && activeBarcodeLink?.dataset.transportId === 'qr' && localFile.files.length) {
+        startOfflineSender(localFile.files[0], activeBarcodeLink);
+    }
+});
