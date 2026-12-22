@@ -184,6 +184,10 @@ html:has(:is(.qr-dialog, .camera-dialog)[open]) { overflow: hidden; }
     border: 1px solid var(--border);
     border-radius: 3px;
 }
+.qr-options select option { color: var(--page-fg); }
+.qr-options select:has(> option[value=""]:checked),
+.qr-options select option[value=""] { color: var(--muted); }
+.qr-options input::placeholder { color: var(--muted); opacity: 1; }
 /* A checkbox stands to the right of its label, in line with the controls. */
 .qr-options > div:has(> input[type=checkbox]) { display: flex; align-items: center; align-self: end; gap: 6px; min-height: 32px; }
 .qr-options input[type=checkbox] { width: 20px; min-height: 20px; margin: 0; }
@@ -213,7 +217,7 @@ html:has(:is(.qr-dialog, .camera-dialog)[open]) { overflow: hidden; }
     text-align: left;
 }
 .option-picker button[aria-pressed="true"] { color: var(--link); font-weight: 600; }
-.option-picker button.default-option { border-bottom: 1px solid var(--border); }
+.option-picker button.default-option { color: var(--muted); border-bottom: 1px solid var(--border); }
 .option-picker button:focus-visible { outline-offset: -2px; }
 @media (pointer: coarse) {
     .option-picker button { min-height: 44px; }
