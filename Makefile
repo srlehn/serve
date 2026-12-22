@@ -45,7 +45,7 @@ build-compressed: build
 	$(UPX) --ultra-brute serve
 
 run: wasm
-	$(GO) run -tags=$(JAB_TAGS) .
+	$(GO) run -tags=$(JAB_TAGS) . webui
 
 test: wasm
 	$(GO) vet -tags=$(JAB_TAGS) ./...

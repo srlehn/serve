@@ -1,23 +1,26 @@
 # serve
 
-Share the current directory over HTTP/HTTPS: browse, upload, download, fetch a
-folder as a `.tar.zst`, or move files between devices with QR codes. On startup
-it prints the reachable URLs, each with a scannable QR code.
+Share the current directory over HTTP/HTTPS, or encode a file or folder as
+a scannable JAB Code animation.
 
-## Usage
+## Web UI
 
 ```
 cd the/directory
-go run github.com/srlehn/serve@latest
+go run github.com/srlehn/serve@latest webui
 ```
 
-Listens on `:8000` (HTTP) and `:8443` (HTTPS, self-signed).
+Run `serve webui` from the directory you want to share. It listens on `:8000`
+(HTTP) and `:8443` (HTTPS, self-signed) and prints the reachable URLs with
+scannable QR codes. The page supports browsing, uploads, downloads, folder
+archives, and QR and JAB Code transfers.
 
 From a checkout, `make build` builds the `serve` binary and `make run` starts
 the server. Both enable high-color JAB encoding and decoding, as do
 `make test` and `make static-html`.
 
-Flags:
+Pass server flags after `webui`, for example
+`serve webui -browser-log -upload-limit 2GiB`.
 
 - `-upload-limit` maximum upload size, e.g. `500MB`, `2GiB` (`0` = unlimited)
 - `-browser-log` log browser scanner diagnostics
@@ -31,6 +34,27 @@ Flags:
 Browser diagnostics and frame storage require enabling Developer mode in the
 page settings as well as the corresponding server flag. The setting is stored
 per browser origin.
+
+## Export a JAB Code animation
+
+```sh
+serve encode photo.jpg
+serve encode -o photos.apng -colors 16 -fps 10 photos/
+serve encode -o photos.mkv -fps 10 photos/
+```
+
+By default, the output is `INPUT.jab.gif` beside the input. `-o` selects
+the output format by extension. GIF and APNG loop automatically. Set your
+video player to loop for continuous playback of an MKV. APNG and lossless
+FFV1/MKV need `ffmpeg` on PATH. Use either for exports too large for GIF or
+faster than 50 symbols/s.
+
+Play at native size, or scale by an integer factor with smoothing off to keep
+the module edges sharp. Point the JAB Code scanner at the playback. Serve
+verifies that one pass can reconstruct the payload. Folders are sent as
+`.tar.zst` archives. Use `serve encode -h` for palette, ECC, and geometry
+options. More than 8 colors require the build produced by `make build` or
+an equivalent build with the high-color tags.
 
 ## Standalone HTML
 

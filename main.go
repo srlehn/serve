@@ -13,7 +13,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"html/template"
 	"image"
@@ -257,41 +256,53 @@ func (s *server) mux() *http.ServeMux {
 }
 
 func main() {
-	browserLogging := flag.Bool(`browser-log`, false, `log browser scanner diagnostics`)
-	storeFrames := flag.String(`store-frames`, ``, `store scanned camera frames as PNGs with this filename prefix, plus a metadata log (trailing / stores into a directory)`)
-	decoderDiag := flag.String(`decoder-diag`, ``, `take a receiving decoder's records at `+decoderDiagPath+`, log each JAB symbol sent, and steer the rate of JAB streams that set none; the logs get this filename prefix (trailing / stores into a directory)`)
+	os.Exit(runCLI(os.Args[1:], os.Stderr))
+}
+
+func runWebUI(args []string, output io.Writer) error {
+	flags := commandFlags("webui", "", output)
+	browserLogging := flags.Bool(`browser-log`, false, `log browser scanner diagnostics`)
+	storeFrames := flags.String(`store-frames`, ``, `store scanned camera frames as PNGs with this filename prefix, plus a metadata log (trailing / stores into a directory)`)
+	decoderDiag := flags.String(`decoder-diag`, ``, `take a receiving decoder's records at `+decoderDiagPath+`, log each JAB symbol sent, and steer the rate of JAB streams that set none; the logs get this filename prefix (trailing / stores into a directory)`)
 	var uploadLimit byteSizeValue
-	flag.Var(&uploadLimit, `upload-limit`, `maximum multipart upload request size, e.g. 500MB or 2GiB (0 is unlimited)`)
-	flag.Parse()
+	flags.Var(&uploadLimit, `upload-limit`, `maximum multipart upload request size, e.g. 500MB or 2GiB (0 is unlimited)`)
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	if flags.NArg() != 0 {
+		return errors.New("webui serves the current directory and takes no positional arguments")
+	}
 
 	root, err := os.OpenRoot(`.`)
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 	defer root.Close()
 	srv, err := newServer(root.FS(), root, log.Default(), *browserLogging, int64(uploadLimit), *storeFrames, *decoderDiag)
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 	mux := srv.mux()
 
 	ln, err := net.Listen(`tcp`, httpPort)
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
+	defer ln.Close()
 	cert, err := serverCert()
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
 	lnTLS, err := tls.Listen(`tcp`, httpsPort, &tls.Config{Certificates: []tls.Certificate{cert}})
 	if err != nil {
-		log.Fatal(err)
+		return err
 	}
+	defer lnTLS.Close()
 	go printURL()
-	go func() { log.Fatal(http.Serve(lnTLS, mux)) }()
-	if err := http.Serve(ln, mux); err != nil {
-		log.Fatal(err)
-	}
+	serverErrors := make(chan error, 1)
+	go func() { serverErrors <- http.Serve(lnTLS, mux) }()
+	go func() { serverErrors <- http.Serve(ln, mux) }()
+	return <-serverErrors
 }
 
 // hostClass ranks a candidate host by the kind of interface it lives
