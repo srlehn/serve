@@ -264,6 +264,8 @@ func runWebUI(args []string, output io.Writer) error {
 	browserLogging := flags.Bool(`browser-log`, false, `log browser scanner diagnostics`)
 	storeFrames := flags.String(`store-frames`, ``, `store scanned camera frames as PNGs with this filename prefix, plus a metadata log (trailing / stores into a directory)`)
 	decoderDiag := flags.String(`decoder-diag`, ``, `take a receiving decoder's records at `+decoderDiagPath+`, log each JAB symbol sent, and steer the rate of JAB streams that set none; the logs get this filename prefix (trailing / stores into a directory)`)
+	tlsCert := flags.String(`tls-cert`, ``, `TLS certificate PEM file (requires -tls-key)`)
+	tlsKey := flags.String(`tls-key`, ``, `TLS private key PEM file (requires -tls-cert)`)
 	var uploadLimit byteSizeValue
 	flags.Var(&uploadLimit, `upload-limit`, `maximum multipart upload request size, e.g. 500MB or 2GiB (0 is unlimited)`)
 	if err := flags.Parse(args); err != nil {
@@ -284,15 +286,15 @@ func runWebUI(args []string, output io.Writer) error {
 	}
 	mux := srv.mux()
 
+	cert, err := webUICertificate(*tlsCert, *tlsKey)
+	if err != nil {
+		return err
+	}
 	ln, err := net.Listen(`tcp`, httpPort)
 	if err != nil {
 		return err
 	}
 	defer ln.Close()
-	cert, err := serverCert()
-	if err != nil {
-		return err
-	}
 	lnTLS, err := tls.Listen(`tcp`, httpsPort, &tls.Config{Certificates: []tls.Certificate{cert}})
 	if err != nil {
 		return err
@@ -303,6 +305,20 @@ func runWebUI(args []string, output io.Writer) error {
 	go func() { serverErrors <- http.Serve(lnTLS, mux) }()
 	go func() { serverErrors <- http.Serve(ln, mux) }()
 	return <-serverErrors
+}
+
+func webUICertificate(certFile, keyFile string) (tls.Certificate, error) {
+	if certFile == `` && keyFile == `` {
+		return serverCert()
+	}
+	if certFile == `` || keyFile == `` {
+		return tls.Certificate{}, errors.New(`-tls-cert and -tls-key must be used together`)
+	}
+	cert, err := tls.LoadX509KeyPair(certFile, keyFile)
+	if err != nil {
+		return tls.Certificate{}, fmt.Errorf("load TLS key pair: %w", err)
+	}
+	return cert, nil
 }
 
 // hostClass ranks a candidate host by the kind of interface it lives

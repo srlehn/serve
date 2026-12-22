@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"image"
 	"image/color"
@@ -30,6 +32,53 @@ import (
 
 	"github.com/srlehn/serve/jabstream"
 )
+
+func TestWebUICertificate(t *testing.T) {
+	t.Run(`default certificate`, func(t *testing.T) {
+		cert, err := webUICertificate(``, ``)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(cert.Certificate) != 1 {
+			t.Fatalf("generated certificate chain length = %d, want 1", len(cert.Certificate))
+		}
+	})
+
+	t.Run(`certificate and key must be paired`, func(t *testing.T) {
+		for _, paths := range [][2]string{{`cert.pem`, ``}, {``, `key.pem`}} {
+			if _, err := webUICertificate(paths[0], paths[1]); err == nil {
+				t.Fatalf("webUICertificate(%q, %q) succeeded, want an error", paths[0], paths[1])
+			}
+		}
+	})
+
+	t.Run(`loads configured pair`, func(t *testing.T) {
+		generated, err := serverCert()
+		if err != nil {
+			t.Fatal(err)
+		}
+		keyDER, err := x509.MarshalPKCS8PrivateKey(generated.PrivateKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		certFile := filepath.Join(t.TempDir(), `cert.pem`)
+		keyFile := filepath.Join(t.TempDir(), `key.pem`)
+		if err := os.WriteFile(certFile, pem.EncodeToMemory(&pem.Block{Type: `CERTIFICATE`, Bytes: generated.Certificate[0]}), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(keyFile, pem.EncodeToMemory(&pem.Block{Type: `PRIVATE KEY`, Bytes: keyDER}), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		loaded, err := webUICertificate(certFile, keyFile)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(loaded.Certificate) != 1 {
+			t.Fatalf("loaded certificate chain length = %d, want 1", len(loaded.Certificate))
+		}
+	})
+}
 
 func testServerWithOptions(t *testing.T, logger *log.Logger, browserLogging bool, uploadLimit int64, frameStorePrefix string) (*server, string) {
 	t.Helper()

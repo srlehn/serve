@@ -22,6 +22,11 @@ the server. Both enable high-color JAB encoding and decoding, as do
 Pass server flags after `webui`, for example
 `serve webui -browser-log -upload-limit 2GiB`.
 
+- `-tls-cert` and `-tls-key` load a PEM certificate and matching private key
+  for HTTPS; both are required together. Without them, Serve generates a
+  temporary self-signed certificate in memory. Keep the private key outside
+  the directory being served, and make sure the certificate covers the
+  hostname or IP address clients use.
 - `-upload-limit` maximum upload size, e.g. `500MB`, `2GiB` (`0` = unlimited)
 - `-browser-log` log browser scanner diagnostics
 - `-store-frames` store scanned camera frames as lossless PNGs plus a
