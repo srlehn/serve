@@ -215,7 +215,7 @@
                 {{if or .Offline .DirectSender (gt (len .JABColors) 2)}}<div><label for="jabColors">JAB Code colors</label>
                     <select id="jabColors">{{range .JABColors}}<option{{if eq . 8}} selected{{end}}>{{.}}</option>{{end}}</select></div>{{end}}
                 <div><label for="jabECC">ECC</label>
-                    <select id="jabECC"><option value="">default</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option><option>7</option><option>8</option><option>9</option><option>10</option></select></div>
+                    <select id="jabECC"><option value="">default</option><option>10</option><option>9</option><option>8</option><option>7</option><option>6</option><option>5</option><option>4</option><option>3</option><option>2</option><option>1</option></select></div>
                 <div><label for="jabLayout">Layout</label>
                     <select id="jabLayout"><option value="filled">filled</option><option value="symbol">one symbol</option></select></div>
                 <div><label for="jabModule">Module size (px)</label>
@@ -223,7 +223,7 @@
                 <div title="JAB Code does not require a quiet zone. This setting adds a white margin."><label for="jabQuiet">Quiet zone</label>
                     <input id="jabQuiet" type="checkbox" checked></div>
                 <div><label for="jabFPS">Symbols/s</label>
-                    <input id="jabFPS" type="number" min="1" max="60" step="1" placeholder="{{if .DecoderDiag}}auto{{else}}5{{end}}" inputmode="decimal"></div>
+                    <input id="jabFPS" type="number" min="1" max="60" step="1" placeholder="{{if .DecoderDiag}}auto{{else}}default{{end}} (5)" inputmode="decimal"></div>
             </div>{{end}}
         </div>
     </dialog>
@@ -606,6 +606,11 @@
     const jabLayout = qrDialog.querySelector('#jabLayout');
     const jabModule = qrDialog.querySelector('#jabModule');
     const jabQuiet = qrDialog.querySelector('#jabQuiet');
+    if (jabColors) {
+        const selected = jabColors.value;
+        jabColors.replaceChildren(...[...jabColors.options].reverse());
+        jabColors.value = selected;
+    }
     // An empty or out-of-range entry keeps the sender's default rate. The
     // field steps by whole numbers, but a typed rate down to the sender's
     // 0.1 counts too, so its step and min validity are not consulted.
@@ -706,8 +711,10 @@
     const defaultJABRate = 5;
     let autoRate = defaultJABRate;
     if (jabFPS) steppedField(jabFPS, () => autoRate, direction => {
-        const rate = Number(jabFPS.value) || autoRate;
-        jabFPS.value = direction > 0 ? Math.min(60, Math.floor(rate) + 1) : Math.max(Math.min(rate, 1), Math.ceil(rate) - 1);
+        const rate = jabRate() || autoRate;
+        const next = direction > 0 ? Math.min(60, Math.floor(rate) + 1) : Math.max(Math.min(rate, 1), Math.ceil(rate) - 1);
+        if (next === rate) return;
+        jabFPS.value = next;
         jabFPS.dispatchEvent(new Event('change'));
     });
     // A browser keeps the wheel to itself in the list of a dropdown, so a
@@ -736,12 +743,14 @@
         optionPicker.children[picking.selectedIndex].focus();
     }
     function openPicker(dropdown) {
+        nameDefaults();
         picking = dropdown;
         optionPicker.setAttribute('aria-label', dropdown.labels[0].textContent);
         optionPicker.replaceChildren(...[...dropdown.options].map((option, i) => {
             const choice = document.createElement('button');
             choice.type = 'button';
             choice.textContent = option.textContent;
+            if (dropdown === jabECC && !option.value) choice.classList.add('default-option');
             choice.addEventListener('click', () => {
                 closePicker();
                 if (i === dropdown.selectedIndex) return;
@@ -755,11 +764,15 @@
         positionPicker();
         showPicked();
     }
-    // Colors step numerically like the size and rate fields. The other
-    // dropdowns follow list order, whether the list is open or not.
+    // The numeric lists put higher values above lower ones. Default
+    // ECC is a separate choice, so stepping starts at the active level.
     function stepDropdown(dropdown, direction) {
-        const next = dropdown.selectedIndex + (dropdown === jabColors ? direction : -direction);
-        if (next < 0 || next >= dropdown.length) return;
+        const first = dropdown === jabECC ? 1 : 0;
+        const current = first && !dropdown.value
+            ? [...dropdown.options].findIndex(option => option.value === String(defaultECC[jabColorCount()]))
+            : dropdown.selectedIndex;
+        const next = current - direction;
+        if (next < first || next >= dropdown.length) return;
         dropdown.selectedIndex = next;
         if (optionPicker.open) showPicked();
         settle(dropdown);
@@ -892,7 +905,7 @@
     // and not down on a page that is zoomed out.
     function defaultModulePx() {
         const px = Math.round(defaultModuleSizes[jabColorCount()] * Math.max(1, window.devicePixelRatio || 1));
-        return Math.min(px, largestModulePx());
+        return Math.min(px, largestModulePx(), directSender ? 16 : Infinity);
     }
     function largestModulePx() {
         return Math.max(1, Math.floor(Math.min(...stagePixels()) / (smallestSymbol + quietZone())));
@@ -916,9 +929,8 @@
     const jabShown = () => !!activeBarcodeLink && activeBarcodeLink.dataset.transportId === 'jab';
     function setModule(px) {
         const [least, largest] = moduleRange();
-        px = Math.max(least, Math.min(px, largest));
-        const value = !directSender && px === defaultModulePx() ? '' : String(px);
-        if (value === jabModule.value) return;
+        const value = px === null ? '' : String(Math.max(least, Math.min(px, largest)));
+        if (value === jabModule.value || (!jabModule.value && value === String(defaultModulePx()))) return;
         jabModule.value = value;
         fitFrame();
         settle(jabModule);
@@ -932,7 +944,7 @@
     }, () => { if (jabShown()) pinchedPx = jabModulePx(); });
     // Some browsers start scrolling on a middle press.
     senderStage.addEventListener('mousedown', e => { if (e.button === 1 && jabShown()) e.preventDefault(); });
-    senderStage.addEventListener('auxclick', e => { if (e.button === 1 && jabShown()) setModule(defaultModulePx()); });
+    senderStage.addEventListener('auxclick', e => { if (e.button === 1 && jabShown()) setModule(null); });
     // jabGeometry returns the area in modules that the code fills, with
     // docked symbols or a single one, or nothing where no symbol fits.
     function jabGeometry() {
@@ -1061,8 +1073,8 @@
     function watchAutoRate(link) {
         clearInterval(autoRateTimer);
         if (!jabFPS) return;
-        jabFPS.placeholder = 'auto';
         autoRate = defaultJABRate;
+        jabFPS.placeholder = 'auto (' + autoRate + ')';
         if (!senderOptions() || link.dataset.transportId !== 'jab' || jabRate()) return;
         const target = new URL('/diag/rate', location.href);
         target.searchParams.set('path', new URL(link.href, location.href).pathname);
@@ -1072,13 +1084,17 @@
                 const response = await fetch(target, {cache: 'no-store'});
                 if (!response.ok) return;
                 const {fps} = await response.json();
+                if (timer !== autoRateTimer || activeBarcodeLink !== link) return;
                 autoRate = Number(fps.toFixed(1));
                 jabFPS.placeholder = 'auto (' + autoRate + ')';
             } catch {
                 // The server is gone, and the stream with it. One started
                 // again has a new certificate, which the browser refuses.
                 clearInterval(timer);
-                if (timer === autoRateTimer) jabFPS.placeholder = 'auto';
+                if (timer === autoRateTimer) {
+                    autoRate = defaultJABRate;
+                    jabFPS.placeholder = 'auto (' + autoRate + ')';
+                }
             }
         };
         const timer = autoRateTimer = setInterval(update, 1000);
