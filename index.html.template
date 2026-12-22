@@ -213,7 +213,7 @@
             <p class="qr-status" role="status" aria-live="polite" hidden></p>
             {{if .JABColors}}<div class="qr-options" id="jabOptions" hidden>
                 {{if or .Offline .DirectSender (gt (len .JABColors) 2)}}<div><label for="jabColors">JAB Code colors</label>
-                    <select id="jabColors">{{range .JABColors}}<option{{if eq . 8}} selected{{end}}>{{.}}</option>{{end}}</select></div>{{end}}
+                    <select id="jabColors"><option value="">default (8)</option>{{range .JABColors}}<option>{{.}}</option>{{end}}</select></div>{{end}}
                 <div><label for="jabECC">ECC</label>
                     <select id="jabECC"><option value="">default</option><option>10</option><option>9</option><option>8</option><option>7</option><option>6</option><option>5</option><option>4</option><option>3</option><option>2</option><option>1</option></select></div>
                 <div><label for="jabLayout">Layout</label>
@@ -606,10 +606,11 @@
     const jabLayout = qrDialog.querySelector('#jabLayout');
     const jabModule = qrDialog.querySelector('#jabModule');
     const jabQuiet = qrDialog.querySelector('#jabQuiet');
+    const defaultJABColors = 8;
     if (jabColors) {
-        const selected = jabColors.value;
-        jabColors.replaceChildren(...[...jabColors.options].reverse());
-        jabColors.value = selected;
+        const [fallback, ...counts] = jabColors.options;
+        jabColors.replaceChildren(fallback, ...counts.reverse());
+        jabColors.value = '';
     }
     // An empty or out-of-range entry keeps the sender's default rate. The
     // field steps by whole numbers, but a typed rate down to the sender's
@@ -750,7 +751,7 @@
             const choice = document.createElement('button');
             choice.type = 'button';
             choice.textContent = option.textContent;
-            if (dropdown === jabECC && !option.value) choice.classList.add('default-option');
+            if (!option.value) choice.classList.add('default-option');
             choice.addEventListener('click', () => {
                 closePicker();
                 if (i === dropdown.selectedIndex) return;
@@ -764,12 +765,13 @@
         positionPicker();
         showPicked();
     }
-    // The numeric lists put higher values above lower ones. Default
-    // ECC is a separate choice, so stepping starts at the active level.
+    // The numeric lists put higher values above lower ones. A wheel
+    // step from a default uses the value in effect.
     function stepDropdown(dropdown, direction) {
-        const first = dropdown === jabECC ? 1 : 0;
+        const first = dropdown.options[0].value === '' ? 1 : 0;
         const current = first && !dropdown.value
-            ? [...dropdown.options].findIndex(option => option.value === String(defaultECC[jabColorCount()]))
+            ? [...dropdown.options].findIndex(option =>
+                option.value === String(dropdown === jabColors ? defaultJABColors : defaultECC[jabColorCount()]))
             : dropdown.selectedIndex;
         const next = current - direction;
         if (next < first || next >= dropdown.length) return;
@@ -893,7 +895,7 @@
         return senderOptions() && !jabQuiet.checked ? 0 : 4;
     }
     function jabColorCount() {
-        return senderOptions() && jabColors ? Number(jabColors.value) : 8;
+        return (senderOptions() && Number(jabColors?.value)) || defaultJABColors;
     }
     function stagePixels() {
         const rect = senderStage.getBoundingClientRect();
@@ -1011,7 +1013,7 @@
         if (directSender) link.dataset.modulePx = jabModule.value || '1';
         target.searchParams.set('module', link.dataset.modulePx);
         if (senderOptions()) {
-            if (jabColors) target.searchParams.set('colors', jabColors.value);
+            if (jabColors?.value) target.searchParams.set('colors', jabColors.value);
             if (jabECC.value) target.searchParams.set('ecc', jabECC.value);
             if (!quietZone()) target.searchParams.set('quiet', '0');
             if (jabRate()) target.searchParams.set('fps', String(jabRate()));
@@ -1713,7 +1715,7 @@
     if (directSender) {
         directSender.href = location.pathname;
         if (directSender.dataset.transportId === 'jab') {
-            jabColors.value = Number(directQuery.get('colors')) || 8;
+            jabColors.value = Number(directQuery.get('colors')) || '';
             jabECC.value = Number(directQuery.get('ecc')) || '';
             jabModule.value = Number(directQuery.get('module')) || '';
             jabFPS.value = Number(directQuery.get('fps')) || '';
