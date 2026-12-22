@@ -755,10 +755,10 @@
         positionPicker();
         showPicked();
     }
-    // The wheel moves through a dropdown as through its list, up to the
-    // entry above, whether the list is open or not.
+    // Colors step numerically like the size and rate fields. The other
+    // dropdowns follow list order, whether the list is open or not.
     function stepDropdown(dropdown, direction) {
-        const next = dropdown.selectedIndex - direction;
+        const next = dropdown.selectedIndex + (dropdown === jabColors ? direction : -direction);
         if (next < 0 || next >= dropdown.length) return;
         dropdown.selectedIndex = next;
         if (optionPicker.open) showPicked();
