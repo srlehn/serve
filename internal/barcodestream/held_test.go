@@ -61,10 +61,6 @@ func TestFramesCarryAStreamOver(t *testing.T) {
 				t.Fatalf("stopped at %+v", before)
 			}
 			frames := collector.Frames(id)
-			// parts read twice no longer count twice in the progress
-			if before, err = collector.AddBytes(last); err != nil {
-				t.Fatal(err)
-			}
 			restored := NewCollector(Limits{})
 			var after Progress
 			parts := 0
@@ -76,6 +72,10 @@ func TestFramesCarryAStreamOver(t *testing.T) {
 			}
 			if after != before {
 				t.Fatalf("restored %+v, want %+v", after, before)
+			}
+			// the same codes read again are no progress
+			if after, err = restored.AddBytes(last); err != nil || after != before {
+				t.Errorf("%+v, %v after a repeated code, want %+v", after, err, before)
 			}
 			if again := restored.Frames(id); len(again) != len(frames) {
 				t.Errorf("%d frames from the restored stream, want %d", len(again), len(frames))

@@ -162,16 +162,17 @@ func (c *Collector) AddBytes(raw []byte) (Progress, error) {
 		}
 		return Progress{FileID: h.fileID, Have: p.have, Total: p.k, Done: p.have == p.k}, nil
 	}
-	// a frame read again is skipped here; one that overlaps others is
-	// taken whole, and solve drops the parts it repeats
+	// a camera reads each symbol several times in a row, which recent
+	// skips without going through the parts held
 	span := frameSpan{h.part, uint32(n)}
 	if p.solved < len(p.blocks) && !slices.Contains(p.recent[:], span) {
 		p.recent[p.slot] = span
 		p.slot = (p.slot + 1) % len(p.recent)
+		repeated := p.repeated(uint64(h.part), n)
 		for i := range n {
 			z, e := partBlock(uint64(h.part)+uint64(i), len(p.blocks))
 			b := p.blocks[z]
-			if b.out != nil {
+			if b.out != nil || repeated[i] {
 				continue
 			}
 			if err := c.hold(p, codedPartCost); err != nil {
@@ -229,11 +230,7 @@ func (c *Collector) open(h header) (*partial, error) {
 // enough independent parts it waits for a few more before the next try,
 // so that the tries stay a small multiple of one decode.
 func (c *Collector) solve(p *partial, b *collectBlock) {
-	p.dropRepeats(b)
-	if len(b.index) < b.k {
-		b.next = b.k
-		return
-	}
+	b.sort()
 	parts := make([][]byte, len(b.index))
 	for i := range parts {
 		parts[i] = b.parts[i*PartLen : (i+1)*PartLen]
@@ -256,9 +253,36 @@ func (c *Collector) solve(p *partial, b *collectBlock) {
 	}
 }
 
-// dropRepeats sorts the parts b holds by index and drops those held
-// twice.
-func (p *partial) dropRepeats(b *collectBlock) {
+// repeated tells which of the n stream parts from first on unsolved
+// blocks hold already, as from the sender's last loop, from a frame of
+// another symbol plan, or from before a restart. Taken twice they would
+// count twice in the progress, which would fall back later.
+func (p *partial) repeated(first uint64, n int) []bool {
+	z := len(p.blocks)
+	lo, hi := uint32(first/uint64(z)), uint32((first+uint64(n)-1)/uint64(z))
+	repeated := make([]bool, n)
+	for _, b := range p.blocks {
+		if b.out != nil {
+			continue
+		}
+		for _, e := range b.index {
+			if e < lo || e > hi {
+				continue
+			}
+			// below first the difference wraps to more than n
+			if i := streamPart(b.z, e, z) - first; i < uint64(n) {
+				repeated[i] = true
+			}
+		}
+	}
+	return repeated
+}
+
+// sort puts the parts b holds in the order of their index.
+func (b *collectBlock) sort() {
+	if slices.IsSorted(b.index) {
+		return
+	}
 	order := make([]int, len(b.index))
 	for i := range order {
 		order[i] = i
@@ -267,13 +291,9 @@ func (p *partial) dropRepeats(b *collectBlock) {
 	index := make([]uint32, 0, len(order))
 	parts := make([]byte, 0, len(b.parts))
 	for _, i := range order {
-		if len(index) > 0 && index[len(index)-1] == b.index[i] {
-			continue
-		}
 		index = append(index, b.index[i])
 		parts = append(parts, b.parts[i*PartLen:(i+1)*PartLen]...)
 	}
-	p.used -= int64(len(b.index)-len(index)) * codedPartCost
 	b.index, b.parts = index, parts
 }
 

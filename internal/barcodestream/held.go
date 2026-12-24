@@ -55,7 +55,7 @@ func (p *partial) heldParts() (held []uint32, part func(uint32) []byte) {
 	parts := make([][]byte, len(p.blocks))
 	for i, b := range p.blocks {
 		if b.out == nil {
-			p.dropRepeats(b)
+			b.sort()
 			parts[i] = b.parts
 		} else {
 			code := newCode(b.k)
