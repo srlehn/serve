@@ -1,18 +1,17 @@
 //go:build generate
 
-// Builds the browser-side qrstream decoder (wasm/qrstream.wasm) and
-// the matching JS loader (wasm/wasm_exec.js - the toolchain ships
-// it). Run from the repo root via go generate.
+// Builds the browser-side decoders, wasm/qrstream.wasm and
+// wasm/jabstream.wasm, and copies the JS loader that belongs to the
+// toolchain, wasm/wasm_exec.js. Run from the repo root via go generate.
 //
 // Deliberately uses the regular Go toolchain, NOT TinyGo. TinyGo's
 // smaller binary is tempting, but its GC never runs finalizers
 // (runtime.SetFinalizer is a no-op), and syscall/js releases JS
-// handles only from a finalizer - so every camera frame passed into
-// the wasm pinned its ~1.2 MB buffer in the worker forever
-// (~12 MB/s leaked), crashing the iOS scanner mid-transfer
-// (confirmed in the field 2026-06-12). Do not switch back to TinyGo
-// unless its GC runs finalizers or the shim stops passing fresh JS
-// objects per frame.
+// handles only from a finalizer - so the worker would keep the buffer
+// of every camera frame passed into the wasm, until the browser ends
+// the page in the middle of a transfer. Do not switch to TinyGo unless
+// its GC runs finalizers or the shims stop passing fresh JS objects per
+// frame.
 package main
 
 import (
