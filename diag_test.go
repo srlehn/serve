@@ -271,6 +271,65 @@ func TestSteeringSettlesOnTheBestRate(t *testing.T) {
 	}
 }
 
+// A receiver that stops looking within a window says nothing about the
+// rate: steering keeps it, and goes on once the receiver is back.
+func TestSteeringIgnoresAReceiverThatLooksAway(t *testing.T) {
+	const level = steerSettle + steerWindow + steerLag
+	for name, watches := range map[string]func(inLevel time.Duration) bool{
+		`stops`:  func(in time.Duration) bool { return in < steerSettle+steerWindow/3 },
+		`starts`: func(in time.Duration) bool { return in >= steerSettle+steerWindow*2/3 },
+		`pauses`: func(in time.Duration) bool {
+			return in < steerSettle+steerWindow/3 || in >= steerSettle+steerWindow*2/3
+		},
+	} {
+		var logged bytes.Buffer
+		d, err := newDecoderDiag(t.TempDir()+`/`, log.New(&logged, ``, 0))
+		if err != nil {
+			t.Fatal(err)
+		}
+		st, err := jabstream.Encode(`f.bin`, []byte(`payload`), &jabstream.Options{Fountain: true, Redundancy: everyCode})
+		if err != nil {
+			t.Fatal(err)
+		}
+		sender := &jabstream.Sender{Stream: st}
+		start := time.UnixMilli(1_800_000_000_000)
+		now := start
+		ls := d.open(1, `/jab/f.bin`, st, sender, true, now)
+		fileID := fmt.Sprintf(`%08x`, st.FileID())
+		seq := int64(0)
+		show := func(until time.Time, watches func(inLevel time.Duration) bool) {
+			for ; now.Before(until); seq++ {
+				d.sent(ls, seq, []int{1}, now)
+				if watches(now.Sub(ls.levelStart)) {
+					record := decoderRecord{CaptureMS: now.Add(40 * time.Millisecond).UnixMilli()}
+					if sender.FPS() <= 8 {
+						record.FileID, record.Seq = fileID, new(seq)
+					}
+					d.records([]decoderRecord{record})
+				}
+				now = now.Add(time.Duration(float64(time.Second) / sender.FPS()))
+			}
+		}
+		always := func(time.Duration) bool { return true }
+
+		show(start.Add(level+time.Second/2), always)
+		if got := sender.FPS(); got != 6.25 {
+			t.Fatalf("%s: rate after a watched level = %g, want 6.25", name, got)
+		}
+		show(start.Add(3*level), watches)
+		if got := sender.FPS(); got != 6.25 || strings.Contains(logged.String(), ` limit `) {
+			t.Errorf("%s: rate = %g, want 6.25 and no limit\n%s", name, got, logged.String())
+		}
+		show(start.Add(8*level), always)
+		if got := sender.FPS(); got != 7.8125 || !strings.Contains(logged.String(), ` limit fps=7.8125 `) {
+			t.Errorf("%s: rate = %g once back, want the limit 7.8125\n%s", name, got, logged.String())
+		}
+		if strings.Contains(logged.String(), `next_fps=0`) {
+			t.Errorf("%s: logged a next rate for a level that was not judged\n%s", name, logged.String())
+		}
+	}
+}
+
 // A read of some symbols of a docked code counts for their parts: one
 // without the primary counts too, and one of the primary alone does not
 // count for the whole code.

@@ -145,6 +145,9 @@ type liveStream struct {
 	read       map[int64]bool // symbols written in the window and read
 	readParts  int            // the parts they carry
 	misses     map[string]int
+	// watched marks the stretches of the window, each as long as the
+	// settle time, in which the receiver captured a frame.
+	watched [steerWindow / steerSettle]bool
 
 	best    float64 // the most new codes a second of a level
 	bestFPS float64
@@ -180,6 +183,23 @@ func (c *writtenCode) symbols() iter.Seq2[int64, int] {
 func (ls *liveStream) inWindow(t time.Time) bool {
 	from := ls.levelStart.Add(steerSettle)
 	return !t.Before(from) && t.Before(from.Add(steerWindow))
+}
+
+// saw notes when the receiver captured a frame, so that a rate too fast
+// to read can be told from a receiver that was not looking. A frame
+// without a capture time cannot tell them apart and stands for the whole
+// window.
+func (ls *liveStream) saw(captureMS int64) {
+	if captureMS == 0 {
+		for i := range ls.watched {
+			ls.watched[i] = true
+		}
+		return
+	}
+	at := time.UnixMilli(captureMS).Add(-ls.offset)
+	if ls.inWindow(at) {
+		ls.watched[at.Sub(ls.levelStart.Add(steerSettle))/steerSettle] = true
+	}
 }
 
 func (d *decoderDiag) open(id int64, path string, st *jabstream.Stream, sender *jabstream.Sender, steered bool, at time.Time) *liveStream {
@@ -277,8 +297,10 @@ func (d *decoderDiag) sent(ls *liveStream, seq int64, parts []int, at time.Time)
 // a steered stream it returns the next rate, or 0 to keep the rate:
 // the rate rises while the new parts read a second rise, and settles on
 // the best one once they fall. Until a read arrives there is nothing to
-// judge, and the rate stays. New parts are counted in codes' worth, so a
-// docked code of which some symbols read counts as a fraction.
+// judge, and the rate stays. It also stays if they fall while the receiver
+// was not looking for part of the window. New parts are counted in codes'
+// worth, so a docked code of which some symbols read counts as a
+// fraction.
 func (ls *liveStream) endLevel(at time.Time) (report string, next float64) {
 	fps := ls.sender.FPS()
 	fresh := float64(ls.readParts*barcodestream.PartLen) / float64(ls.frameBytes)
@@ -310,7 +332,7 @@ func (ls *liveStream) endLevel(at time.Time) (report string, next float64) {
 			} else {
 				next = min(fps*steerStep, maxJABFPS)
 			}
-		} else {
+		} else if !slices.Contains(ls.watched[:], false) {
 			ls.done = true
 			next = ls.bestFPS
 		}
@@ -318,7 +340,7 @@ func (ls *liveStream) endLevel(at time.Time) (report string, next float64) {
 			limit := fmt.Sprintf(`jab steer stream=%d limit fps=%g symbols/s=%.2f KiB/s=%.2f`,
 				ls.id, ls.bestFPS, ls.best, ls.best*float64(ls.frameBytes)/1024)
 			report = strings.TrimPrefix(report+"\n"+limit, "\n")
-		} else if report != `` {
+		} else if report != `` && next > 0 {
 			report += fmt.Sprintf(` next_fps=%g`, next)
 		}
 	}
@@ -326,6 +348,7 @@ func (ls *liveStream) endLevel(at time.Time) (report string, next float64) {
 	ls.shown, ls.reads, ls.readParts = 0, 0, 0
 	clear(ls.read)
 	clear(ls.misses)
+	clear(ls.watched[:])
 	return report, next
 }
 
@@ -339,6 +362,7 @@ func (d *decoderDiag) records(batch []decoderRecord) {
 		if r.FileID == `` || r.Seq == nil {
 			if ls := d.lastRead; ls != nil {
 				ls.misses[outcomeName(r.Outcome)]++
+				ls.saw(r.CaptureMS)
 			}
 			continue
 		}
@@ -376,6 +400,7 @@ func (d *decoderDiag) records(batch []decoderRecord) {
 				ls.offset, ls.haveOffset = offset, true
 			}
 		}
+		ls.saw(r.CaptureMS)
 	}
 }
 
