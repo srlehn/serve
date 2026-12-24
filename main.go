@@ -51,6 +51,10 @@ const (
 	httpsPort          = `:8443`
 	maxBarcodeFileSize = 64 << 20
 
+	// filesPath is the address of the served directory. Below it is nothing
+	// else, so that no file's name can be one of serve's own addresses.
+	filesPath = `/f/`
+
 	// Limits of the settings a /jab/ request may choose. Version and
 	// ECC span what JAB Code defines, and an area holds no more than
 	// nine of the largest symbols, so the rate bounds the work one LAN
@@ -210,6 +214,7 @@ func newServer(files fs.FS, uploadRoot *os.Root, logger *log.Logger, uploadLimit
 	}
 	s.browser, err = filebrowser.NewHandler(
 		files,
+		filebrowser.WithPrefix(filesPath),
 		filebrowser.WithRenderer(s.renderDirectory),
 		filebrowser.WithErrorHandler(s.requestError),
 	)
@@ -221,14 +226,15 @@ func newServer(files fs.FS, uploadRoot *os.Root, logger *log.Logger, uploadLimit
 
 func (s *server) mux() *http.ServeMux {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/", s.page)
+	mux.HandleFunc(filesPath, s.page)
+	// Not a permanent redirect: a browser would keep it for whatever listens
+	// at this address later.
+	mux.Handle("/{$}", http.RedirectHandler(filesPath, http.StatusFound))
 	mux.HandleFunc("/.serve/archive", s.archive)
 	mux.HandleFunc("/.serve/archive-status", s.archiveStatus)
-	// The page links these. At /favicon.ico they would hide a served file.
 	mux.HandleFunc("/.serve/icon.svg", serveStatic(`image/svg+xml`, []byte(icon.SVG())))
 	mux.HandleFunc("/.serve/icon.ico", serveStatic(`image/x-icon`, s.iconICO))
 	mux.HandleFunc("/.serve/icon.png", serveStatic(`image/png`, s.iconPNG))
-	mux.HandleFunc("/.serve/", http.NotFound)
 	if s.uploadRoot != nil {
 		mux.HandleFunc("/upload", s.upload)
 	}
@@ -1423,9 +1429,9 @@ func (s *server) renderDirectory(w io.Writer, req *http.Request, directory fileb
 	currentPath := `/`
 	var crumbs []pageCrumb // none in the root, which has nothing above it
 	if directory.Name != `.` {
-		crumbs = append(crumbs, pageCrumb{Name: `Root`, Href: `/`})
+		crumbs = append(crumbs, pageCrumb{Name: `Root`, Href: filesPath})
 		currentPath += directory.Name + `/`
-		prefix := `/`
+		prefix := filesPath
 		for _, part := range strings.Split(directory.Name, `/`) {
 			prefix += part + `/`
 			crumbs = append(crumbs, pageCrumb{Name: part, Href: (&url.URL{Path: prefix}).EscapedPath()})

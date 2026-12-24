@@ -15,6 +15,10 @@ Run `serve webui` from the directory you want to share. It listens on `:8000`
 scannable QR codes. The page supports browsing, uploads, downloads, folder
 archives, and QR and JAB Code transfers.
 
+The shared files and folders have their addresses below `/f/`, such as
+`http://192.168.0.2:8000/f/photos/a.jpg`, so that none of them can have the
+address of a part of serve. `/` leads there.
+
 From a checkout, `make build` builds the `serve` binary and `make run` starts
 the server. Both enable high-color JAB encoding and decoding, as do
 `make test` and `make static-html`. The tests also try the page in a real

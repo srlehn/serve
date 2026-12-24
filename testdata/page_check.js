@@ -149,7 +149,7 @@
         uploadConfirm.checked = true;
         uploadButton.click();
         await until('an upload completes', () => uploadStatus.textContent === 'upload complete' && settled());
-        check('the uploaded file is there', await (await fetch('/new.txt')).text() === 'new');
+        check('the uploaded file is there', await (await fetch('/f/new.txt')).text() === 'new');
 
         uploadInput.files = choose('large.bin', new Uint8Array(32 << 20)).files;
         uploadButton.click();
@@ -161,7 +161,7 @@
         check('a dropped file waits before it replaces one', uploadStatus.textContent.startsWith('Already listed') && !uploadRequest);
         drop(choose('new.txt', 'other')); // not listed yet, but on the server
         await until('the server refuses to replace a file unasked', () => uploadStatus.textContent.startsWith('not replaced: new.txt') && settled());
-        check('the file is as it was', await (await fetch('/new.txt')).text() === 'new');
+        check('the file is as it was', await (await fetch('/f/new.txt')).text() === 'new');
     }
 
     for (const part of [transfers, defaultRates, scanner, earlyName, recovery, uploads]) {

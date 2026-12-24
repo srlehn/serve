@@ -17,6 +17,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -181,7 +182,7 @@ func TestSymlinkDirectoryIsNotFollowed(t *testing.T) {
 	}
 
 	rec := httptest.NewRecorder()
-	srv.page(rec, httptest.NewRequest(http.MethodGet, `/linked-dir/`, nil))
+	srv.page(rec, httptest.NewRequest(http.MethodGet, `/f/linked-dir/`, nil))
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("symlink directory status = %d, want 404", rec.Code)
 	}
@@ -202,13 +203,13 @@ func TestSymlinkDirectoryIsNotFollowed(t *testing.T) {
 	}
 
 	rec = httptest.NewRecorder()
-	srv.page(rec, httptest.NewRequest(http.MethodGet, `/linked-file.txt`, nil))
+	srv.page(rec, httptest.NewRequest(http.MethodGet, `/f/linked-file.txt`, nil))
 	if rec.Code != http.StatusOK || rec.Body.String() != `inside` {
 		t.Fatalf("symlink file response = %d %q", rec.Code, rec.Body.String())
 	}
 
 	rec = httptest.NewRecorder()
-	srv.page(rec, httptest.NewRequest(http.MethodGet, `/`, nil))
+	srv.page(rec, httptest.NewRequest(http.MethodGet, `/f/`, nil))
 	if !strings.Contains(rec.Body.String(), `symlink directory not served`) {
 		t.Fatalf("directory listing does not explain skipped symlink: %q", rec.Body.String())
 	}
@@ -223,7 +224,7 @@ func TestBadUploadDoesNotBreakLaterRequests(t *testing.T) {
 	}
 
 	rec = httptest.NewRecorder()
-	srv.page(rec, httptest.NewRequest(http.MethodGet, `/`, nil))
+	srv.page(rec, httptest.NewRequest(http.MethodGet, `/f/`, nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("request after bad upload = %d, want 200", rec.Code)
 	}
@@ -578,7 +579,7 @@ func TestDirectoryListingEscapesFileURLs(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := httptest.NewRecorder()
-	srv.page(rec, httptest.NewRequest(http.MethodGet, `/`, nil))
+	srv.page(rec, httptest.NewRequest(http.MethodGet, `/f/`, nil))
 	want := `href="` + url.PathEscape(name) + `"`
 	if !strings.Contains(rec.Body.String(), want) {
 		t.Fatalf("listing does not contain %q: %q", want, rec.Body.String())
@@ -609,12 +610,12 @@ func TestServerReadSideUsesProvidedFS(t *testing.T) {
 	}
 
 	rec := httptest.NewRecorder()
-	srv.page(rec, httptest.NewRequest(http.MethodGet, `/virtual.txt`, nil))
+	srv.page(rec, httptest.NewRequest(http.MethodGet, `/f/virtual.txt`, nil))
 	if rec.Code != http.StatusOK || rec.Body.String() != `virtual tree` {
 		t.Fatalf("virtual file response = %d %q", rec.Code, rec.Body.String())
 	}
 	rec = httptest.NewRecorder()
-	srv.page(rec, httptest.NewRequest(http.MethodGet, `/root-only.txt`, nil))
+	srv.page(rec, httptest.NewRequest(http.MethodGet, `/f/root-only.txt`, nil))
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("writable-root-only file status = %d, want 404", rec.Code)
 	}
@@ -633,7 +634,7 @@ func TestServerWithoutUploadRootIsReadOnly(t *testing.T) {
 	handler := srv.mux()
 
 	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, `/`, nil))
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, `/f/`, nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("read-only listing status = %d", rec.Code)
 	}
@@ -645,15 +646,54 @@ func TestServerWithoutUploadRootIsReadOnly(t *testing.T) {
 	}
 
 	rec = httptest.NewRecorder()
-	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, `/upload`, nil))
-	if rec.Code != http.StatusOK || rec.Body.String() != `ordinary file` {
-		t.Fatalf("read-only /upload file response = %d %q", rec.Code, rec.Body.String())
-	}
-
-	rec = httptest.NewRecorder()
 	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, `/upload`, nil))
-	if rec.Code != http.StatusMethodNotAllowed {
-		t.Fatalf("read-only upload POST status = %d, want 405", rec.Code)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("read-only upload POST status = %d, want 404", rec.Code)
+	}
+}
+
+// Files and folders that have the names of serve's own addresses are listed,
+// open at the link of the listing, and take nothing from serve.
+func TestFilesDoNotCollideWithServe(t *testing.T) {
+	srv, dir := testServer(t)
+	mux := srv.mux()
+	get := func(target string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
+		return rec
+	}
+	for _, name := range []string{
+		`upload`, `qrurl`, `style.css`, `wasm_exec.js`, `qrworker.js`, `jabworker.js`, `qrstream.wasm`, `jabstream.wasm`,
+		`qr/file`, `jab/file`, `.serve/icon.svg`, `f/file`, `run/codes`, `diag/rate`, `log`, `framestore`,
+	} {
+		if err := os.MkdirAll(filepath.Join(dir, filepath.Dir(name)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(`mine`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		folder, file := path.Split(name)
+		if folder != `` && !strings.Contains(get(`/f/`).Body.String(), `href="`+folder+`"`) {
+			t.Errorf("the listing has no link to %s", folder)
+		}
+		if !strings.Contains(get(`/f/`+folder).Body.String(), `href="`+file+`"`) {
+			t.Errorf("the listing has no link to %s", name)
+		}
+		if rec := get(`/f/` + name); rec.Code != http.StatusOK || rec.Body.String() != `mine` {
+			t.Errorf("%s: %d %.40q", name, rec.Code, rec.Body.String())
+		}
+	}
+	if rec := get(`/style.css`); !bytes.Equal(rec.Body.Bytes(), styleCSS) {
+		t.Errorf("/style.css is not serve's own: %d %.40q", rec.Code, rec.Body.String())
+	}
+	if rec := get(`/f`); rec.Code/100 != 3 || rec.Header().Get(`Location`) != `/f/` {
+		t.Errorf("/f: %d to %q", rec.Code, rec.Header().Get(`Location`))
+	}
+	if rec := get(`/`); rec.Code != http.StatusFound || rec.Header().Get(`Location`) != `/f/` {
+		t.Errorf("/: %d to %q, want a temporary redirect to /f/", rec.Code, rec.Header().Get(`Location`))
+	}
+	if rec := get(`/log`); rec.Code != http.StatusNotFound {
+		t.Errorf("a file outside /f/: %d, want 404", rec.Code)
 	}
 }
 
@@ -714,7 +754,7 @@ func TestDirectoryListingUsesFileTypeIconSprite(t *testing.T) {
 	}
 
 	rec := httptest.NewRecorder()
-	srv.page(rec, httptest.NewRequest(http.MethodGet, `/`, nil))
+	srv.page(rec, httptest.NewRequest(http.MethodGet, `/f/`, nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("listing status = %d, body %q", rec.Code, rec.Body.String())
 	}
@@ -764,7 +804,7 @@ func TestDirectoryListingSortsFoldersBeforeFiles(t *testing.T) {
 	}
 
 	rec := httptest.NewRecorder()
-	srv.page(rec, httptest.NewRequest(http.MethodGet, `/`, nil))
+	srv.page(rec, httptest.NewRequest(http.MethodGet, `/f/`, nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("listing status = %d, body %q", rec.Code, rec.Body.String())
 	}
@@ -813,7 +853,7 @@ func TestRawFilesUseSafeContentTypes(t *testing.T) {
 				t.Fatal(err)
 			}
 			rec := httptest.NewRecorder()
-			srv.page(rec, httptest.NewRequest(http.MethodGet, `/`+tt.name, nil))
+			srv.page(rec, httptest.NewRequest(http.MethodGet, `/f/`+tt.name, nil))
 			if rec.Code != http.StatusOK {
 				t.Fatalf("raw file status = %d", rec.Code)
 			}
@@ -830,7 +870,7 @@ func TestRawFilesUseSafeContentTypes(t *testing.T) {
 	}
 
 	rec := httptest.NewRecorder()
-	srv.page(rec, httptest.NewRequest(http.MethodGet, `/`, nil))
+	srv.page(rec, httptest.NewRequest(http.MethodGet, `/f/`, nil))
 	if got := rec.Header().Get(`Content-Type`); got != `text/html; charset=utf-8` {
 		t.Fatalf("generated page content type = %q", got)
 	}
@@ -846,14 +886,14 @@ func TestResponsiveDirectoryPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := httptest.NewRecorder()
-	srv.page(rec, httptest.NewRequest(http.MethodGet, `http://serve.test:8000/a%20&%20b/`, nil))
+	srv.page(rec, httptest.NewRequest(http.MethodGet, `http://serve.test:8000/f/a%20&%20b/`, nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("page status = %d: %s", rec.Code, rec.Body.String())
 	}
 	body := rec.Body.String()
 	for _, want := range []string{
 		`<html lang="en">`,
-		`href="/a%20&amp;%20b/" aria-current="page">a &amp; b`,
+		`href="/f/a%20&amp;%20b/" aria-current="page">a &amp; b`,
 		`id="uploadTitle">Upload to /a &amp; b/`,
 		`href="test.txt" download`,
 		`data-size="1536"`,
@@ -861,7 +901,7 @@ func TestResponsiveDirectoryPage(t *testing.T) {
 		`id="sortSize"`,
 		`id="archiveNotices"`,
 		`href="/style.css"`,
-		`id="connectAddress" href="http://serve.test:8000/a%20&amp;%20b/"`,
+		`id="connectAddress" href="http://serve.test:8000/f/a%20&amp;%20b/"`,
 		`id="closeSenderButton" title="Close sender" aria-label="Close sender"`,
 		`<canvas role="img"`,
 		`id="developerMode"`,
@@ -888,9 +928,9 @@ func TestRootHasNoBreadcrumbs(t *testing.T) {
 		t.Fatal(err)
 	}
 	for path, want := range map[string]string{
-		`/`:     ``,
-		`/a/`:   `<a href="/">Root</a><a href="/a/" aria-current="page">a</a>`,
-		`/a/b/`: `<a href="/">Root</a><a href="/a/">a</a><a href="/a/b/" aria-current="page">b</a>`,
+		`/f/`:     ``,
+		`/f/a/`:   `<a href="/f/">Root</a><a href="/f/a/" aria-current="page">a</a>`,
+		`/f/a/b/`: `<a href="/f/">Root</a><a href="/f/a/">a</a><a href="/f/a/b/" aria-current="page">b</a>`,
 	} {
 		rec := httptest.NewRecorder()
 		srv.page(rec, httptest.NewRequest(http.MethodGet, path, nil))
@@ -904,7 +944,7 @@ func TestRootHasNoBreadcrumbs(t *testing.T) {
 func TestUploadPageUsesControlledSubmission(t *testing.T) {
 	srv, _ := testServer(t)
 	rec := httptest.NewRecorder()
-	srv.page(rec, httptest.NewRequest(http.MethodGet, `/`, nil))
+	srv.page(rec, httptest.NewRequest(http.MethodGet, `/f/`, nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("page status = %d", rec.Code)
 	}
@@ -944,13 +984,13 @@ func TestCameraScannerProvidesRecoveryUI(t *testing.T) {
 	srv, _ := testServer(t)
 	handler := srv.mux()
 	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, `http://serve.test:8000/?target=file`, nil))
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, `http://serve.test:8000/f/?target=file`, nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("page status = %d, body %q", rec.Code, rec.Body.String())
 	}
 	body := rec.Body.String()
 	for _, want := range []string{
-		`data-https-url="https://serve.test:8443/?target=file"`,
+		`data-https-url="https://serve.test:8443/f/?target=file"`,
 		`data-scanner-id="qr"`,
 		`data-worker-url="/qrworker.js"`,
 		`data-idle-prompt="point the camera at the QR codes"`,
@@ -1089,7 +1129,7 @@ func TestTransferActionsRendered(t *testing.T) {
 	}
 
 	rec := httptest.NewRecorder()
-	srv.page(rec, httptest.NewRequest(http.MethodGet, `/`, nil))
+	srv.page(rec, httptest.NewRequest(http.MethodGet, `/f/`, nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("page status = %d, body %q", rec.Code, rec.Body.String())
 	}
@@ -1150,7 +1190,7 @@ func TestTransferActionsRendered(t *testing.T) {
 func TestHandlerMethodsAndOrigins(t *testing.T) {
 	srv, _ := testServer(t)
 	rec := httptest.NewRecorder()
-	srv.page(rec, httptest.NewRequest(http.MethodPost, `/`, nil))
+	srv.page(rec, httptest.NewRequest(http.MethodPost, `/f/`, nil))
 	if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get(`Allow`) != `GET, HEAD` {
 		t.Fatalf("wrong-method response = %d Allow=%q", rec.Code, rec.Header().Get(`Allow`))
 	}
@@ -1546,7 +1586,7 @@ func TestRootFolderSends(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec := httptest.NewRecorder()
-	srv.page(rec, httptest.NewRequest(http.MethodGet, `/`, nil))
+	srv.page(rec, httptest.NewRequest(http.MethodGet, `/f/`, nil))
 	for _, want := range []string{`data-transport-id="qr" data-name="this directory" href="/qr/"`, `data-transport-id="jab" data-name="this directory"`, `href="/jab/"`} {
 		if !strings.Contains(rec.Body.String(), want) {
 			t.Errorf("root page does not contain %q", want)
@@ -1774,7 +1814,7 @@ func TestDebugFeaturesAreOff(t *testing.T) {
 			t.Errorf("%s: status %d, want 404", path, rec.Code)
 		}
 	}
-	for _, target := range []string{`/`, `/qrworker.js?log=1`, `/jabworker.js?log=1`} {
+	for _, target := range []string{`/f/`, `/qrworker.js?log=1`, `/jabworker.js?log=1`} {
 		body := get(target).Body.String()
 		for _, path := range paths {
 			if strings.Contains(body, `'`+path+`'`) || strings.Contains(body, `"`+path+`"`) {
@@ -1795,7 +1835,7 @@ func TestPageNamesTheDefaults(t *testing.T) {
 	}
 	srv, _ := testServer(t)
 	rec := httptest.NewRecorder()
-	srv.mux().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, `/`, nil))
+	srv.mux().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, `/f/`, nil))
 	for _, want := range []string{`placeholder="default (2)"`, `const defaultECC = ` + string(levels) + `;`, `const defaultFPS = ` + string(rates) + `;`} {
 		if !strings.Contains(rec.Body.String(), want) {
 			t.Errorf("page lacks %s", want)

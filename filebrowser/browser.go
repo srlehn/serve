@@ -110,9 +110,23 @@ func WithErrorHandler(errorHandler ErrorHandler) Options {
 	}
 }
 
+// WithPrefix sets the URL path of the root directory, "/" by default. It
+// begins and ends with a slash. Requests keep their full path, so that
+// renderers and error handlers see the one the client asked for.
+func WithPrefix(prefix string) Options {
+	return func(handler *Handler) error {
+		if !strings.HasPrefix(prefix, `/`) || !strings.HasSuffix(prefix, `/`) {
+			return fmt.Errorf(`filebrowser: prefix %q does not begin and end with a slash`, prefix)
+		}
+		handler.prefix = prefix
+		return nil
+	}
+}
+
 // Handler serves files and directory listings from an fs.FS.
 type Handler struct {
 	files        fs.FS
+	prefix       string
 	render       Renderer
 	contentType  string
 	errorHandler ErrorHandler
@@ -126,6 +140,7 @@ func NewHandler(files fs.FS, opts ...Options) (*Handler, error) {
 	}
 	handler := &Handler{
 		files:       files,
+		prefix:      `/`,
 		render:      renderDefault,
 		contentType: `text/html; charset=utf-8`,
 	}
@@ -162,7 +177,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		methodNotAllowed(w, http.MethodGet, http.MethodHead)
 		return
 	}
-	name, err := requestName(req.URL.Path)
+	name, err := h.requestName(req.URL.Path)
 	if err != nil {
 		http.NotFound(w, req)
 		return
@@ -324,9 +339,9 @@ func ReadDir(files fs.FS, name string) ([]Entry, error) {
 	return entries, nil
 }
 
-func requestName(urlPath string) (string, error) {
-	name := strings.TrimPrefix(urlPath, `/`)
-	if name == urlPath {
+func (h *Handler) requestName(urlPath string) (string, error) {
+	name, ok := strings.CutPrefix(urlPath, h.prefix)
+	if !ok {
 		return ``, fs.ErrInvalid
 	}
 	name = strings.TrimSuffix(name, `/`)

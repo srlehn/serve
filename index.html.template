@@ -18,7 +18,7 @@
             sessionStorage.setItem('serve.visited', '1');
         } catch { return false; }
         return !location.search && !location.hash &&
-            (location.protocol === 'file:' || location.pathname === '/');
+            (location.protocol === 'file:' || location.pathname === '/f/');
     }
     if (startsInReceive()) document.documentElement.classList.add('receive-start');
     </script>{{end}}

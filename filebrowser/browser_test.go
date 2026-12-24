@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -110,6 +111,47 @@ func TestHandlerRedirectsDirectoriesAndValidatesMethods(t *testing.T) {
 	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, `/missing`, nil))
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("missing response = %d", rec.Code)
+	}
+}
+
+func TestHandlerWithPrefix(t *testing.T) {
+	files := fstest.MapFS{`folder/file`: {Data: []byte(`x`)}}
+	var rendered []string
+	handler, err := NewHandler(files, WithPrefix(`/f/`), WithRenderer(func(_ io.Writer, req *http.Request, directory Directory) error {
+		rendered = append(rendered, req.URL.Path+` `+directory.Name)
+		return nil
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for target, want := range map[string]struct {
+		code     int
+		location string
+	}{
+		`/f/`:            {http.StatusOK, ``},
+		`/f/folder`:      {http.StatusMovedPermanently, `/f/folder/`},
+		`/f/folder/`:     {http.StatusOK, ``},
+		`/f/folder/file`: {http.StatusOK, ``},
+		`/f`:             {http.StatusNotFound, ``},
+		`/`:              {http.StatusNotFound, ``},
+		`/folder/file`:   {http.StatusNotFound, ``},
+		`/f//folder/`:    {http.StatusNotFound, ``},
+		`/f/../folder/`:  {http.StatusNotFound, ``},
+	} {
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
+		if rec.Code != want.code || rec.Header().Get(`Location`) != want.location {
+			t.Errorf("%s: %d to %q, want %d to %q", target, rec.Code, rec.Header().Get(`Location`), want.code, want.location)
+		}
+	}
+	slices.Sort(rendered)
+	if want := []string{`/f/ .`, `/f/folder/ folder`}; !slices.Equal(rendered, want) {
+		t.Errorf("rendered %q, want %q", rendered, want)
+	}
+	for _, prefix := range []string{``, `f/`, `/f`} {
+		if _, err := NewHandler(files, WithPrefix(prefix)); err == nil {
+			t.Errorf("prefix %q accepted", prefix)
+		}
 	}
 }
 

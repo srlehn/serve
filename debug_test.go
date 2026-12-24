@@ -190,7 +190,7 @@ func TestBrowserLoggingEnabledAndDefensive(t *testing.T) {
 	handler := srv.mux()
 
 	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, `/`, nil))
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, `/f/`, nil))
 	body := rec.Body.String()
 	if !strings.Contains(body, `fetch('/log'`) || !strings.Contains(body, `searchParams.set('log', '1')`) {
 		t.Fatalf("enabled page omits browser logging code: %q", body)
@@ -240,7 +240,7 @@ func TestBrowserLoggingEnabledAndDefensive(t *testing.T) {
 func TestPageAsksForTheSteeredRate(t *testing.T) {
 	srv, _ := testServerWithDebug(t, log.New(io.Discard, ``, 0), `--decoder-diag`, t.TempDir()+`/`)
 	rec := httptest.NewRecorder()
-	srv.mux().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, `/`, nil))
+	srv.mux().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, `/f/`, nil))
 	if !strings.Contains(rec.Body.String(), streamRatePath) {
 		t.Errorf("the page does not ask %s", streamRatePath)
 	}

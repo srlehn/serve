@@ -23,8 +23,8 @@ func TestPageAssetsAreServed(t *testing.T) {
 	srv, _ := testServer(t)
 	mux := srv.mux()
 	asset := regexp.MustCompile(`["'](/(?:\.serve/)?[\w.]+\.(?:css|js|wasm|svg|ico|png))["'?]`)
-	seen := map[string]bool{`/`: true}
-	for paths := []string{`/`}; len(paths) > 0; paths = paths[1:] {
+	seen := map[string]bool{`/f/`: true}
+	for paths := []string{`/f/`}; len(paths) > 0; paths = paths[1:] {
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, paths[0], nil))
 		if rec.Code != http.StatusOK || rec.Body.Len() == 0 {
@@ -79,7 +79,7 @@ func checkPageInBrowser(t *testing.T, srv *server, dir, script string) {
 	result := make(chan string, 1)
 	served := srv.mux()
 	mux := http.NewServeMux()
-	mux.HandleFunc(`/{$}`, func(w http.ResponseWriter, req *http.Request) {
+	mux.HandleFunc(`/f/{$}`, func(w http.ResponseWriter, req *http.Request) {
 		rec := httptest.NewRecorder()
 		served.ServeHTTP(rec, req)
 		w.Header().Set(`Content-Type`, rec.Header().Get(`Content-Type`))
@@ -98,7 +98,7 @@ func checkPageInBrowser(t *testing.T, srv *server, dir, script string) {
 
 	browser := exec.Command(command[0], append(command[1:],
 		`--headless=new`, `--user-data-dir=`+t.TempDir(), `--no-first-run`,
-		`--use-fake-device-for-media-stream`, `--use-fake-ui-for-media-stream`, ts.URL)...)
+		`--use-fake-device-for-media-stream`, `--use-fake-ui-for-media-stream`, ts.URL+filesPath)...)
 	// Wait returns once every process that could write here is gone, and
 	// with them those that still write to the profile directory.
 	var output bytes.Buffer

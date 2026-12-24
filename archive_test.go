@@ -276,7 +276,7 @@ func TestDirectoryListingOffersArchiveDownloads(t *testing.T) {
 		t.Fatal(err)
 	}
 	recorder := httptest.NewRecorder()
-	srv.page(recorder, httptest.NewRequest(http.MethodGet, `/`, nil))
+	srv.page(recorder, httptest.NewRequest(http.MethodGet, `/f/`, nil))
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("listing status = %d", recorder.Code)
 	}
