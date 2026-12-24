@@ -1794,6 +1794,10 @@ func (s *server) upload(w http.ResponseWriter, req *http.Request) {
 			if errors.As(err, &maxErr) {
 				status = http.StatusRequestEntityTooLarge
 				message = `upload exceeds configured limit`
+			} else if errors.Unwrap(err) == nil && err != io.ErrUnexpectedEOF {
+				// not a failed read but a body that does not parse, and
+				// the parser quotes the line, which can be from a file
+				err = errors.New(`malformed multipart body`)
 			}
 			s.requestError(w, req, status, message, err)
 			return
@@ -1805,6 +1809,14 @@ func (s *server) upload(w http.ResponseWriter, req *http.Request) {
 		}
 		written, err := s.storeUpload(dir, name, p, replace)
 		p.Close()
+		// One line for each file: a request that fails leaves the files
+		// before the failure stored, and only the log tells which.
+		path := filepath.ToSlash(filepath.Join(dir, name))
+		if err != nil {
+			s.logger.Printf("upload path=%q error=%q", path, err.Error())
+		} else {
+			s.logger.Printf("upload path=%q bytes=%d", path, written)
+		}
 		if !replace && errors.Is(err, fs.ErrExist) {
 			// the other files of the request are stored all the same;
 			// reading on also lets the client see the answer
@@ -1830,7 +1842,6 @@ func (s *server) upload(w http.ResponseWriter, req *http.Request) {
 			s.requestError(w, req, status, message, err)
 			return
 		}
-		s.logger.Printf("upload path=%q bytes=%d", filepath.ToSlash(filepath.Join(dir, name)), written)
 	}
 	if len(taken) > 0 {
 		s.requestError(w, req, http.StatusConflict, `not replaced: `+strings.Join(taken, `, `), nil)

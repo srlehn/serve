@@ -675,6 +675,81 @@ func TestUploadStoresMultipleFiles(t *testing.T) {
 	}
 }
 
+// The log has one line for each file that the server came to, with its
+// name quoted and nothing of its content, however the upload ends.
+func TestUploadLogNamesEachFile(t *testing.T) {
+	const content = `secret content`
+	hostile := "a\n\x1b[2J\u202eupload path=\"b\" bytes=1"
+	part := func(name, data string) string {
+		return "--limit\r\nContent-Disposition: form-data; name=\"file\"; filename*=UTF-8''" +
+			strings.ReplaceAll(url.QueryEscape(name), `+`, `%20`) + "\r\n\r\n" + data + "\r\n"
+	}
+	const end = "--limit--\r\n"
+	good := part(`good.txt`, content)
+	for _, tt := range []struct {
+		name, body string
+		limit      int64
+		status     int
+		log        []string
+	}{
+		{`successful`, good + part(hostile, content) + end, 0, http.StatusNoContent, []string{
+			`upload path="good.txt" bytes=14`,
+			`upload path="a\n\x1b[2J\u202eupload path=\"b\" bytes=1" bytes=14`,
+		}},
+		{`partial`, good + part(`taken.txt`, content) + part(`last.txt`, content) + end, 0, http.StatusConflict, []string{
+			`upload path="good.txt" bytes=14`,
+			`upload path="taken.txt" error="file already exists"`,
+			`upload path="last.txt" bytes=14`,
+		}},
+		{`rejected name`, good + part(`..`, content) + part(`last.txt`, content) + end, 0, http.StatusBadRequest, []string{
+			`upload path="good.txt" bytes=14`,
+			`upload path=".." error="invalid argument"`,
+			`request method="POST" path="/upload" status=400 error="invalid argument"`,
+		}},
+		{`too long`, good + part(`long.txt`, strings.Repeat(content, 1000)) + end, 1000, http.StatusRequestEntityTooLarge, []string{
+			`upload path="good.txt" bytes=14`,
+			`upload path="long.txt" error="http: request body too large"`,
+			`request method="POST" path="/upload" status=413 error="http: request body too large"`,
+		}},
+		{`interrupted in a file`, good + strings.TrimSuffix(part(hostile, content), "\r\n"), 0, http.StatusBadRequest, []string{
+			`upload path="good.txt" bytes=14`,
+			`upload path="a\n\x1b[2J\u202eupload path=\"b\" bytes=1" error="unexpected EOF"`,
+			`request method="POST" path="/upload" status=400 error="unexpected EOF"`,
+		}},
+		{`interrupted between files`, good, 0, http.StatusBadRequest, []string{
+			`upload path="good.txt" error="unexpected EOF"`,
+			`request method="POST" path="/upload" status=400 error="unexpected EOF"`,
+		}},
+		{`malformed`, good + "--limit " + content + "\r\n" + end, 0, http.StatusBadRequest, []string{
+			`upload path="good.txt" bytes=14`,
+			`request method="POST" path="/upload" status=400 error="malformed multipart body"`,
+		}},
+		{`malformed header`, good + "--limit\r\n" + content + "\r\n\r\n" + end, 0, http.StatusBadRequest, []string{
+			`upload path="good.txt" bytes=14`,
+			`request method="POST" path="/upload" status=400 error="malformed multipart body"`,
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			srv, dir := testServerWithOptions(t, log.New(&logs, ``, 0), false, tt.limit, ``)
+			if err := os.WriteFile(filepath.Join(dir, `taken.txt`), nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequest(http.MethodPost, `/upload?replace=false`, strings.NewReader(tt.body))
+			req.ContentLength = -1
+			req.Header.Set(`Content-Type`, `multipart/form-data; boundary=limit`)
+			rec := httptest.NewRecorder()
+			srv.upload(rec, req)
+			if rec.Code != tt.status {
+				t.Errorf("status = %d %q, want %d", rec.Code, rec.Body.String(), tt.status)
+			}
+			if got, want := logs.String(), strings.Join(tt.log, "\n")+"\n"; got != want {
+				t.Errorf("log:\n%swant:\n%s", got, want)
+			}
+		})
+	}
+}
+
 func TestDirectoryListingEscapesFileURLs(t *testing.T) {
 	srv, dir := testServer(t)
 	name := `what?# %.txt`
