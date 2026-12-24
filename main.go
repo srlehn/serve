@@ -178,6 +178,7 @@ type server struct {
 	uploadLimit     int64
 	frameStore      *frameStore
 	diag            *decoderDiag // nil unless --decoder-diag is set
+	runs            *conductor   // nil unless --run-script is set
 	archiveStatuses archiveStatusStore
 	parts           partMemory
 	jabStreams      atomic.Int64 // numbers the /jab/ streams
@@ -241,6 +242,9 @@ func (s *server) mux() *http.ServeMux {
 		mux.HandleFunc(decoderDiagPath, s.decoderRecords)
 		mux.HandleFunc(streamRatePath, s.streamRate)
 	}
+	if s.runs != nil {
+		s.runs.register(mux)
+	}
 	// instantiateStreaming requires the exact wasm content type.
 	mux.HandleFunc("/qrstream.wasm", serveStatic(`application/wasm`, qrWASM))
 	mux.HandleFunc("/jabstream.wasm", serveStatic(`application/wasm`, jabWASM))
@@ -260,6 +264,7 @@ func runWebUI(args []string, output io.Writer) error {
 	browserLogging := flags.Bool(`browser-log`, false, `log browser scanner diagnostics`)
 	storeFrames := flags.String(`store-frames`, ``, "store scanned camera frames as PNGs with this filename `PREFIX`, plus a metadata log (trailing / stores into a directory)")
 	decoderDiag := flags.String(`decoder-diag`, ``, `take a receiving decoder's records at `+decoderDiagPath+", log each JAB symbol sent, and steer the rate of JAB streams that set none; the logs get this filename `PREFIX` (trailing / stores into a directory)")
+	runScript := flags.String(`run-script`, ``, `lead hands-free test runs of a receiver at `+runPath+" by this script `FILE` (requires --decoder-diag)")
 	tlsCert := flags.String(`tls-cert`, ``, "TLS certificate PEM `FILE` (requires --tls-key)")
 	tlsKey := flags.String(`tls-key`, ``, "TLS private key PEM `FILE` (requires --tls-cert)")
 	var uploadLimit byteSizeValue
@@ -279,6 +284,15 @@ func runWebUI(args []string, output io.Writer) error {
 	srv, err := newServer(root.FS(), root, log.Default(), *browserLogging, int64(uploadLimit), *storeFrames, *decoderDiag)
 	if err != nil {
 		return err
+	}
+	if *runScript != `` {
+		if srv.diag == nil {
+			return errors.New("--run-script needs --decoder-diag for the records")
+		}
+		if srv.runs, err = newConductor(srv, *runScript); err != nil {
+			return fmt.Errorf(`run script: %w`, err)
+		}
+		log.Printf(`hands-free runs: open http://localhost%s%s on this display`, httpPort, runPath)
 	}
 	mux := srv.mux()
 
@@ -1107,16 +1121,21 @@ func (s *server) jab(w http.ResponseWriter, req *http.Request) {
 		s.requestError(w, req, http.StatusBadRequest, `the file does not fit a JAB Code stream with these settings`, err)
 		return
 	}
+	steered := req.URL.Query().Get(`fps`) == `` && !st.Still()
+	s.sendJAB(w, req, s.jabStreams.Add(1), req.URL.Path, st, steered)
+}
+
+// sendJAB sends the stream number id, going on after the parts of its file
+// that went out before, and logs it under path.
+func (s *server) sendJAB(w http.ResponseWriter, req *http.Request, id int64, path string, st *jabstream.Stream, steered bool) {
 	used := st.Options()
-	id := s.jabStreams.Add(1)
 	sender := &jabstream.Sender{Stream: st}
 	if !st.Still() {
 		sender.First = s.parts.first(st.FileID())
 	}
 	var live *liveStream
 	if s.diag != nil {
-		steered := req.URL.Query().Get(`fps`) == `` && !st.Still()
-		live = s.diag.open(id, req.URL.Path, st, sender, steered, time.Now())
+		live = s.diag.open(id, path, st, sender, steered, time.Now())
 		defer func() { s.diag.close(live, time.Now()) }()
 	}
 	sender.Sent = func(part uint64, parts []int, at time.Time) {
@@ -1146,7 +1165,7 @@ func (s *server) jab(w http.ResponseWriter, req *http.Request) {
 		geometry += ` quiet=0`
 	}
 	stream := fmt.Sprintf("stream=%d first=%d path=%q file_id=%08x bytes=%d colors=%d ecc=%d %s module=%d fps=%g",
-		id, sender.First, req.URL.Path, st.FileID(), st.MessageBytes(), used.Plan.Colors, used.Plan.ECC, geometry, used.ModulePx, used.FPS)
+		id, sender.First, path, st.FileID(), st.MessageBytes(), used.Plan.Colors, used.Plan.ECC, geometry, used.ModulePx, used.FPS)
 	s.logger.Printf(`jab stream start t=%d %s`, time.Now().UnixMilli(), stream)
 	sender.ServeHTTP(w, req)
 	s.logger.Printf(`jab stream end t=%d %s`, time.Now().UnixMilli(), stream)
@@ -1570,7 +1589,11 @@ type frameMeta struct {
 	Dropped int64 `json:"dropped,omitempty"`
 	// FileID ties a frame to its transfer: the stream fileID as 8
 	// lowercase hex digits, sent by a receiver that has read it.
-	FileID      string  `json:"file_id,omitempty"`
+	FileID string `json:"file_id,omitempty"`
+	// Step and Frame are a hands-free run's step and the frame's number
+	// in the decoder's records.
+	Step        int64   `json:"step,omitempty"`
+	Frame       int64   `json:"frame,omitempty"`
 	Width       int     `json:"width"`
 	Height      int     `json:"height"`
 	VideoWidth  int     `json:"video_width,omitempty"`
@@ -1668,11 +1691,15 @@ func (s *server) storeFrame(w http.ResponseWriter, req *http.Request) {
 	pageTime, _ := strconv.ParseInt(query.Get(`t`), 10, 64)
 	seq, _ := strconv.ParseInt(query.Get(`seq`), 10, 64)
 	dropped, _ := strconv.ParseInt(query.Get(`dropped`), 10, 64)
+	step, _ := strconv.ParseInt(query.Get(`step`), 10, 64)
+	frame, _ := strconv.ParseInt(query.Get(`frame`), 10, 64)
 	name, err := s.frameStore.store(img, frameMeta{
 		Time:        time.Now().Format(time.RFC3339Nano),
 		Seq:         seq,
 		Dropped:     dropped,
 		FileID:      fileID,
+		Step:        step,
+		Frame:       frame,
 		Width:       width,
 		Height:      height,
 		VideoWidth:  videoWidth,

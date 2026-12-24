@@ -48,14 +48,16 @@ run: wasm
 	$(GO) run -tags=$(JAB_TAGS) . webui
 
 # A session with all diagnostics on, by the binary as it was last built.
-# Each run gets a directory of its own under $SERVE_RUN_DIR, which .env may
-# set. The run's mkdir goes without -p so that it fails on a directory that
+# Each run gets a directory of its own under $SERVE_RUN_DIR, and with
+# $SERVE_RUN_SCRIPT it leads hands-free runs. .env may set both, and the
+# environment wins. The run's mkdir goes without -p so that it fails on a directory that
 # exists, and no run writes into the files of another.
 serve:
-	@[ -n "$$SERVE_RUN_DIR" ] || [ ! -f .env ] || . ./.env; \
+	@dir=$$SERVE_RUN_DIR; script=$$SERVE_RUN_SCRIPT; [ ! -f .env ] || . ./.env; \
+	SERVE_RUN_DIR=$${dir:-$$SERVE_RUN_DIR}; script=$${script:-$$SERVE_RUN_SCRIPT}; \
 	mkdir -p "$${SERVE_RUN_DIR:?must name the directory that takes the runs}" && \
 	time=$$(date +%Y.%m.%d_%T) && run="$$SERVE_RUN_DIR/$$time" && mkdir "$$run" && mkdir "$$run/log" && \
-	./serve webui --browser-log --tls-key ~/.config/serve/tls/key.pem --tls-cert ~/.config/serve/tls/cert.pem --decoder-diag "$$run/diag/" --store-frames "$$run/frames/" 2>&1 | tee "$$run/log/serve_session_$$time.log"
+	./serve webui --browser-log --tls-key ~/.config/serve/tls/key.pem --tls-cert ~/.config/serve/tls/cert.pem --decoder-diag "$$run/diag/" --store-frames "$$run/frames/" $${script:+--run-script "$$script"} 2>&1 | tee "$$run/log/serve_session_$$time.log"
 
 test: wasm
 	$(GO) vet -tags=$(JAB_TAGS) ./...

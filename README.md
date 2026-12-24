@@ -24,7 +24,8 @@ the server. Both enable high-color JAB encoding and decoding, as do
 a `.env` file in the checkout, which git ignores. A relative path counts from
 the checkout. Each run gets a new directory there, named by its start time, with
 the session log in `log/`. `diag/` and `frames/` appear with the first record or
-frame. The target expects a TLS key and certificate at
+frame. `SERVE_RUN_SCRIPT`, set in the same places, is the script for
+`--run-script`. The target expects a TLS key and certificate at
 `~/.config/serve/tls/key.pem` and `~/.config/serve/tls/cert.pem`.
 
 Pass server flags after `webui`, for example
@@ -43,6 +44,8 @@ Pass server flags after `webui`, for example
 - `--decoder-diag` take a receiving decoder's records and steer JAB streams,
   see [Decoder diagnostics](#decoder-diagnostics); the value is a filename
   prefix as for `--store-frames`
+- `--run-script` lead hands-free test runs of a receiving app by a script, see
+  [Hands-free runs](#hands-free-runs); needs `--decoder-diag`
 
 Browser diagnostics and frame storage require enabling Developer mode in the
 page settings as well as the corresponding server flag. The setting is stored
@@ -173,6 +176,47 @@ capturing for a while does not set the limit. In the page's developer settings
 an empty Symbols/s field leaves the rate to serve and shows the rate on screen
 beside `default`. The page reads it once a second from `/diag/rate?path=<path>`,
 with the stream's escaped path, as `{"fps":6.25}`.
+
+## Hands-free runs
+
+With `--run-script FILE` serve leads a phone through test runs, to find the
+settings that read best. Open `/run/` on the display, make it fullscreen and
+start the run in the app. The phone is then only held at the screen: serve tells
+it the settings of each step, waits until it has them, and shows the step's
+codes. Between the steps one still code of the next step's kind lets the camera
+settle.
+
+```json
+{
+  "seconds": 6, "repeat": 2, "order": "mirror",
+  "sender": {"colors": 32, "module": 8, "area": "236x131", "fps": 10},
+  "phone": {"focus": "held"},
+  "runs": [
+    {"name": "rate", "vary": {"sender.fps": [8, 10, 12]}},
+    {"name": "colors", "sets": [
+      {"sender.colors": 16, "sender.module": 9, "sender.area": "209x115"},
+      {"sender.colors": 32}
+    ]}
+  ]
+}
+```
+
+- `sender` takes the settings of a `/jab/` request. `module`, `fps` and either
+  `area` or `version` are required, as nothing may depend on the window.
+- `phone` takes whatever settings the app offers. A step that the phone or the
+  screen cannot do is left out, and the run's log says why.
+- `vary` shows every combination of its values, `sets` lists the combinations. A
+  run may replace every value that the script sets for all.
+- Each step is shown `repeat` times, in shuffled order. With `"order": "mirror"`
+  every second pass goes the other way.
+- `"capture": {"frames": 20}` asks the phone for pictures; needs
+  `--store-frames`.
+
+The script is read again before each run. Every join offers the next run, and one
+that did not reach its end is offered again. `<prefix><start>-run.jsonl` beside
+the decoder's records logs the steps with all settings, what the phone reports,
+and when each code was drawn. Each step sends random bytes of its own, so the
+file ID in a record names the step.
 
 ## License
 

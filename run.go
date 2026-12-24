@@ -1,0 +1,855 @@
+package main
+
+import (
+	"context"
+	crand "crypto/rand"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"image"
+	"io"
+	"maps"
+	"math"
+	"math/rand/v2"
+	"net/http"
+	"net/url"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/srlehn/serve/internal/modulestream"
+	"github.com/srlehn/serve/jabstream"
+)
+
+//go:embed run.html
+var runPage []byte
+
+const (
+	runPath = `/run/`
+
+	// maxRunSeconds and maxRunSteps bound what a mistyped script asks of
+	// the person who holds the phone.
+	maxRunSeconds = 600
+	maxRunSteps   = 1000
+
+	maxRunBody = 64 << 10
+	runPoll    = 25 * time.Second
+)
+
+// runLimits are how long a run waits, and how much it sends.
+type runLimits struct {
+	// bytes is the size of a step's file for each fileSeconds of it. It is
+	// more than a phone reads in that time, because a file read to its end
+	// would end the step.
+	bytes       int
+	fileSeconds float64
+	// silence ends a run whose phone asks for nothing.
+	silence time.Duration
+	// showWait is how long a step waits for its first code on screen.
+	showWait time.Duration
+	// displayGone is how long after its last request the page counts as
+	// open: it asks for the next codes as soon as it has an answer.
+	displayGone time.Duration
+}
+
+var defaultRunLimits = runLimits{bytes: 4 << 20, fileSeconds: 30, silence: time.Minute, showWait: 5 * time.Second, displayGone: 3 * time.Second}
+
+// runSettings are what a script sets for all its runs and each run for
+// itself.
+type runSettings struct {
+	Seconds float64        `json:"seconds"`
+	Repeat  int            `json:"repeat"`
+	Order   string         `json:"order"`
+	Sender  map[string]any `json:"sender"`
+	Phone   map[string]any `json:"phone"`
+	Capture struct {
+		Frames int `json:"frames"`
+	} `json:"capture"`
+}
+
+// runPlan is one run of a script: its cases are each shown repeat times.
+type runPlan struct {
+	name   string
+	cases  []runCase
+	repeat int
+	mirror bool
+}
+
+// runCase is one combination of the settings that a run varies.
+type runCase struct {
+	Seconds float64        `json:"seconds"`
+	Sender  url.Values     `json:"-"`
+	Shown   map[string]any `json:"sender"`
+	Phone   map[string]any `json:"phone"`
+	Frames  int            `json:"frames,omitempty"`
+	// Needs is the size of its codes in pixels of the screen.
+	Needs [2]int `json:"needs"`
+}
+
+// parseRunScript reads a script and tries every case, so that a mistake
+// shows when serve starts and not when somebody holds a phone.
+func parseRunScript(data []byte) ([]runPlan, error) {
+	var script struct {
+		runSettings
+		Runs []struct {
+			Name string `json:"name"`
+			runSettings
+			// Sets lists the cases, each by the settings it changes. Vary
+			// lists values of single settings, and every combination of
+			// them is a case. The keys are like "sender.fps".
+			Sets []map[string]any `json:"sets"`
+			Vary map[string][]any `json:"vary"`
+		} `json:"runs"`
+	}
+	dec := json.NewDecoder(strings.NewReader(string(data)))
+	dec.DisallowUnknownFields()
+	dec.UseNumber()
+	if err := dec.Decode(&script); err != nil {
+		return nil, err
+	}
+	if len(script.Runs) == 0 {
+		return nil, errors.New(`the script has no runs`)
+	}
+	var plans []runPlan
+	for _, run := range script.Runs {
+		fail := func(err error) ([]runPlan, error) { return nil, fmt.Errorf(`run %q: %w`, run.Name, err) }
+		if run.Name == `` || strings.Trim(run.Name, `abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.`) != `` {
+			return fail(errors.New(`a name needs letters, digits, "-", "_" or "."`))
+		}
+		plan := runPlan{name: run.Name, repeat: max(run.Repeat, 0)}
+		if plan.repeat == 0 {
+			plan.repeat = max(script.Repeat, 1)
+		}
+		order := run.Order
+		if order == `` {
+			order = script.Order
+		}
+		switch order {
+		case ``, `shuffle`:
+		case `mirror`:
+			plan.mirror = true
+		default:
+			return fail(fmt.Errorf(`order %q is neither "shuffle" nor "mirror"`, order))
+		}
+		base := runCase{Seconds: run.Seconds, Frames: run.Capture.Frames}
+		if base.Seconds == 0 {
+			base.Seconds = script.Seconds
+		}
+		if base.Frames == 0 {
+			base.Frames = script.Capture.Frames
+		}
+		if inRange := base.Seconds >= 0.1 && base.Seconds <= maxRunSeconds; !inRange || base.Frames < 0 {
+			return fail(fmt.Errorf(`a step needs 0.1 to %d seconds and no less than 0 frames`, maxRunSeconds))
+		}
+		base.Shown = merged(script.Sender, run.Sender)
+		base.Phone = merged(script.Phone, run.Phone)
+		plan.cases = []runCase{base}
+		if len(run.Sets) > 0 {
+			if len(run.Vary) > 0 {
+				return fail(errors.New(`a run has sets or vary, not both`))
+			}
+			plan.cases = nil
+			for _, set := range run.Sets {
+				next := base
+				for _, key := range slices.Sorted(maps.Keys(set)) {
+					var err error
+					if next, err = next.with(key, set[key]); err != nil {
+						return fail(err)
+					}
+				}
+				plan.cases = append(plan.cases, next)
+			}
+		}
+		for _, key := range slices.Sorted(maps.Keys(run.Vary)) {
+			var varied []runCase
+			for _, c := range plan.cases {
+				for _, value := range run.Vary[key] {
+					next, err := c.with(key, value)
+					if err != nil {
+						return fail(err)
+					}
+					varied = append(varied, next)
+				}
+			}
+			if plan.cases = varied; len(varied) == 0 {
+				return fail(fmt.Errorf(`vary %q has no values`, key))
+			}
+		}
+		if len(plan.cases)*plan.repeat > maxRunSteps {
+			return fail(fmt.Errorf(`more than %d steps`, maxRunSteps))
+		}
+		for i := range plan.cases {
+			if err := plan.cases[i].check(); err != nil {
+				return fail(err)
+			}
+		}
+		plans = append(plans, plan)
+	}
+	return plans, nil
+}
+
+// with returns the case with one setting changed, named like "phone.route".
+func (c runCase) with(key string, value any) (runCase, error) {
+	side, name, _ := strings.Cut(key, `.`)
+	change := map[string]any{name: value}
+	switch {
+	case name != `` && side == `sender`:
+		c.Shown = merged(c.Shown, change)
+	case name != `` && side == `phone`:
+		c.Phone = merged(c.Phone, change)
+	default:
+		return c, fmt.Errorf(`setting %q is not named like "sender.fps" or "phone.route"`, key)
+	}
+	return c, nil
+}
+
+func merged(base, over map[string]any) map[string]any {
+	out := make(map[string]any, len(base)+len(over))
+	maps.Copy(out, base)
+	maps.Copy(out, over)
+	return out
+}
+
+// check encodes a first code of the case. Its settings have the names and
+// the values of a /jab/ request, but none may be left to a default that
+// depends on the screen.
+func (c *runCase) check() error {
+	c.Sender = make(url.Values)
+	for name, value := range c.Shown {
+		if !slices.Contains([]string{`colors`, `ecc`, `version`, `area`, `single`, `quiet`, `module`, `fps`}, name) {
+			return fmt.Errorf(`unknown sender setting %q`, name)
+		}
+		c.Sender.Set(name, fmt.Sprint(value))
+	}
+	if !c.Sender.Has(`module`) || !c.Sender.Has(`fps`) || c.Sender.Has(`area`) == c.Sender.Has(`version`) {
+		return errors.New(`the sender needs module, fps and either area or version`)
+	}
+	st, err := c.stream(1)
+	if err != nil {
+		return err
+	}
+	size := st.ImageDimensions()
+	c.Needs = [2]int{size.X, size.Y}
+	return nil
+}
+
+// stream encodes a file of size random bytes, which no receiver has seen,
+// with the settings of the case.
+func (c *runCase) stream(size int) (*jabstream.Stream, error) {
+	options, err := jabOptions(c.Sender, maxShownModulePx)
+	if err != nil {
+		return nil, err
+	}
+	options.Still = false
+	data := make([]byte, size)
+	crand.Read(data)
+	return jabstream.Encode(`run.bin`, data, options)
+}
+
+// order lists the cases of a run as they are shown. Each pass has every
+// case once, shuffled. With mirror every second pass goes the other way, so
+// that each case has the same mean place in the run and a hand that tires
+// favors none.
+func (p runPlan) order(seed uint64) []int {
+	random := rand.New(rand.NewPCG(seed, 0))
+	var steps, pass []int
+	for i := range p.repeat {
+		if p.mirror && i%2 == 1 {
+			pass = slices.Clone(pass)
+			slices.Reverse(pass)
+		} else {
+			pass = random.Perm(len(p.cases))
+		}
+		steps = append(steps, pass...)
+	}
+	return steps
+}
+
+// runOffer is a setting that a phone offers, by its values or its range.
+type runOffer struct {
+	Values []any    `json:"values"`
+	Min    *float64 `json:"min"`
+	Max    *float64 `json:"max"`
+}
+
+func (o runOffer) has(value any) bool {
+	if o.Values != nil {
+		return slices.ContainsFunc(o.Values, func(v any) bool { return fmt.Sprint(v) == fmt.Sprint(value) })
+	}
+	n, err := strconv.ParseFloat(fmt.Sprint(value), 64)
+	return err == nil && !math.IsNaN(n) && (o.Min == nil || n >= *o.Min) && (o.Max == nil || n <= *o.Max)
+}
+
+// runPhone is what serve reads of a phone's join.
+type runPhone struct {
+	Settings map[string]runOffer `json:"settings"`
+	Captures map[string]runOffer `json:"captures"`
+}
+
+// missing says why a phone and a display cannot do the case, or nothing.
+func (c *runCase) missing(phone runPhone, display runDisplay, frameStore bool) string {
+	for _, name := range slices.Sorted(maps.Keys(c.Phone)) {
+		offer, ok := phone.Settings[name]
+		if !ok {
+			return fmt.Sprintf(`the phone does not offer %s`, name)
+		}
+		if !offer.has(c.Phone[name]) {
+			return fmt.Sprintf(`the phone does not offer %s=%v`, name, c.Phone[name])
+		}
+	}
+	if c.Frames > 0 {
+		if !frameStore {
+			return `pictures need --store-frames`
+		}
+		if offer, ok := phone.Captures[`frames`]; !ok || !offer.has(c.Frames) {
+			return fmt.Sprintf(`the phone does not offer %d pictures`, c.Frames)
+		}
+	}
+	if c.Needs[0] > display.Width || c.Needs[1] > display.Height {
+		reason := fmt.Sprintf(`the code needs %dx%d pixels and the page has %dx%d`, c.Needs[0], c.Needs[1], display.Width, display.Height)
+		if !display.Fullscreen {
+			reason += `, as it is not fullscreen`
+		}
+		return reason
+	}
+	return ``
+}
+
+// runDisplay is what the page reports of the screen it is on.
+type runDisplay struct {
+	Page       string  `json:"page"`
+	Width      int     `json:"width"` // of the page, in pixels of the screen
+	Height     int     `json:"height"`
+	PixelRatio float64 `json:"pixel_ratio"`
+	Hz         float64 `json:"hz"`
+	Fullscreen bool    `json:"fullscreen"`
+	Visible    bool    `json:"visible"`
+	UserAgent  string  `json:"user_agent"`
+}
+
+type runStep struct {
+	runCase
+	Step int `json:"step"`
+	// encoded holds the step's file, encoded while the still code before
+	// the step is on screen.
+	encoded func() (*jabstream.Stream, error)
+	begun   *runShow
+	over    bool
+}
+
+type activeRun struct {
+	id    string
+	name  string // in the script
+	steps []*runStep
+	// leftOut says what the run lacks, for the page.
+	leftOut string
+	asked   int // the step the phone was last sent
+	quiet   *time.Timer
+}
+
+func (r *activeRun) step(n int) *runStep {
+	if r == nil || n < 1 || n > len(r.steps) {
+		return nil
+	}
+	return r.steps[n-1]
+}
+
+// runShow is what the page is to show: the codes of a step, the one still
+// code before it, or without a stream only a note.
+type runShow struct {
+	number int
+	step   int
+	stream *jabstream.Stream
+	module int
+	still  bool
+	path   string
+	note   string
+
+	over     context.Context
+	end      context.CancelFunc
+	onScreen chan struct{} // closed when the page has shown a code
+	seen     sync.Once
+}
+
+// conductor leads hands-free runs: a phone that is held at the page at
+// /run/ joins, is told the settings of each step, and says when it has
+// them. Only then do the step's codes go on screen. Between the steps one
+// still code of the next step's kind gives the phone something to focus and
+// expose on.
+//
+// All it learns goes to one log beside the decoder's records. Those carry
+// the step's number, and the file they name is new in every step.
+type conductor struct {
+	srv    *server
+	script string
+	limits runLimits
+
+	mu       sync.Mutex
+	plans    []runPlan
+	finished string // the name of the last run that reached its end
+	run      *activeRun
+	ended    map[string]string // how each earlier run ended
+	display  runDisplay
+	viewers  int
+	lastView time.Time
+	show     *runShow
+	changed  chan struct{} // closed when show changes
+}
+
+func newConductor(srv *server, script string) (*conductor, error) {
+	c := &conductor{srv: srv, script: script, limits: defaultRunLimits, ended: make(map[string]string), changed: make(chan struct{})}
+	if err := c.readScript(); err != nil {
+		return nil, err
+	}
+	c.setShow(&runShow{note: c.invitation()})
+	return c, nil
+}
+
+// readScript reads the script anew for each run, as the later ones may be
+// rewritten by what the earlier ones showed. c.mu is held, or c not yet
+// shared.
+func (c *conductor) readScript() error {
+	data, err := os.ReadFile(c.script)
+	if err != nil {
+		return err
+	}
+	plans, err := parseRunScript(data)
+	if err != nil {
+		return fmt.Errorf(`%s: %w`, c.script, err)
+	}
+	c.plans = plans
+	return nil
+}
+
+// nextPlan returns the run after the last finished one, the first again
+// after the last. c.mu is held, or c not yet shared.
+func (c *conductor) nextPlan() runPlan {
+	last := slices.IndexFunc(c.plans, func(p runPlan) bool { return p.name == c.finished })
+	return c.plans[(last+1)%len(c.plans)]
+}
+
+func (c *conductor) register(mux *http.ServeMux) {
+	mux.HandleFunc(`GET /run/{$}`, func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set(`Content-Type`, `text/html; charset=utf-8`)
+		w.Header().Set(`Cache-Control`, `no-store`)
+		w.Write(runPage)
+	})
+	mux.HandleFunc(`GET /run/codes`, c.codes)
+	mux.HandleFunc(`GET /run/step`, c.nextStep)
+	for path, handle := range map[string]func(body json.RawMessage) (status int, answer any){
+		`/run/display`: c.setDisplay,
+		`/run/shown`:   c.shown,
+		`/run/join`:    c.join,
+		`/run/ready`:   c.ready,
+		`/run/result`:  c.result,
+		`/run/frames`:  c.frames,
+	} {
+		mux.HandleFunc(`POST `+path, func(w http.ResponseWriter, req *http.Request) {
+			if !sameOrigin(req) {
+				http.Error(w, http.StatusText(http.StatusForbidden), http.StatusForbidden)
+				return
+			}
+			var body json.RawMessage
+			if err := json.NewDecoder(http.MaxBytesReader(w, req.Body, maxRunBody)).Decode(&body); err != nil {
+				answerRun(w, http.StatusBadRequest, runReason(`the request is no JSON object of at most 64 KiB`))
+				return
+			}
+			status, answer := handle(body)
+			answerRun(w, status, answer)
+		})
+	}
+}
+
+func runReason(format string, args ...any) any {
+	return map[string]string{`reason`: fmt.Sprintf(format, args...)}
+}
+
+func answerRun(w http.ResponseWriter, status int, answer any) {
+	w.Header().Set(`Content-Type`, `application/json`)
+	w.Header().Set(`Cache-Control`, `no-store`)
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(answer)
+}
+
+// note appends an event to the run's log.
+func (c *conductor) note(event string, fields map[string]any) {
+	fields[`t`], fields[`event`] = time.Now().UnixMilli(), event
+	line, err := json.Marshal(fields)
+	if err == nil {
+		err = c.srv.diag.appendFile(c.srv.diag.runPath, append(line, '\n'))
+	}
+	if err != nil {
+		c.srv.logger.Printf(`run log: %v`, err)
+	}
+}
+
+func (c *conductor) invitation() string {
+	return fmt.Sprintf(`Next run: %s`, c.nextPlan().name)
+}
+
+// setShow changes what the page shows. c.mu is held, or c not yet shared.
+func (c *conductor) setShow(show *runShow) {
+	if c.show != nil {
+		c.show.end()
+		show.number = c.show.number + 1
+	} else {
+		show.number = 1
+	}
+	show.over, show.end = context.WithCancel(context.Background())
+	show.onScreen = make(chan struct{})
+	c.show = show
+	close(c.changed)
+	c.changed = make(chan struct{})
+}
+
+// prepare shows the still code before a step and encodes the step's file
+// meanwhile, or ends with a note after the last step. c.mu is held.
+func (c *conductor) prepare(n int) {
+	step := c.run.step(n)
+	if step == nil {
+		c.setShow(&runShow{note: `The last step is over.`})
+		return
+	}
+	still, err := step.stream(c.limits.bytes >> 6)
+	if err != nil {
+		c.endRun(fmt.Sprintf(`step %d cannot be encoded: %v`, n, err))
+		return
+	}
+	c.setShow(&runShow{step: n, stream: still, module: still.Options().ModulePx, still: true})
+	go step.encoded()
+}
+
+// endRun closes the active run. One that reached its end is not offered
+// again before the others. c.mu is held.
+func (c *conductor) endRun(how string) {
+	if c.run == nil {
+		return
+	}
+	c.run.quiet.Stop()
+	c.ended[c.run.id] = how
+	if how == runDone {
+		c.finished = c.run.name
+	}
+	c.note(`end`, map[string]any{`run`: c.run.id, `end`: how})
+	c.srv.logger.Printf(`run %s end: %s`, c.run.id, how)
+	c.setShow(&runShow{note: fmt.Sprintf(`%s: %s. %s%s`, c.run.id, how, c.run.leftOut, c.invitation())})
+	c.run = nil
+}
+
+const runDone = `done`
+
+// alive puts off the end of a silent run. c.mu is held.
+func (c *conductor) alive(more float64) {
+	c.run.quiet.Reset(c.limits.silence + time.Duration(more*float64(time.Second)))
+}
+
+// displayOpen reports whether a page is there to show codes. c.mu is held.
+func (c *conductor) displayOpen() bool {
+	return c.display.Page != `` && (c.viewers > 0 || time.Since(c.lastView) < c.limits.displayGone)
+}
+
+func (c *conductor) join(body json.RawMessage) (int, any) {
+	var phone runPhone
+	if err := json.Unmarshal(body, &phone); err != nil {
+		return http.StatusBadRequest, runReason(`join: %v`, err)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.displayOpen() {
+		return http.StatusConflict, runReason(`Open serve's page %s on the display first.`, runPath)
+	}
+	c.endRun(`a phone joined anew`)
+	if err := c.readScript(); err != nil {
+		c.srv.logger.Printf(`run script: %v`, err)
+		return http.StatusConflict, runReason(`serve cannot read the script: %v`, err)
+	}
+	plan := c.nextPlan()
+	id := plan.name + `-` + time.Now().Format(`150405.000`)
+	seed := rand.Uint64()
+	reasons := make([]string, len(plan.cases))
+	skipped := []map[string]any{}
+	for i := range plan.cases {
+		if reasons[i] = plan.cases[i].missing(phone, c.display, c.srv.frameStore != nil); reasons[i] != `` {
+			skipped = append(skipped, map[string]any{`sender`: plan.cases[i].Shown, `phone`: plan.cases[i].Phone, `reason`: reasons[i]})
+		}
+	}
+	run := &activeRun{id: id, name: plan.name}
+	seconds, frames := 0., 0
+	for _, i := range plan.order(seed) {
+		if reasons[i] != `` {
+			continue
+		}
+		step := &runStep{runCase: plan.cases[i], Step: len(run.steps) + 1}
+		step.encoded = sync.OnceValues(func() (*jabstream.Stream, error) {
+			return step.stream(c.limits.bytes * int(math.Ceil(step.Seconds/c.limits.fileSeconds)))
+		})
+		run.steps = append(run.steps, step)
+		seconds += step.Seconds + 2 // the phone takes some time to change its settings
+		frames += step.Frames
+	}
+	c.note(`join`, map[string]any{`run`: id, `seed`: strconv.FormatUint(seed, 10), `steps`: run.steps, `skipped`: skipped, `phone`: body, `display`: c.display})
+	if len(run.steps) == 0 {
+		return http.StatusConflict, runReason(`No step of %s is possible: %s.`, plan.name, reasons[0])
+	}
+	c.srv.logger.Printf(`run %s start steps=%d skipped=%d`, id, len(run.steps), len(skipped))
+	run.quiet = time.AfterFunc(c.limits.silence, func() {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if c.run == run {
+			c.endRun(`the phone fell silent`)
+		}
+	})
+	if len(skipped) > 0 {
+		run.leftOut = fmt.Sprintf(`%d of %d settings were left out: %s. `, len(skipped), len(plan.cases), skipped[0][`reason`])
+	}
+	c.run = run
+	c.prepare(1)
+	return http.StatusOK, map[string]any{`run`: id, `steps`: len(run.steps), `seconds`: math.Ceil(seconds), `frames`: frames, `skipped`: skipped}
+}
+
+func (c *conductor) nextStep(w http.ResponseWriter, req *http.Request) {
+	query := req.URL.Query()
+	after, err := strconv.Atoi(query.Get(`after`))
+	if err != nil || after < 0 {
+		answerRun(w, http.StatusBadRequest, runReason(`after must be the number of a step, or 0`))
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	id := query.Get(`run`)
+	if c.run != nil && c.run.id == id {
+		if after >= len(c.run.steps) {
+			c.endRun(runDone)
+		} else if !c.displayOpen() {
+			c.endRun(`the display's page is gone`)
+		}
+	}
+	if c.run == nil || c.run.id != id {
+		how := c.ended[id]
+		if how == `` {
+			how = `serve does not know this run`
+		}
+		answerRun(w, http.StatusOK, map[string]string{`end`: how})
+		return
+	}
+	step := c.run.step(after + 1)
+	c.run.asked = step.Step
+	c.alive(0)
+	if c.show.step != step.Step {
+		c.prepare(step.Step)
+	}
+	answer := map[string]any{`step`: step.Step, `seconds`: step.Seconds, `phone`: step.Phone}
+	if step.Frames > 0 {
+		answer[`capture`] = map[string]int{`frames`: step.Frames}
+	}
+	answerRun(w, http.StatusOK, answer)
+}
+
+// runReport is what serve reads of a phone's word on a step.
+type runReport struct {
+	Run     string                     `json:"run"`
+	Step    int                        `json:"step"`
+	Refused map[string]json.RawMessage `json:"refused"`
+}
+
+// report returns the step a phone reports on. c.mu is held.
+func (c *conductor) report(body json.RawMessage) (runReport, *runStep, any) {
+	var report runReport
+	if err := json.Unmarshal(body, &report); err != nil {
+		return report, nil, runReason(`%v`, err)
+	}
+	if c.run == nil || c.run.id != report.Run {
+		return report, nil, runReason(`the run is over`)
+	}
+	step := c.run.step(report.Step)
+	if step == nil || step.Step != c.run.asked {
+		return report, nil, runReason(`the run is at step %d`, c.run.asked)
+	}
+	return report, step, nil
+}
+
+// ready starts the codes of a step whose settings the phone has, and
+// answers once they are on screen. The phone sends it again when the answer
+// was lost.
+func (c *conductor) ready(body json.RawMessage) (int, any) {
+	c.mu.Lock()
+	report, step, reason := c.report(body)
+	if reason != nil {
+		c.mu.Unlock()
+		return http.StatusConflict, reason
+	}
+	run := c.run
+	c.alive(step.Seconds)
+	if step.over {
+		c.mu.Unlock()
+		return http.StatusOK, struct{}{}
+	}
+	if step.begun == nil {
+		c.note(`ready`, map[string]any{`run`: run.id, `step`: step.Step, `phone`: body})
+		if len(report.Refused) > 0 {
+			step.over = true
+			c.srv.logger.Printf(`run %s step=%d refused by the phone: %s`, run.id, step.Step, slices.Sorted(maps.Keys(report.Refused)))
+			c.prepare(step.Step + 1)
+			c.mu.Unlock()
+			return http.StatusOK, struct{}{}
+		}
+		st, err := step.encoded()
+		if err != nil {
+			c.endRun(fmt.Sprintf(`step %d cannot be encoded: %v`, step.Step, err))
+			c.mu.Unlock()
+			return http.StatusConflict, runReason(`%v`, err)
+		}
+		step.begun = &runShow{step: step.Step, stream: st, module: st.Options().ModulePx, path: fmt.Sprintf(`%s%s/%d`, runPath, run.id, step.Step)}
+		c.setShow(step.begun)
+	}
+	show := step.begun
+	c.mu.Unlock()
+
+	shown := true
+	select {
+	case <-show.onScreen:
+	case <-show.over.Done():
+	case <-time.After(c.limits.showWait):
+		shown = false
+		c.srv.logger.Printf(`run %s step=%d: the page has shown no code`, run.id, step.Step)
+	}
+	c.note(`begin`, map[string]any{`run`: run.id, `step`: step.Step, `file_id`: fmt.Sprintf(`%08x`, show.stream.FileID()), `on_screen`: shown})
+	return http.StatusOK, struct{}{}
+}
+
+func (c *conductor) result(body json.RawMessage) (int, any) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	_, step, reason := c.report(body)
+	if reason != nil {
+		return http.StatusConflict, reason
+	}
+	c.alive(0)
+	if !step.over {
+		step.over = true
+		c.note(`result`, map[string]any{`run`: c.run.id, `step`: step.Step, `phone`: body})
+		c.prepare(step.Step + 1)
+	}
+	return http.StatusOK, struct{}{}
+}
+
+// frames takes the count of the pictures, which arrive after the run.
+func (c *conductor) frames(body json.RawMessage) (int, any) {
+	c.note(`frames`, map[string]any{`phone`: body})
+	return http.StatusOK, struct{}{}
+}
+
+// setDisplay takes the state of a page. The page opened last shows the
+// codes.
+func (c *conductor) setDisplay(body json.RawMessage) (int, any) {
+	var display runDisplay
+	if err := json.Unmarshal(body, &display); err != nil || display.Page == `` {
+		return http.StatusBadRequest, runReason(`the state of the display cannot be read`)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if display.Page != c.display.Page {
+		c.lastView = time.Now()
+	}
+	c.display = display
+	c.note(`display`, map[string]any{`display`: display})
+	return http.StatusOK, struct{}{}
+}
+
+// shown takes the times at which codes went on screen: pairs of a code's
+// place in its stream and the page's clock in Unix milliseconds.
+func (c *conductor) shown(body json.RawMessage) (int, any) {
+	var report struct {
+		Show   int          `json:"show"`
+		Stream int64        `json:"stream"`
+		Codes  [][2]float64 `json:"codes"`
+	}
+	if err := json.Unmarshal(body, &report); err != nil || len(report.Codes) == 0 {
+		return http.StatusBadRequest, runReason(`the times cannot be read`)
+	}
+	c.mu.Lock()
+	show := c.show
+	c.mu.Unlock()
+	if show.number == report.Show {
+		show.seen.Do(func() { close(show.onScreen) })
+	}
+	if report.Stream != 0 {
+		c.note(`shown`, map[string]any{`stream`: report.Stream, `codes`: report.Codes})
+	}
+	return http.StatusOK, struct{}{}
+}
+
+// codes answers the page with what to show after the show it names: a
+// stream as from /jab/, which ends with the show, or no content for none.
+// The show's number and its note are in headers.
+func (c *conductor) codes(w http.ResponseWriter, req *http.Request) {
+	after, _ := strconv.Atoi(req.URL.Query().Get(`after`))
+	page := req.URL.Query().Get(`page`)
+	c.mu.Lock()
+	c.viewers++
+	c.mu.Unlock()
+	defer func() {
+		c.mu.Lock()
+		c.viewers--
+		c.lastView = time.Now()
+		c.mu.Unlock()
+	}()
+	poll := time.NewTimer(runPoll)
+	defer poll.Stop()
+	var show *runShow
+	for {
+		c.mu.Lock()
+		current, changed, mine := c.show, c.changed, page == c.display.Page
+		c.mu.Unlock()
+		if !mine {
+			http.Error(w, `another page shows the codes`, http.StatusConflict)
+			return
+		}
+		if current.number != after {
+			show = current
+			break
+		}
+		select {
+		case <-changed:
+		case <-poll.C:
+			w.WriteHeader(http.StatusNoContent)
+			return
+		case <-req.Context().Done():
+			return
+		}
+	}
+	header := w.Header()
+	header.Set(`Cache-Control`, `no-store`)
+	header.Set(`Run-Show`, strconv.Itoa(show.number))
+	header.Set(`Run-Note`, url.PathEscape(show.note))
+	if show.stream == nil {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	header.Set(`Run-Module`, strconv.Itoa(show.module))
+	ctx, cancel := context.WithCancel(req.Context())
+	defer cancel()
+	defer context.AfterFunc(show.over, cancel)()
+	if show.still {
+		code, err := firstCode(show.stream)
+		if err != nil || modulestream.NewWriter(w, true).Write(code) != nil {
+			return
+		}
+		<-ctx.Done()
+		return
+	}
+	id := c.srv.jabStreams.Add(1)
+	header.Set(`Run-Stream`, strconv.FormatInt(id, 10))
+	c.srv.sendJAB(w, req.WithContext(ctx), id, show.path, show.stream, false)
+}
+
+func firstCode(st *jabstream.Stream) (*image.Paletted, error) {
+	for sealed := range st.FrameBytes() {
+		return st.Modules(sealed)
+	}
+	return nil, io.ErrUnexpectedEOF
+}

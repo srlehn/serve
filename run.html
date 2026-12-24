@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>serve - hands-free runs</title>
+<style>
+html, body { margin: 0; height: 100%; overflow: hidden; background: #101010; color: #ddd; font: 18px/1.5 system-ui, sans-serif; }
+canvas { position: absolute; top: 0; left: 0; transform-origin: top left; image-rendering: pixelated; visibility: hidden; }
+#panel { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 12px; text-align: center; padding: 16px; }
+#panel p { margin: 0; max-width: 40em; }
+#panel[hidden] { display: none; }
+#address { background: #fff; padding: 8px; width: 200px; height: 200px; image-rendering: pixelated; }
+#note { font-size: 24px; color: #fff; }
+button { font: inherit; padding: 10px 20px; border: 1px solid #888; border-radius: 4px; background: #2a2a2a; color: #fff; cursor: pointer; }
+.running { cursor: none; }
+</style>
+</head>
+<body>
+<canvas width="1" height="1"></canvas>
+<div id="panel">
+    <p id="note" role="status">Connecting</p>
+    <button id="fullscreen" type="button">Fullscreen</button>
+    <img id="address" src="/qrurl?path=/" alt="QR code of the address of this serve">
+    <p>Make this page fullscreen, scan this address in the app, then start the run there and point the phone at the screen.</p>
+    <p id="screen"></p>
+</div>
+<script>
+(() => {
+    const canvas = document.querySelector('canvas');
+    const context = canvas.getContext('2d', {alpha: false});
+    const panel = document.getElementById('panel');
+    const note = document.getElementById('note');
+    const page = Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, '0')).join('');
+    let replaced = false;
+    let module = 1;
+    let hz = 0;
+
+    function post(path, body) {
+        return fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+    }
+    function screenSize() {
+        return [Math.floor(innerWidth * devicePixelRatio), Math.floor(innerHeight * devicePixelRatio)];
+    }
+    function say(text) {
+        note.textContent = text;
+        panel.hidden = false;
+        canvas.style.visibility = 'hidden';
+        document.body.classList.remove('running');
+    }
+
+    // Serve leaves out the steps whose codes do not fit, so it is told of
+    // every change.
+    let reportTimer;
+    async function reportDisplay() {
+        if (replaced) return;
+        const [width, height] = screenSize();
+        const fullscreen = !!document.fullscreenElement;
+        document.getElementById('screen').textContent = width + ' x ' + height + ' pixels' + (hz ? ', ' + hz + ' Hz' : '') + (fullscreen ? '' : ', not fullscreen');
+        document.getElementById('fullscreen').hidden = fullscreen || !document.documentElement.requestFullscreen;
+        await post('/run/display', {page, width, height, pixel_ratio: devicePixelRatio, hz, fullscreen,
+            visible: document.visibilityState === 'visible', user_agent: navigator.userAgent}).catch(() => {});
+    }
+    function displayChanged() {
+        fit();
+        clearTimeout(reportTimer);
+        reportTimer = setTimeout(reportDisplay, 200);
+    }
+    addEventListener('resize', displayChanged);
+    document.addEventListener('fullscreenchange', displayChanged);
+    document.addEventListener('visibilitychange', displayChanged);
+    // Serve knows no address to scan without a network.
+    const address = document.getElementById('address');
+    address.addEventListener('error', () => { address.hidden = true; });
+    if (address.complete && !address.naturalWidth) address.hidden = true;
+    document.getElementById('fullscreen').addEventListener('click', () => {
+        document.documentElement.requestFullscreen().catch(() => {});
+        navigator.wakeLock?.request('screen').catch(() => {});
+    });
+    function measureRate() {
+        return new Promise(done => {
+            const times = [];
+            requestAnimationFrame(function tick(at) {
+                times.push(at);
+                if (times.length < 40) { requestAnimationFrame(tick); return; }
+                const gaps = times.slice(1).map((t, i) => t - times[i]).sort((a, b) => a - b);
+                done(Math.round(10000 / gaps[gaps.length >> 1]) / 10);
+            });
+        });
+    }
+
+    // fit puts each module on whole pixels of the screen, module of them a
+    // side, and reports whether the code has room.
+    function fit() {
+        const [width, height] = screenSize();
+        const w = canvas.width * module, h = canvas.height * module;
+        if (canvas.width === 1 || w > width || h > height) {
+            canvas.style.visibility = 'hidden';
+            return false;
+        }
+        const x = Math.floor((width - w) / 2) / devicePixelRatio, y = Math.floor((height - h) / 2) / devicePixelRatio;
+        canvas.style.width = canvas.width + 'px';
+        canvas.style.height = canvas.height + 'px';
+        canvas.style.transform = 'translate(' + x + 'px,' + y + 'px) scale(' + module / devicePixelRatio + ')';
+        canvas.style.visibility = 'visible';
+        return true;
+    }
+    // draw draws a code of internal/modulestream.
+    function draw(width, height, code) {
+        const colors = code[0] + 1;
+        const rgba = new Uint8Array(4 * colors).fill(255);
+        for (let i = 0; i < colors; i++) rgba.set(code.subarray(1 + 3 * i, 4 + 3 * i), 4 * i);
+        const palette = new Uint32Array(rgba.buffer);
+        const image = context.createImageData(width, height);
+        const pixels = new Uint32Array(image.data.buffer);
+        for (let i = 0, at = 1 + 3 * colors; i < pixels.length; i++) pixels[i] = palette[code[at + i]];
+        if (canvas.width !== width || canvas.height !== height) {
+            canvas.width = width;
+            canvas.height = height;
+        }
+        context.putImageData(image, 0, 0);
+        return fit();
+    }
+
+    // show draws the codes of one answer until serve ends it. Each is drawn
+    // in a frame of the screen, and serve gets the times of these frames:
+    // the code is visible one refresh later. A code that the next one
+    // overtakes is not drawn and has no time.
+    async function show(response, number) {
+        const [width, height] = response.headers.get('Code-Size').split('x').map(Number);
+        const stream = Number(response.headers.get('Run-Stream'));
+        module = Number(response.headers.get('Run-Module'));
+        const size = code => 1 + 3 * (code[0] + 1) + width * height;
+        let times = [], waiting = null, count = 0, over = false, frame = 0;
+        const send = () => { if (times.length) post('/run/shown', {show: number, stream, codes: times}).catch(() => {}); times = []; };
+        const drawWaiting = at => {
+            frame = 0;
+            if (over || !waiting) return;
+            const [n, code] = waiting;
+            waiting = null;
+            if (!draw(width, height, code)) { say('The code does not fit. Make this page fullscreen.'); return; }
+            panel.hidden = true;
+            document.body.classList.add('running');
+            times.push([n, Math.round((performance.timeOrigin + at) * 10) / 10]);
+            if (n === 0) send();
+        };
+        const sending = setInterval(send, 1000);
+        const reader = response.body.getReader();
+        let held = new Uint8Array(0);
+        try {
+            while (true) {
+                const {done, value} = await reader.read();
+                if (done) break;
+                const joined = new Uint8Array(held.length + value.length);
+                joined.set(held);
+                joined.set(value, held.length);
+                held = joined;
+                while (held.length && held.length >= size(held)) {
+                    waiting = [count++, held.slice(0, size(held))];
+                    held = held.subarray(size(held));
+                    frame ||= requestAnimationFrame(drawWaiting);
+                }
+            }
+        } finally {
+            over = true;
+            clearInterval(sending);
+            send();
+        }
+    }
+
+    async function follow() {
+        let after = 0, known = true;
+        while (true) {
+            try {
+                const response = await fetch('/run/codes?page=' + page + '&after=' + after, {cache: 'no-store'});
+                if (response.status === 409) {
+                    // another page, or a serve started again, which knows none
+                    if (known) { replaced = true; say('Another page shows the runs now. Reload this one to use it.'); return; }
+                    known = true;
+                    after = 0;
+                    await reportDisplay();
+                    continue;
+                }
+                if (!response.ok) throw new Error(response.statusText);
+                const number = Number(response.headers.get('Run-Show'));
+                if (!number) continue;
+                after = number;
+                if (response.status === 204) say(decodeURIComponent(response.headers.get('Run-Note')));
+                else await show(response, number);
+            } catch {
+                known = false;
+                say('No connection to serve');
+                await new Promise(done => setTimeout(done, 1000));
+            }
+        }
+    }
+
+    (async () => {
+        await reportDisplay();
+        measureRate().then(rate => { hz = rate; reportDisplay(); });
+        await follow();
+    })();
+})();
+</script>
+</body>
+</html>

@@ -79,6 +79,7 @@ func (m *partMemory) sent(fileID uint32, next uint64) {
 type decoderDiag struct {
 	displayPath string
 	decoderPath string
+	runPath     string // of hands-free runs
 	logger      *log.Logger
 	fileMu      sync.Mutex
 
@@ -94,6 +95,7 @@ func newDecoderDiag(prefix string, logger *log.Logger) *decoderDiag {
 	return &decoderDiag{
 		displayPath: prefix + start + `-display.jsonl`,
 		decoderPath: prefix + start + `-decoder.jsonl`,
+		runPath:     prefix + start + `-run.jsonl`,
 		logger:      logger,
 		streams:     make(map[uint32][]*liveStream),
 	}
