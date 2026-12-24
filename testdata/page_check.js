@@ -50,6 +50,7 @@
     async function scanner() {
         for (const {dataset} of scannerButtons) {
             let track = await openCamera(dataset.scannerId);
+            if (typeof storeSeq !== 'undefined') await until('the ' + dataset.scannerId + ' scanner stores a frame', () => storeSeq > 0);
             closeCamera();
             check(dataset.scannerId + ' scanner is gone when closed', cameraIsOff(track) && !camDialog.open && !cameraButton.disabled);
             track = await openCamera(dataset.scannerId);
@@ -77,6 +78,7 @@
         check('a received text ends the scan', cameraIsOff(next) && document.querySelector('#receivedText').value === '<b>text</b>');
         anotherButton.click();
         closeCamera();
+        if (typeof storeQueue !== 'undefined') await storeQueue;
     }
 
     // The codes that the sender draws go to the scanner's worker, as a
