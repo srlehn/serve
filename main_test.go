@@ -13,7 +13,6 @@ import (
 	"io"
 	"log"
 	"math/rand/v2"
-	"mime"
 	"mime/multipart"
 	"net"
 	"net/http"
@@ -30,6 +29,7 @@ import (
 	"testing/fstest"
 	"time"
 
+	"github.com/srlehn/serve/internal/modulestream"
 	"github.com/srlehn/serve/jabstream"
 )
 
@@ -933,7 +933,7 @@ func TestResponsiveDirectoryPage(t *testing.T) {
 		`href="/style.css"`,
 		`id="connectAddress" href="http://serve.test:8000/a%20&amp;%20b/"`,
 		`id="closeSenderButton" title="Close sender" aria-label="Close sender"`,
-		`data-module-px="8"`,
+		`<canvas role="img"`,
 		`id="developerMode"`,
 		`id="cancelUpload"`,
 		`class="received-summary" hidden`,
@@ -1470,52 +1470,46 @@ func (w *flushCancelWriter) Flush() {
 
 // barcodeStreamFrames drives a barcode sender until it has flushed n
 // frames, cancels the request as a disconnecting client would, and
-// returns the PNG of each frame.
-func barcodeStreamFrames(t *testing.T, handler func(http.ResponseWriter, *http.Request), target string, n int) [][]byte {
+// returns the codes and their width and height in modules.
+func barcodeStreamFrames(t *testing.T, handler func(http.ResponseWriter, *http.Request), target string, n int) ([][]byte, image.Point) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	req := httptest.NewRequest(http.MethodGet, target, nil).WithContext(ctx)
 	rec := httptest.NewRecorder()
 	handler(&flushCancelWriter{ResponseRecorder: rec, frames: n, cancel: cancel}, req)
+	frames, size := splitCodes(t, rec)
+	if len(frames) != n {
+		t.Fatalf("%d frames, want %d", len(frames), n)
+	}
+	return frames, size
+}
+
+// splitCodes takes a module stream apart into its codes.
+func splitCodes(t *testing.T, rec *httptest.ResponseRecorder) (codes [][]byte, size image.Point) {
+	t.Helper()
 	if rec.Code != http.StatusOK {
 		t.Fatalf("stream status = %d, body %q", rec.Code, rec.Body.String())
 	}
-	mediaType, params, err := mime.ParseMediaType(rec.Header().Get(`Content-Type`))
-	if err != nil || mediaType != `multipart/x-mixed-replace` {
-		t.Fatalf("stream content type = %q (%v)", rec.Header().Get(`Content-Type`), err)
+	header := rec.Header().Get(modulestream.SizeHeader)
+	if _, err := fmt.Sscanf(header, `%dx%d`, &size.X, &size.Y); err != nil {
+		t.Fatalf("size of the codes = %q: %v", header, err)
 	}
-	reader := multipart.NewReader(rec.Body, params[`boundary`])
-	frames := make([][]byte, n)
-	for i := range frames {
-		part, err := reader.NextPart()
-		if err != nil {
-			t.Fatalf("no multipart frame %d: %v", i, err)
+	for body := rec.Body.Bytes(); len(body) != 0; {
+		length := 1 + 3*(int(body[0])+1) + size.X*size.Y
+		if len(body) < length {
+			t.Fatalf("code %d is cut off", len(codes))
 		}
-		if part.Header.Get(`Content-Type`) != `image/png` {
-			t.Fatalf("frame %d content type = %q", i, part.Header.Get(`Content-Type`))
-		}
-		// the last part has no boundary after it, so its length is
-		// what ends it
-		size, err := strconv.Atoi(part.Header.Get(`Content-Length`))
-		if err != nil {
-			t.Fatalf("frame %d length: %v", i, err)
-		}
-		frames[i] = make([]byte, size)
-		if _, err := io.ReadFull(part, frames[i]); err != nil {
-			t.Fatalf("frame %d is cut off: %v", i, err)
-		}
+		codes = append(codes, body[:length])
+		body = body[length:]
 	}
-	return frames
+	return codes, size
 }
 
-func barcodeStreamFirstFrame(t *testing.T, handler func(http.ResponseWriter, *http.Request), target string) image.Config {
+func barcodeStreamFirstFrame(t *testing.T, handler func(http.ResponseWriter, *http.Request), target string) image.Point {
 	t.Helper()
-	config, err := png.DecodeConfig(bytes.NewReader(barcodeStreamFrames(t, handler, target, 1)[0]))
-	if err != nil {
-		t.Fatalf("frame is not a PNG: %v", err)
-	}
-	return config
+	_, size := barcodeStreamFrames(t, handler, target, 1)
+	return size
 }
 
 // streamData returns content that no symbol completes, so that the
@@ -1540,10 +1534,10 @@ func TestBarcodeSendersShowASmallFileStill(t *testing.T) {
 	for _, tt := range []struct {
 		target  string
 		handler func(http.ResponseWriter, *http.Request)
-		size    int // of the stream's frames in pixels
+		size    int // of the stream's frames in modules
 	}{
-		{`/jab/f.bin?fps=60`, srv.jab, (97 + 4) * 8},
-		{`/qr/f.bin`, srv.qr, (117 + 8) * 8},
+		{`/jab/f.bin?fps=60`, srv.jab, 97 + 4},
+		{`/qr/f.bin`, srv.qr, 117 + 8},
 	} {
 		logged.Reset()
 		ctx, cancel := context.WithTimeout(t.Context(), 700*time.Millisecond)
@@ -1553,16 +1547,12 @@ func TestBarcodeSendersShowASmallFileStill(t *testing.T) {
 		if ctx.Err() == nil {
 			t.Errorf("%s: the request ended before the client left", tt.target)
 		}
-		// twice, as Chromium shows a frame when the next one starts
-		parts := strings.Split(rec.Body.String(), "Content-Type: image/png\r\n\r\n")
-		if len(parts) != 3 {
-			t.Fatalf("%s: %d frames, want 2", tt.target, len(parts)-1)
+		codes, size := splitCodes(t, rec)
+		if len(codes) != 1 || rec.Header().Get(modulestream.StillHeader) == `` {
+			t.Errorf("%s: %d codes with the headers %v, want a still one", tt.target, len(codes), rec.Header())
 		}
-		if !strings.HasPrefix(parts[1], parts[2]) {
-			t.Errorf("%s: the code changed", tt.target)
-		}
-		if config, err := png.DecodeConfig(strings.NewReader(parts[1])); err != nil || config.Width >= tt.size {
-			t.Errorf("%s: frame %d pixels wide, %v, want less than %d", tt.target, config.Width, err, tt.size)
+		if size.X >= tt.size {
+			t.Errorf("%s: code %d modules wide, want less than %d", tt.target, size.X, tt.size)
 		}
 		if tt.target[1] == 'j' && !strings.Contains(logged.String(), ` first=0 `) {
 			t.Errorf("%s logged %q, want first=0", tt.target, logged.String())
@@ -1589,10 +1579,10 @@ func TestBarcodeSendersDoNotRepeatEarly(t *testing.T) {
 		handler func(http.ResponseWriter, *http.Request)
 		frames  int
 	}{
-		{`/jab/f.bin?version=4&module=1&fps=60`, srv.jab, 24},
+		{`/jab/f.bin?version=4&fps=60`, srv.jab, 24},
 		{`/qr/f.bin`, srv.qr, 4},
 	} {
-		frames := barcodeStreamFrames(t, tt.handler, tt.target, tt.frames)
+		frames, _ := barcodeStreamFrames(t, tt.handler, tt.target, tt.frames)
 		for i := range frames {
 			for j := range i {
 				if bytes.Equal(frames[i], frames[j]) {
@@ -1615,13 +1605,12 @@ func TestJABSenderStreamsFileAndDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// the default plan is fixed: version 20 is a 97-module square at
-	// 8 px per module with a 2-module margin on each side
-	const wantSize = (97 + 2*2) * 8
+	// the default plan is fixed: version 20 is a 97-module square with a
+	// 2-module margin on each side
+	const wantSize = 97 + 2*2
 	for _, target := range []string{`/jab/payload.bin`, `/jab/tree`} {
-		config := barcodeStreamFirstFrame(t, srv.jab, target)
-		if config.Width != wantSize || config.Height != wantSize {
-			t.Fatalf("%s frame = %dx%d, want %dx%d", target, config.Width, config.Height, wantSize, wantSize)
+		if size := barcodeStreamFirstFrame(t, srv.jab, target); size != image.Pt(wantSize, wantSize) {
+			t.Fatalf("%s frame = %v, want %d modules a side", target, size, wantSize)
 		}
 	}
 }
@@ -1663,11 +1652,11 @@ func TestDirectSenderNavigation(t *testing.T) {
 					}
 				}
 			}
-			imageRequest := func(w http.ResponseWriter, r *http.Request) {
-				r.Header.Set(`Accept`, `image/png,image/*,*/*;q=0.8`)
+			streamRequest := func(w http.ResponseWriter, r *http.Request) {
+				r.Header.Set(`Accept`, `*/*`)
 				mux.ServeHTTP(w, r)
 			}
-			barcodeStreamFirstFrame(t, imageRequest, target)
+			barcodeStreamFirstFrame(t, streamRequest, target)
 		})
 	}
 }
@@ -1697,16 +1686,14 @@ func TestRootFolderSends(t *testing.T) {
 	}
 	rec := httptest.NewRecorder()
 	srv.page(rec, httptest.NewRequest(http.MethodGet, `/`, nil))
-	for _, want := range []string{`data-transport-id="qr" data-name="this directory" data-module-px="8" href="/qr/"`, `data-transport-id="jab" data-name="this directory"`, `href="/jab/"`} {
+	for _, want := range []string{`data-transport-id="qr" data-name="this directory" href="/qr/"`, `data-transport-id="jab" data-name="this directory"`, `href="/jab/"`} {
 		if !strings.Contains(rec.Body.String(), want) {
 			t.Errorf("root page does not contain %q", want)
 		}
 	}
 	mux := srv.mux()
 	for _, target := range []string{`/qr/`, `/jab/`} {
-		if config := barcodeStreamFirstFrame(t, mux.ServeHTTP, target); config.Width == 0 {
-			t.Errorf("%s: empty frame", target)
-		}
+		barcodeStreamFirstFrame(t, mux.ServeHTTP, target)
 	}
 }
 
@@ -1718,8 +1705,8 @@ func TestQRSenderStreamsDirectoryArchive(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, `tree`, `f.txt`), []byte(`in archive`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if config := barcodeStreamFirstFrame(t, srv.qr, `/qr/tree`); config.Width != config.Height || config.Width == 0 {
-		t.Fatalf("QR archive frame = %dx%d", config.Width, config.Height)
+	if size := barcodeStreamFirstFrame(t, srv.qr, `/qr/tree`); size.X != size.Y || size.X == 0 {
+		t.Fatalf("QR archive frame = %v", size)
 	}
 }
 
@@ -1772,13 +1759,13 @@ func TestJABSenderRejectsBadSettings(t *testing.T) {
 	for _, query := range []string{
 		`ecc=0`, `ecc=11`, `ecc=-1`, `ecc=3.5`, `ecc=high`, `ecc=99999999999999999999`,
 		`version=0`, `version=33`, `version=-20`, `version=x`,
-		`module=0`, `module=17`, `module=-8`, `module=8px`,
+		`module=0`, `module=1001`, `module=-8`, `module=8px`,
 		`fps=0`, `fps=-1`, `fps=0.09`, `fps=60.1`, `fps=1e-300`, `fps=1e999`, `fps=NaN`, `fps=Inf`, `fps=fast`,
 		`ecc=6&version=33`,
 		// each value is allowed, but the symbol cannot hold a frame
 		`colors=4&version=1&ecc=10`,
 		`area=239`, `area=239x`, `area=x135`, `area=0x135`, `area=-239x135`, `area=239x135x2`, `area=1e2x100`,
-		`area=20x135`, `area=400x400`, `area=239x135&module=16`, `area=65535x65535&module=16`, `area=99999999999x21`,
+		`area=20x135`, `area=99999999999x21`,
 		`area=239x135&version=4`,
 		`single=1`, `single=1&version=4`, `area=239x135&single=2`,
 		`quiet=2`, `quiet=no`, `quiet=-1`,
@@ -1803,25 +1790,25 @@ func TestJABSenderSettings(t *testing.T) {
 	}
 	for _, tt := range []struct {
 		query    string
-		size     int // side in pixels, with the quiet zone's 2 modules per side
+		size     int // side in modules, with the quiet zone's 2 per side
 		settings string
 	}{
-		{``, (97 + 4) * 8, `colors=8 ecc=3 version=20 module=8 fps=5`},
-		{`?ecc=&version=&module=&fps=`, (97 + 4) * 8, `colors=8 ecc=3 version=20 module=8 fps=5`},
-		{`?ecc=10`, (97 + 4) * 8, `colors=8 ecc=10 version=20 module=8 fps=5`},
-		{`?version=8`, (49 + 4) * 8, `colors=8 ecc=3 version=8 module=8 fps=5`},
-		{`?module=3`, (97 + 4) * 3, `colors=8 ecc=3 version=20 module=3 fps=5`},
-		{`?quiet=1`, (97 + 4) * 8, `colors=8 ecc=3 version=20 module=8 fps=5`},
-		{`?quiet=0`, 97 * 8, `colors=8 ecc=3 version=20 quiet=0 module=8 fps=5`},
-		{`?fps=0.5`, (97 + 4) * 8, `colors=8 ecc=3 version=20 module=8 fps=0.5`},
-		{`?colors=4&ecc=6&version=12&module=16&fps=10`, (65 + 4) * 16, `colors=4 ecc=6 version=12 module=16 fps=10`},
+		{``, 97 + 4, `colors=8 ecc=3 version=20 module=8 fps=5`},
+		{`?ecc=&version=&module=&fps=`, 97 + 4, `colors=8 ecc=3 version=20 module=8 fps=5`},
+		{`?ecc=10`, 97 + 4, `colors=8 ecc=10 version=20 module=8 fps=5`},
+		{`?version=8`, 49 + 4, `colors=8 ecc=3 version=8 module=8 fps=5`},
+		{`?module=3`, 97 + 4, `colors=8 ecc=3 version=20 module=3 fps=5`},
+		{`?quiet=1`, 97 + 4, `colors=8 ecc=3 version=20 module=8 fps=5`},
+		{`?quiet=0`, 97, `colors=8 ecc=3 version=20 quiet=0 module=8 fps=5`},
+		{`?fps=0.5`, 97 + 4, `colors=8 ecc=3 version=20 module=8 fps=0.5`},
+		{`?colors=4&ecc=6&version=12&module=16&fps=10`, 65 + 4, `colors=4 ecc=6 version=12 module=16 fps=10`},
 	} {
 		logged.Reset()
 		before := time.Now().UnixMilli()
-		config := barcodeStreamFirstFrame(t, srv.jab, `/jab/f.bin`+tt.query)
+		size := barcodeStreamFirstFrame(t, srv.jab, `/jab/f.bin`+tt.query)
 		after := time.Now().UnixMilli()
-		if config.Width != tt.size || config.Height != tt.size {
-			t.Errorf("%q frame = %dx%d, want %dx%d", tt.query, config.Width, config.Height, tt.size, tt.size)
+		if size != image.Pt(tt.size, tt.size) {
+			t.Errorf("%q frame = %v, want %d modules a side", tt.query, size, tt.size)
 		}
 		lines := logLine.FindAllStringSubmatch(logged.String(), -1)
 		if len(lines) != 2 || lines[0][1] != `start` || lines[1][1] != `end` {
@@ -1856,13 +1843,13 @@ func TestJABSenderFillsAnArea(t *testing.T) {
 		{`area=102x74`, 2, image.Pt(99, 71), `area=102x74`}, // 9 symbols
 		{`area=102x74&single=1`, 2, image.Pt(101, 73), `area=102x74 single=1`},
 		{`area=160x74&single=1`, 2, image.Pt(145, 73), `area=160x74 single=1`},
-		// too many pixels for docked symbols, but not for one
-		{`area=239x135&single=1`, 16, image.Pt(145, 133), `area=239x135 single=1`},
+		// an area has no more than three of the largest symbols each way
+		{`area=65535x65535`, 1000, image.Pt(435, 435), `area=65535x65535`},
 	} {
 		logged.Reset()
-		config := barcodeStreamFirstFrame(t, srv.jab, fmt.Sprintf(`/jab/f.bin?module=%d&%s`, tt.module, tt.query))
-		if want := tt.modules.Add(image.Pt(4, 4)).Mul(tt.module); image.Pt(config.Width, config.Height) != want {
-			t.Errorf("%s: frame = %dx%d, want %v", tt.query, config.Width, config.Height, want)
+		size := barcodeStreamFirstFrame(t, srv.jab, fmt.Sprintf(`/jab/f.bin?module=%d&%s`, tt.module, tt.query))
+		if want := tt.modules.Add(image.Pt(4, 4)); size != want {
+			t.Errorf("%s: frame = %v, want %v", tt.query, size, want)
 		}
 		if want := fmt.Sprintf(` colors=8 ecc=3 %s module=%d fps=5`, tt.settings, tt.module); !strings.Contains(logged.String(), want) {
 			t.Errorf("%s: logged %q, want %q", tt.query, logged.String(), want)
@@ -1892,9 +1879,9 @@ func TestJABSenderColorSelection(t *testing.T) {
 	// one accepted value proves the parameter reaches the encoder;
 	// per-mode encode and decode behavior belongs to the libraries.
 	// 4 colors keeps the frame cheap and the geometry fixed.
-	const wantSize = (97 + 2*2) * 8
-	if config := barcodeStreamFirstFrame(t, srv.jab, `/jab/f.bin?colors=4`); config.Width != wantSize || config.Height != wantSize {
-		t.Errorf("4 colors frame = %dx%d, want %dx%d", config.Width, config.Height, wantSize, wantSize)
+	const wantSize = 97 + 2*2
+	if size := barcodeStreamFirstFrame(t, srv.jab, `/jab/f.bin?colors=4`); size != image.Pt(wantSize, wantSize) {
+		t.Errorf("4 colors frame = %v, want %d modules a side", size, wantSize)
 	}
 	for _, colors := range []int{16, 32, 64, 128, 256} {
 		if slices.Contains(jabstream.SupportedColors(), colors) {

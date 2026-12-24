@@ -39,6 +39,7 @@ import (
 
 	qrcode "github.com/skip2/go-qrcode"
 	"github.com/srlehn/serve/filebrowser"
+	"github.com/srlehn/serve/internal/modulestream"
 	"github.com/srlehn/serve/internal/payload"
 	"github.com/srlehn/serve/internal/webui"
 	"github.com/srlehn/serve/jabstream"
@@ -57,17 +58,16 @@ const (
 	frameStorePath       = `/framestore`
 
 	// Limits of the settings a /jab/ request may choose. Version and
-	// ECC span what JAB Code defines. The others bound the work one
-	// LAN client can ask for, since the rendered image grows with the
-	// module size and the encoding rate with the frame rate.
-	maxJABVersion  = 32
-	maxJABECC      = 10
-	maxJABModulePx = 16
-	// a code that fills an area may have no more pixels than the
-	// largest single symbol
-	maxJABPixels = (4*maxJABVersion + 17) * maxJABModulePx * (4*maxJABVersion + 17) * maxJABModulePx
-	minJABFPS    = 0.1
-	maxJABFPS    = 60
+	// ECC span what JAB Code defines, and an area holds no more than
+	// nine of the largest symbols, so the rate bounds the work one LAN
+	// client can ask for.
+	maxJABVersion = 32
+	maxJABECC     = 10
+	minJABFPS     = 0.1
+	maxJABFPS     = 60
+	// The page draws the codes, so the module size of a request is only
+	// noted, up to more than any screen has room for.
+	maxShownModulePx = 1000
 
 	// everyCode is the redundancy that makes a stream send coded parts
 	// without end: the format's 2^32 part indices before it repeats
@@ -905,8 +905,8 @@ func (s *server) barcodePayload(w http.ResponseWriter, req *http.Request, source
 }
 
 // qr serves the file or directory archive named after /qr/ as an
-// endless stream of QR codes (qrstream format, a multipart motion
-// stream so frames render lazily) for camera transfer without any
+// endless stream of QR codes (qrstream format, in the form of
+// modulestream, which the page draws) for camera transfer without any
 // network.
 func (s *server) qr(w http.ResponseWriter, req *http.Request) {
 	if req.Method != http.MethodGet {
@@ -938,11 +938,29 @@ func (s *server) qr(w http.ResponseWriter, req *http.Request) {
 		s.requestError(w, req, http.StatusInternalServerError, `could not encode QR stream`, err)
 		return
 	}
-	st.ServeHTTP(w, req)
+	out := modulestream.NewWriter(w, st.Still())
+	tick := time.NewTicker(time.Duration(float64(time.Second) / st.FPS()))
+	defer tick.Stop()
+	for {
+		for code, err := range st.Frames() {
+			if err != nil || out.Write(code) != nil {
+				return
+			}
+			if st.Still() {
+				<-req.Context().Done()
+				return
+			}
+			select {
+			case <-tick.C:
+			case <-req.Context().Done():
+				return
+			}
+		}
+	}
 }
 
 func qrOptions(query url.Values) (qrstream.Options, error) {
-	options := qrstream.Options{ModulePx: opticalModulePx, Fountain: true, Redundancy: everyCode, Still: true}
+	options := qrstream.Options{ModulePx: 1, Fountain: true, Redundancy: everyCode, Still: true}
 	if value := query.Get("ecc"); value != "" {
 		var err error
 		options.Level, err = qrstream.ParseLevel(value)
@@ -963,7 +981,7 @@ func qrOptions(query url.Values) (qrstream.Options, error) {
 // jabOptions reads the stream settings of a /jab/ request. A setting
 // the query leaves out keeps jabstream's default. The error text is
 // meant for the client.
-func jabOptions(query url.Values) (*jabstream.Options, error) {
+func jabOptions(query url.Values, maxModulePx int) (*jabstream.Options, error) {
 	options := jabstream.Options{Fountain: true, Redundancy: everyCode, Still: true}
 	if value := query.Get(`colors`); value != `` {
 		colors, err := strconv.Atoi(value)
@@ -979,7 +997,7 @@ func jabOptions(query url.Values) (*jabstream.Options, error) {
 	}{
 		{`ecc`, &options.Plan.ECC, maxJABECC},
 		{`version`, &options.Plan.Version, maxJABVersion},
-		{`module`, &options.ModulePx, maxJABModulePx},
+		{`module`, &options.ModulePx, maxModulePx},
 	} {
 		value := query.Get(setting.name)
 		if value == `` {
@@ -1009,14 +1027,6 @@ func jabOptions(query url.Values) (*jabstream.Options, error) {
 		if options.Plan.Version != 0 {
 			return nil, errors.New(`area and version exclude each other`)
 		}
-		module := options.ModulePx
-		if module == 0 {
-			module = opticalModulePx
-		}
-		// one symbol fills no more of the area than the largest has
-		if !options.Plan.Single && area.X*module > maxJABPixels/(area.Y*module) {
-			return nil, errors.New(`area is too large for this module size`)
-		}
 		options.Plan.Area = area
 	}
 	switch query.Get(`quiet`) {
@@ -1038,8 +1048,7 @@ func jabOptions(query url.Values) (*jabstream.Options, error) {
 	return &options, nil
 }
 
-// parseArea reads a rectangle in modules such as 239x135. The sides are
-// bounded so that their pixel count cannot overflow.
+// parseArea reads a rectangle in modules such as 239x135.
 func parseArea(value string) (image.Point, error) {
 	errArea := errors.New(`area must be a width and height in modules such as 239x135`)
 	width, height, ok := strings.Cut(value, `x`)
@@ -1071,7 +1080,7 @@ func parseArea(value string) (image.Point, error) {
 // fileID alone does not tell two streams of one file apart, and with
 // the time in Unix milliseconds: the symbol n after the first goes out
 // n/fps after the start, so a camera frame can be matched to the
-// symbol on screen. This holds while the CPU renders symbols at least
+// symbol on screen. This holds while the CPU encodes symbols at least
 // as fast as fps; beyond that the stream falls behind and shows each
 // symbol until the next is ready. With --decoder-diag each symbol is
 // logged as it goes out, and a stream whose request sets no fps is
@@ -1081,7 +1090,7 @@ func (s *server) jab(w http.ResponseWriter, req *http.Request) {
 		methodNotAllowed(w, http.MethodGet)
 		return
 	}
-	options, err := jabOptions(req.URL.Query())
+	options, err := jabOptions(req.URL.Query(), maxShownModulePx)
 	if err != nil {
 		s.requestError(w, req, http.StatusBadRequest, err.Error(), err)
 		return
@@ -1096,9 +1105,6 @@ func (s *server) jab(w http.ResponseWriter, req *http.Request) {
 	data, ok := s.barcodePayload(w, req, source, `JAB Code`)
 	if !ok {
 		return
-	}
-	if options.ModulePx == 0 {
-		options.ModulePx = opticalModulePx
 	}
 	st, err := jabstream.Encode(source.Filename(), data, options)
 	if err != nil {
@@ -1116,9 +1122,6 @@ func (s *server) jab(w http.ResponseWriter, req *http.Request) {
 	var live *liveStream
 	if s.diag != nil {
 		steered := req.URL.Query().Get(`fps`) == `` && !st.Still()
-		if steered {
-			sender.MaxFPS = maxJABFPS
-		}
 		live = s.diag.open(id, req.URL.Path, st, sender, steered, time.Now())
 		defer func() { s.diag.close(live, time.Now()) }()
 	}
@@ -1178,12 +1181,8 @@ type pageEntry struct {
 	Icon        listingIcon
 }
 
-// opticalModulePx is the input raster scale of the WebUI streams.
-const opticalModulePx = 8
-
 type pageAction struct {
 	Name           string
-	ModulePx       int
 	BackendID      string
 	CSSClass       string
 	Href           string
@@ -1202,7 +1201,6 @@ type transferBackend struct {
 	SenderAvailable  bool
 	ScannerAvailable bool
 	SenderPathPrefix string
-	SenderModulePx   int // pixels per module of the images the page asks for
 	WasmURL          string
 	ActionLabel      string
 	ActionClass      string
@@ -1218,7 +1216,6 @@ func configuredTransferBackends(browserLogging bool) []transferBackend {
 			SenderAvailable:  true,
 			ScannerAvailable: true,
 			SenderPathPrefix: `/qr/`,
-			SenderModulePx:   opticalModulePx,
 			WasmURL:          `/qrstream.wasm`,
 			ActionLabel:      `QR codes`,
 			ActionClass:      `qr-transfer`,
@@ -1231,7 +1228,6 @@ func configuredTransferBackends(browserLogging bool) []transferBackend {
 			SenderAvailable:  true,
 			ScannerAvailable: true,
 			SenderPathPrefix: `/jab/`,
-			SenderModulePx:   1, // the page scales the image to the module size shown
 			WasmURL:          `/jabstream.wasm`,
 			ActionLabel:      `JAB Code`,
 			ActionClass:      `jab-transfer`,
@@ -1270,7 +1266,6 @@ func transferActions(backends []transferBackend, name, path string, directory bo
 		}
 		action := pageAction{
 			Name:           name,
-			ModulePx:       backend.SenderModulePx,
 			BackendID:      backend.ID,
 			CSSClass:       backend.ActionClass,
 			Href:           (&url.URL{Path: target}).EscapedPath(),
@@ -1346,7 +1341,7 @@ func (s *server) directSender(w http.ResponseWriter, req *http.Request, backendI
 						name = `this directory`
 					}
 					data.CurrentPath = name
-					data.DirectSender = &pageAction{Name: name, BackendID: backendID, ModulePx: backend.SenderModulePx}
+					data.DirectSender = &pageAction{Name: name, BackendID: backendID}
 					break
 				}
 			}

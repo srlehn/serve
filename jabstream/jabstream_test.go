@@ -286,7 +286,7 @@ func TestRenderingHonorsCancellation(t *testing.T) {
 		t.Fatal(err)
 	}
 	yields := 0
-	st.Frames()(func(img image.Image, err error) bool {
+	st.Frames()(func(img *image.Paletted, err error) bool {
 		if err != nil {
 			t.Fatal(err)
 		}

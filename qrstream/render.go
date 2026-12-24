@@ -15,8 +15,8 @@ import (
 // static for a scanning camera. A negative pixel scale in skip2
 // means pixels per module, including the standard 4-module quiet
 // zone.
-func (s *Stream) Frames() iter.Seq2[image.Image, error] {
-	return func(yield func(image.Image, error) bool) {
+func (s *Stream) Frames() iter.Seq2[*image.Paletted, error] {
+	return func(yield func(*image.Paletted, error) bool) {
 		i := 0
 		for raw := range s.FrameBytes() {
 			q, err := qrcode.NewWithForcedVersion(string(raw), s.opt.Version, s.opt.Level.recovery())
@@ -24,7 +24,12 @@ func (s *Stream) Frames() iter.Seq2[image.Image, error] {
 				yield(nil, fmt.Errorf("qrstream: frame %d: %w", i, err))
 				return
 			}
-			if !yield(q.Image(-s.opt.ModulePx), nil) {
+			img, ok := q.Image(-s.opt.ModulePx).(*image.Paletted)
+			if !ok {
+				yield(nil, fmt.Errorf("qrstream: frame %d has no palette", i))
+				return
+			}
+			if !yield(img, nil) {
 				return
 			}
 			i++

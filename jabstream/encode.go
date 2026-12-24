@@ -57,7 +57,7 @@ func SupportedColors() []int {
 var supportedColors = sync.OnceValue(func() []int {
 	var out []int
 	for colors := 4; colors <= 256; colors *= 2 {
-		if _, err := (Plan{Colors: colors, Version: 1}).opaquePlan(1); err == nil {
+		if _, err := (Plan{Colors: colors, Version: 1}).opaquePlan(); err == nil {
 			out = append(out, colors)
 		}
 	}
@@ -102,13 +102,13 @@ func (p Plan) withDefaults() Plan {
 	return p
 }
 
-func (p Plan) opaquePlan(modulePx int) (*jabenc.OpaquePlan, error) {
+func (p Plan) opaquePlan() (*jabenc.OpaquePlan, error) {
 	if p.Colors > 8 && !highColorAvailable {
 		return nil, fmt.Errorf(`jabstream: %d colors need a build with the jabcode_non_iso_encode tag`, p.Colors)
 	}
 	options := append([]jabenc.Option{
 		jabenc.WithColors(p.Colors),
-		jabenc.WithModuleSize(modulePx),
+		jabenc.WithModuleSize(1),
 		jabenc.WithECCLevel(p.ECC),
 	}, profileOptions(p.Colors)...)
 	version := image.Pt(p.Version, p.Version)
@@ -134,7 +134,7 @@ func (p Plan) opaquePlan(modulePx int) (*jabenc.OpaquePlan, error) {
 // each takes a header and a checksum of its own from it;
 // Stream.PartsPerFrame counts what is left.
 func Capacity(plan Plan) int {
-	p, err := plan.withDefaults().opaquePlan(1)
+	p, err := plan.withDefaults().opaquePlan()
 	if err != nil {
 		return 0
 	}
@@ -146,7 +146,8 @@ func Capacity(plan Plan) int {
 type Options struct {
 	Plan Plan // fixed symbol plan; see Plan for its defaults
 
-	// ModulePx is rendered pixels per module; default 8.
+	// ModulePx is the pixels per module of rendered frames; default 8.
+	// Modules and a Sender leave the size to the receiving side.
 	ModulePx int
 	// MarginModules is the white quiet zone around the symbol, in
 	// modules per side; default 2.
@@ -308,7 +309,7 @@ func newStream(options Options) (*Stream, error) {
 	if err != nil {
 		return nil, err
 	}
-	plan, err := options.Plan.opaquePlan(options.ModulePx)
+	plan, err := options.Plan.opaquePlan()
 	if err != nil {
 		return nil, err
 	}

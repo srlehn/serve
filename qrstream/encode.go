@@ -135,6 +135,11 @@ func (s *Stream) NumFrames() int {
 	return n
 }
 
+// FPS returns the configured display rate of the motion stream.
+func (s *Stream) FPS() float64 {
+	return s.opt.FPS
+}
+
 // FileID identifies this stream; the decoder uses it to group frames
 // and to verify the reassembled payload.
 func (s *Stream) FileID() uint32 {

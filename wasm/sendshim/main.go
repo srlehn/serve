@@ -7,22 +7,23 @@
 package main
 
 import (
-	"bytes"
 	"errors"
-	"fmt"
 	"image"
-	"image/png"
 	"iter"
 	"math"
 	"syscall/js"
 
+	"github.com/srlehn/serve/internal/modulestream"
 	"github.com/srlehn/serve/jabstream"
 	"github.com/srlehn/serve/qrstream"
 )
 
 // next draws the next frame of the stream being sent, or returns nil
 // while the still code it drew last stays.
-var next func() (image.Image, error)
+var next func() (*image.Paletted, error)
+
+// still tells whether the frame drawn last is a still code.
+var still func() bool
 
 // the JAB stream being sent, nil for QR, and its next part
 var jab *jabstream.Stream
@@ -31,7 +32,7 @@ var part uint64
 // drawn is the still JAB code on screen, if any.
 var drawn *jabstream.Stream
 
-func nextJAB() (image.Image, error) {
+func nextJAB() (*image.Paletted, error) {
 	if jab == drawn {
 		return nil, nil
 	}
@@ -41,14 +42,14 @@ func nextJAB() (image.Image, error) {
 		} else {
 			part = first + uint64(jab.PartsPerFrame())
 		}
-		return jab.Render(sealed)
+		return jab.Modules(sealed)
 	}
 	return nil, errors.New("empty stream")
 }
 
 // nextQR goes round the stream's loop, or draws its still code once.
-func nextQR(s *qrstream.Stream) func() (image.Image, error) {
-	pull, _ := iter.Pull2(func(yield func(image.Image, error) bool) {
+func nextQR(s *qrstream.Stream) func() (*image.Paletted, error) {
+	pull, _ := iter.Pull2(func(yield func(*image.Paletted, error) bool) {
 		for {
 			for im, err := range s.Frames() {
 				if !yield(im, err) {
@@ -62,7 +63,7 @@ func nextQR(s *qrstream.Stream) func() (image.Image, error) {
 			}
 		}
 	})
-	return func() (image.Image, error) {
+	return func() (*image.Paletted, error) {
 		im, err, _ := pull()
 		return im, err
 	}
@@ -94,13 +95,14 @@ func prepare(_ js.Value, args []js.Value) any {
 		if err != nil {
 			return err.Error()
 		}
-		next = nextQR(s)
+		next, still = nextQR(s), s.Still
 	case "jab":
-		s, err := jabstream.Encode(args[1].String(), data, &jabstream.Options{Fountain: true, Redundancy: redundancy, Still: true, ModulePx: 1, Plan: plan(args[3])})
+		s, err := jabstream.Encode(args[1].String(), data, &jabstream.Options{Fountain: true, Redundancy: redundancy, Still: true, Plan: plan(args[3])})
 		if err != nil {
 			return err.Error()
 		}
 		jab, next = s, nextJAB
+		still = func() bool { return jab.Still() }
 	default:
 		return "unknown barcode type"
 	}
@@ -130,13 +132,13 @@ func frame(_ js.Value, _ []js.Value) any {
 	if im == nil {
 		return nil
 	}
-	var buf bytes.Buffer
-	if err := png.Encode(&buf, im); err != nil {
-		return fmt.Sprintf("encode PNG: %v", err)
+	packed, err := modulestream.Append(nil, im)
+	if err != nil {
+		return err.Error()
 	}
-	out := js.Global().Get("Uint8Array").New(buf.Len())
-	js.CopyBytesToJS(out, buf.Bytes())
-	return out
+	code := js.Global().Get("Uint8Array").New(len(packed))
+	js.CopyBytesToJS(code, packed)
+	return map[string]any{"width": im.Rect.Dx(), "height": im.Rect.Dy(), "still": still(), "code": code}
 }
 
 func main() {

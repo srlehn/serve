@@ -1,30 +1,26 @@
 //go:build !(js && wasm)
 
-// Kept out of wasm builds for the same reason as qrstream's sender:
-// the live multipart stream is meaningless inside a browser worker.
+// Kept out of wasm builds for the same reason as qrstream's sender: a
+// live stream over HTTP is meaningless inside a browser worker.
 
 package jabstream
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"image/png"
+	"image"
 	"math"
-	"mime/multipart"
 	"net/http"
-	"net/textproto"
 	"runtime"
-	"strconv"
 	"sync/atomic"
 	"time"
+
+	"github.com/srlehn/serve/internal/modulestream"
 )
 
-// ServeHTTP streams the frame loop as a multipart/x-mixed-replace
-// motion stream with lossless PNG frames (sharp module edges and
-// exact palette colors, which JAB decoding depends on far more than
-// monochrome QR does), until the client disconnects. It is a Sender
-// with the stream's own settings.
+// ServeHTTP streams the frame loop until the client disconnects, in the
+// form of internal/modulestream: the modules of each code and their colors,
+// which the client draws. It is a Sender with the stream's own settings.
 func (s *Stream) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	(&Sender{Stream: s}).ServeHTTP(w, r)
 }
@@ -40,9 +36,6 @@ type Sender struct {
 	// First is the index of the first part sent, modulo the loop's
 	// parts.
 	First uint64
-	// MaxFPS sizes the rendering for the highest rate SetFPS will
-	// set; below the stream's own rate it has no effect.
-	MaxFPS float64
 	// Sent, if set, is called after each frame is written and
 	// flushed, with the index of its first part and the part count of
 	// each of its symbols, whose parts follow one another.
@@ -70,21 +63,19 @@ func (s *Sender) FPS() float64 {
 }
 
 // ServeHTTP streams frames until the client disconnects. Frames are
-// rendered ahead on several goroutines, see renderAhead, and sent in
-// loop order at the current rate; when rendering cannot keep up, each
+// encoded ahead on several goroutines, see encodeAhead, and sent in
+// loop order at the current rate; when encoding cannot keep up, each
 // frame goes out as soon as it is ready. A still code is all there is to
 // send, and the request stays open while the client shows it.
 func (s *Sender) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
-	mw := multipart.NewWriter(w)
-	w.Header().Set("Content-Type", "multipart/x-mixed-replace; boundary="+mw.Boundary())
-	w.WriteHeader(http.StatusOK)
+	out := modulestream.NewWriter(w, s.Stream.still)
 	wait := time.NewTimer(0)
 	defer wait.Stop()
 	var next time.Time
-	for pending := range s.Stream.renderAhead(ctx, s.First, s.parallelism()) {
-		var frame renderedFrame
+	for pending := range s.Stream.encodeAhead(ctx, s.First, encoders()) {
+		var frame encodedFrame
 		select {
 		case frame = <-pending:
 		case <-ctx.Done():
@@ -95,30 +86,8 @@ func (s *Sender) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if frame.err != nil || ctx.Err() != nil {
 			return
 		}
-		// a part is only terminated by the *next* boundary (RFC
-		// 2046), which here arrives a full interval later; the
-		// per-part Content-Length lets the browser display each
-		// frame completely the moment its bytes are in
-		copies := 1
-		if s.Stream.still {
-			// Chromium shows a frame when the next one starts, so
-			// the only one is sent again
-			copies = 2
-		}
-		for range copies {
-			part, err := mw.CreatePart(textproto.MIMEHeader{
-				"Content-Type":   {"image/png"},
-				"Content-Length": {strconv.Itoa(len(frame.png))},
-			})
-			if err != nil {
-				return
-			}
-			if _, err := part.Write(frame.png); err != nil {
-				return
-			}
-		}
-		if f, ok := w.(http.Flusher); ok {
-			f.Flush()
+		if err := out.Write(frame.code); err != nil {
+			return
 		}
 		now := time.Now()
 		if s.Sent != nil {
@@ -147,41 +116,39 @@ func (s *Sender) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// parallelism is the number of frames rendered at once. Encoding a
-// large symbol outlasts the display interval at higher rates, so a
-// single goroutine falls behind. A second's worth of frames in flight
-// at the highest rate keeps up with render times up to a second, and
-// bounds the work lost when a viewer closes the stream to that second.
-func (s *Sender) parallelism() int {
-	fps := max(s.MaxFPS, s.FPS())
-	return min(runtime.GOMAXPROCS(0), max(2, int(math.Ceil(fps))))
+// encoders is the number of frames encoded at once. One goroutine falls
+// behind where encoding a large code outlasts the display interval, and
+// a quarter of the cores leaves the computer to its user, whatever the rate.
+func encoders() int {
+	return max(1, runtime.GOMAXPROCS(0)/4)
 }
 
-type renderedFrame struct {
+type encodedFrame struct {
 	part  uint64
 	parts []int
-	png   []byte
+	code  *image.Paletted
 	err   error
 }
 
-type renderJob struct {
+type encodeJob struct {
 	codeFrame
-	done chan<- renderedFrame
+	done chan<- encodedFrame
 }
 
-// renderAhead renders the frame loop from the part first, repeated
+// encodeAhead encodes the frame loop from the part first, repeated
 // until ctx ends, on parallel goroutines. It yields one channel per
-// frame in loop order, each receiving that frame once it is rendered,
-// and runs at most parallel frames ahead of the reader.
-func (s *Stream) renderAhead(ctx context.Context, first uint64, parallel int) <-chan chan renderedFrame {
-	order := make(chan chan renderedFrame, parallel)
-	jobs := make(chan renderJob)
+// frame in loop order, each receiving that frame once it is encoded,
+// and keeps a frame for each goroutine ready for the reader.
+func (s *Stream) encodeAhead(ctx context.Context, first uint64, parallel int) <-chan chan encodedFrame {
+	order := make(chan chan encodedFrame, parallel)
+	jobs := make(chan encodeJob)
 	for range parallel {
 		go func() {
-			var buf bytes.Buffer
 			for job := range jobs {
-				frame := s.renderPNG(ctx, job.sealed, &buf)
-				frame.part, frame.parts = job.part, job.parts
+				frame := encodedFrame{part: job.part, parts: job.parts, err: ctx.Err()}
+				if frame.err == nil {
+					frame.code, frame.err = s.Modules(job.sealed)
+				}
 				job.done <- frame
 			}
 		}()
@@ -194,16 +161,16 @@ func (s *Stream) renderAhead(ctx context.Context, first uint64, parallel int) <-
 		}
 		for {
 			for frame := range s.frames(first) {
-				done := make(chan renderedFrame, 1)
+				done := make(chan encodedFrame, 1)
 				// queue the result slot first: it bounds the lookahead
-				// before the frame is handed to a worker
+				// before the frame is handed to a goroutine
 				select {
 				case order <- done:
 				case <-ctx.Done():
 					return
 				}
 				select {
-				case jobs <- renderJob{frame, done}:
+				case jobs <- encodeJob{frame, done}:
 				case <-ctx.Done():
 					return
 				}
@@ -214,19 +181,4 @@ func (s *Stream) renderAhead(ctx context.Context, first uint64, parallel int) <-
 		}
 	}()
 	return order
-}
-
-func (s *Stream) renderPNG(ctx context.Context, sealed []byte, buf *bytes.Buffer) renderedFrame {
-	if err := ctx.Err(); err != nil {
-		return renderedFrame{err: err}
-	}
-	img, err := s.Render(sealed)
-	if err != nil {
-		return renderedFrame{err: err}
-	}
-	buf.Reset()
-	if err := png.Encode(buf, img); err != nil {
-		return renderedFrame{err: err}
-	}
-	return renderedFrame{png: bytes.Clone(buf.Bytes())}
 }

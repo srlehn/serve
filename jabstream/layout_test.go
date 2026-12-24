@@ -45,7 +45,7 @@ func TestAreaPlan(t *testing.T) {
 		{image.Pt(21, 21), true, 1, image.Pt(21, 21)},
 		{image.Pt(50, 50), false, 1, image.Pt(49, 49)},
 	} {
-		plan, err := Plan{Area: tt.area, Single: tt.single}.withDefaults().opaquePlan(1)
+		plan, err := Plan{Area: tt.area, Single: tt.single}.withDefaults().opaquePlan()
 		if err != nil {
 			t.Errorf("area %v, single %t: %v", tt.area, tt.single, err)
 			continue
@@ -58,7 +58,7 @@ func TestAreaPlan(t *testing.T) {
 		}
 	}
 	for _, area := range []image.Point{{20, 100}, {100, 20}, {-1, -1}, {0, 100}} {
-		if _, err := (Plan{Area: area}).withDefaults().opaquePlan(1); err == nil {
+		if _, err := (Plan{Area: area}).withDefaults().opaquePlan(); err == nil {
 			t.Errorf("area %v was accepted", area)
 		}
 	}

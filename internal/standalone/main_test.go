@@ -96,13 +96,13 @@ func TestStandalone(t *testing.T) {
 	}
 	for _, want := range []string{
 		`class="receive-files">Send a file`, `Receive a file`, `Scan JAB Code`,
-		`id="localFile"`, `class="offline-send" type="button" data-transport-id="qr" data-module-px="1"`,
-		`class="offline-send" type="button" data-transport-id="jab" data-module-px="1"`,
+		`id="localFile"`, `class="offline-send" type="button" data-transport-id="qr"`,
+		`class="offline-send" type="button" data-transport-id="jab"`,
 		`id="closeSenderButton"`, `class="qr-stage"`, `id="senderFullscreen"`,
 		`id="developerMode"`, `id="jabOptions" hidden`, `class="camera-open"`,
 		`id="optionPicker"`,
 		`function fitFrame()`, `worker = offlineWorker(scannerBackend.id);`,
-		`stopOfflineSender();`, `frameReady();`,
+		`stopOfflineSender();`, `drawCode(`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("standalone page missing %q", want)

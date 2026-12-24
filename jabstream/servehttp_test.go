@@ -4,21 +4,20 @@ package jabstream
 
 import (
 	"bytes"
-	"image/png"
 	"io"
 	"math"
 	"math/rand/v2"
-	"mime"
-	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/srlehn/serve/internal/modulestream"
 )
 
-// Frames rendered in parallel must still go out in loop order, and the
+// Frames encoded in parallel must still go out in loop order, and the
 // loop must repeat, or a receiver sees parts out of sequence.
 func TestServeHTTPSendsFramesInLoopOrder(t *testing.T) {
 	data := make([]byte, 1200)
@@ -28,15 +27,16 @@ func TestServeHTTPSendsFramesInLoopOrder(t *testing.T) {
 		t.Fatal(err)
 	}
 	var want [][]byte
-	for img, err := range st.Frames() {
+	for sealed := range st.FrameBytes() {
+		code, err := st.Modules(sealed)
 		if err != nil {
 			t.Fatal(err)
 		}
-		var buf bytes.Buffer
-		if err := png.Encode(&buf, img); err != nil {
+		packed, err := modulestream.Append(nil, code)
+		if err != nil {
 			t.Fatal(err)
 		}
-		want = append(want, buf.Bytes())
+		want = append(want, packed)
 	}
 	n := len(want)
 	if n < 2 {
@@ -61,22 +61,17 @@ func TestServeHTTPSendsFramesInLoopOrder(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, params, err := mime.ParseMediaType(resp.Header.Get(`Content-Type`))
-		if err != nil {
-			t.Fatal(err)
+		if got := resp.Header.Get(modulestream.SizeHeader); got != `53x53` {
+			t.Fatalf("size of the codes = %q, want version 8 and its quiet zone, 53x53", got)
 		}
-		parts := multipart.NewReader(resp.Body, params[`boundary`])
 		for i := range 2*n + 1 {
-			part, err := parts.NextPart()
-			if err != nil {
-				t.Fatalf("first %d, part %d: %v", first, i, err)
+			want := want[(frame+i)%n]
+			got := make([]byte, len(want))
+			if _, err := io.ReadFull(resp.Body, got); err != nil {
+				t.Fatalf("first %d, code %d: %v", first, i, err)
 			}
-			got, err := io.ReadAll(part)
-			if err != nil {
-				t.Fatalf("first %d, part %d: %v", first, i, err)
-			}
-			if !bytes.Equal(got, want[(frame+i)%n]) {
-				t.Fatalf("first %d: part %d is not frame %d of the loop", first, i, (frame+i)%n)
+			if !bytes.Equal(got, want) {
+				t.Fatalf("first %d: code %d is not frame %d of the loop", first, i, (frame+i)%n)
 			}
 		}
 		// closed before srv.Close, which waits for the handler to return
@@ -99,7 +94,7 @@ func TestSenderSetFPS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sender := &Sender{Stream: st, MaxFPS: 1000}
+	sender := &Sender{Stream: st}
 	for _, bad := range []float64{0, -1, math.NaN(), math.Inf(1)} {
 		if sender.SetFPS(bad) == nil {
 			t.Errorf("SetFPS(%g) accepted", bad)
@@ -124,16 +119,10 @@ func TestSenderSetFPS(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	_, params, err := mime.ParseMediaType(resp.Header.Get(`Content-Type`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	parts := multipart.NewReader(resp.Body, params[`boundary`])
 	start := time.Now()
-	for i := range 5 {
-		if _, err := parts.NextPart(); err != nil {
-			t.Fatalf("part %d: %v", i, err)
-		}
+	// 8 colors and version 8 with its quiet zone
+	if _, err := io.CopyN(io.Discard, resp.Body, 5*(1+3*8+53*53)); err != nil {
+		t.Fatal(err)
 	}
 	if elapsed := time.Since(start); elapsed >= 2*time.Second {
 		t.Fatalf("5 frames took %v; the rate set after the first did not apply", elapsed)

@@ -134,6 +134,9 @@ func TestEncodeFolder(t *testing.T) {
 	if err != nil || name != "photos.tar.zst" || len(data) == 0 {
 		t.Fatalf("folder payload %q (%d bytes): %v %s", name, len(data), err, &output)
 	}
+	if code := runCLI([]string{"encode", folder, "--module", "17"}, &output); code == 0 {
+		t.Fatal("encode accepted modules larger than it allows")
+	}
 	if code := runCLI([]string{"encode", folder, "--module", "1"}, &output); code != 0 {
 		t.Fatalf("exit %d: %s", code, &output)
 	}

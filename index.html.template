@@ -137,8 +137,8 @@
         <header class="toolbar">
             <input id="localFile" type="file" aria-label="Choose a local file">
             <div class="toolbar-actions">
-                <button class="offline-send" type="button" data-transport-id="qr" data-module-px="1" disabled title="Send via QR codes" aria-label="Send via QR codes"><svg viewBox="0 0 16 16" aria-hidden="true"><use href="#action-icon-qr"/></svg></button>
-                <button class="offline-send" type="button" data-transport-id="jab" data-module-px="1" disabled title="Send via JAB Code" aria-label="Send via JAB Code"><svg viewBox="0 0 16 16" aria-hidden="true"><use href="#action-icon-jab"/></svg></button>
+                <button class="offline-send" type="button" data-transport-id="qr" disabled title="Send via QR codes" aria-label="Send via QR codes"><svg viewBox="0 0 16 16" aria-hidden="true"><use href="#action-icon-qr"/></svg></button>
+                <button class="offline-send" type="button" data-transport-id="jab" disabled title="Send via JAB Code" aria-label="Send via JAB Code"><svg viewBox="0 0 16 16" aria-hidden="true"><use href="#action-icon-jab"/></svg></button>
             {{else}}<main class="browser" style="--action-count: {{len .DirActions}};">
         <header class="toolbar">
             {{if .Breadcrumbs}}<nav class="breadcrumbs" aria-label="Current directory">
@@ -165,7 +165,7 @@
                 <span class="file-size size-column"></span>
                 <div class="row-actions">
                     <a class="file-action archive-download" href="{{.ArchiveURL}}" title="Download directory as archive" aria-label="download this directory as a compressed Unix archive"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><use href="#action-icon-archive"/></svg></a>
-                    {{range .DirActions}}<a class="barcode-transfer {{.CSSClass}}" data-transport-id="{{.BackendID}}" data-name="{{.Name}}" data-module-px="{{.ModulePx}}" href="{{.Href}}" title="{{.Title}}" aria-label="{{.AccessibleName}}"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><use href="#{{.IconID}}"/></svg></a>{{end}}
+                    {{range .DirActions}}<a class="barcode-transfer {{.CSSClass}}" data-transport-id="{{.BackendID}}" data-name="{{.Name}}" href="{{.Href}}" title="{{.Title}}" aria-label="{{.AccessibleName}}"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><use href="#{{.IconID}}"/></svg></a>{{end}}
                 </div>
             </li>
             {{if not .Files}}<li class="empty">This directory is empty.</li>{{end}}
@@ -174,7 +174,7 @@
                 <span class="file-size size-column"{{if .SizeText}} title="{{.Size}} bytes"{{end}}>{{.SizeText}}</span>
                 {{if .Href}}<div class="row-actions">
                     {{if .ArchiveHref}}<a class="file-action archive-download" href="{{.ArchiveHref}}" title="Download directory as archive" aria-label="download {{.Name}} as a compressed Unix archive"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><use href="#action-icon-archive"/></svg></a>{{else}}<a class="file-action" href="{{.Href}}" download title="Download file" aria-label="Download {{.Name}}"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><use href="#action-icon-download"/></svg></a>{{end}}
-                    {{range .Actions}}<a class="barcode-transfer {{.CSSClass}}" data-transport-id="{{.BackendID}}" data-name="{{.Name}}" data-module-px="{{.ModulePx}}" href="{{.Href}}" title="{{.Title}}" aria-label="{{.AccessibleName}}"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><use href="#{{.IconID}}"/></svg></a>{{end}}
+                    {{range .Actions}}<a class="barcode-transfer {{.CSSClass}}" data-transport-id="{{.BackendID}}" data-name="{{.Name}}" href="{{.Href}}" title="{{.Title}}" aria-label="{{.AccessibleName}}"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><use href="#{{.IconID}}"/></svg></a>{{end}}
                 </div>{{end}}
             </li>{{end}}
         </ul>{{end}}
@@ -204,10 +204,10 @@
         <p id="settingsStatus" role="status"></p>
     </dialog>
     <dialog class="qr-dialog" aria-labelledby="senderTitle">
-        {{if not .Offline}}{{with .DirectSender}}<a id="directSender" data-name="{{.Name}}" data-transport-id="{{.BackendID}}" data-module-px="{{.ModulePx}}" hidden></a>{{end}}{{end}}
+        {{if not .Offline}}{{with .DirectSender}}<a id="directSender" data-name="{{.Name}}" data-transport-id="{{.BackendID}}" hidden></a>{{end}}{{end}}
         <header class="sender-header"><strong id="senderTitle">Send</strong><p class="qr-caption"></p><button type="button" id="senderFullscreen" title="Show only the code; a click on it or Escape brings this back">Fullscreen</button><button class="close" type="button" id="closeSenderButton" title="Close sender" aria-label="Close sender" autofocus>&times;</button></header>
         <div class="qr-stage">
-            <img alt="Optical transfer stream" src="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==">
+            <canvas role="img" aria-label="Optical transfer stream" width="1" height="1"></canvas>
         </div>
         <div class="qr-caption-row">
             <p class="qr-status" role="status" aria-live="polite" hidden></p>
@@ -598,8 +598,8 @@
     {{end}}
 
     const qrDialog = document.querySelector('.qr-dialog');
-    let stream = qrDialog.querySelector('img');
-    const blankFrame = stream.getAttribute('src');
+    const stream = qrDialog.querySelector('canvas');
+    const streamContext = stream.getContext('2d', {alpha: false});
     const caption = qrDialog.querySelector('.qr-caption');
     const qrStatus = qrDialog.querySelector('.qr-status');
     const directSender = qrDialog.querySelector('#directSender');
@@ -846,11 +846,36 @@
         else closeSender();
     });
     let activeBarcodeLink;
-    let qrPrepareTimer, qrPollTimer;
-    /* a decoded stream frame gives the img a real intrinsic size; the
-       blank gif swapped in on close is 1x1, so >1 means a frame shows */
+    let qrPrepareTimer;
+    // The canvas has one pixel for each module of the code, and a single
+    // one while there is none.
     function qrFrameShown() {
-        return stream.naturalWidth > 1;
+        return stream.width > 1;
+    }
+    function clearCode() {
+        stream.width = stream.height = 1;
+        stream.style.visibility = 'hidden';
+        lastFit = '';
+    }
+    // drawCode draws a code of internal/modulestream. A file that one symbol
+    // completes comes as one still code.
+    let stillCode = false;
+    function drawCode(width, height, still, code) {
+        const colors = code[0] + 1;
+        const rgba = new Uint8Array(4 * colors).fill(255);
+        for (let i = 0; i < colors; i++) rgba.set(code.subarray(1 + 3 * i, 4 + 3 * i), 4 * i);
+        const palette = new Uint32Array(rgba.buffer);
+        const image = streamContext.createImageData(width, height);
+        const pixels = new Uint32Array(image.data.buffer);
+        for (let i = 0, at = 1 + 3 * colors; i < pixels.length; i++) pixels[i] = palette[code[at + i]];
+        // a new size empties the canvas, also where it is the old one
+        if (stream.width !== width || stream.height !== height) {
+            stream.width = width;
+            stream.height = height;
+        }
+        streamContext.putImageData(image, 0, 0);
+        stillCode = still;
+        frameReady();
     }
     // Fit a whole number of physical pixels per module, including the quiet zone.
     // Recompute only on first frame, geometry changes or stage resize.
@@ -859,20 +884,12 @@
         if (!qrDialog.open || !activeBarcodeLink || !qrFrameShown()) return false;
         const rect = senderStage.getBoundingClientRect();
         const dpr = window.devicePixelRatio || 1;
-        const inputScale = Number(activeBarcodeLink.dataset.modulePx);
-        const modulesX = stream.naturalWidth / inputScale;
-        const modulesY = stream.naturalHeight / inputScale;
-        const fixedScale = directSender && jabShown() && jabModule.value ? inputScale : 0;
-        const limit = fixedScale || (jabShown() && !jabStill(modulesX, modulesY) ? jabModulePx() : Infinity);
+        const modulesX = stream.width, modulesY = stream.height;
+        const fixedScale = directSender && jabShown() && jabModule.value ? jabModulePx() : 0;
+        // a still code is shown as large as it fits
+        const limit = fixedScale || (jabShown() && !stillCode ? jabModulePx() : Infinity);
         const key = [rect.x, rect.y, rect.width, rect.height, dpr, modulesX, modulesY, limit].join('/');
         if (key === lastFit) return true;
-        if (!Number.isInteger(modulesX) || !Number.isInteger(modulesY)) {
-            stopQrPreparing();
-            stream.style.visibility = 'hidden';
-            qrStatus.textContent = 'Unexpected symbol geometry.';
-            qrStatus.hidden = false;
-            return false;
-        }
         const left = Math.ceil(rect.left * dpr), top = Math.ceil(rect.top * dpr);
         const width = Math.floor(rect.right * dpr) - left;
         const height = Math.floor(rect.bottom * dpr) - top;
@@ -887,9 +904,9 @@
         const w = modulesX * scale, h = modulesY * scale;
         const x = (left + Math.floor((width - w) / 2)) / dpr - rect.left;
         const y = (top + Math.floor((height - h) / 2)) / dpr - rect.top;
-        stream.style.width = stream.naturalWidth + 'px';
-        stream.style.height = stream.naturalHeight + 'px';
-        stream.style.transform = 'translate(' + x + 'px,' + y + 'px) scale(' + scale / (inputScale * dpr) + ')';
+        stream.style.width = modulesX + 'px';
+        stream.style.height = modulesY + 'px';
+        stream.style.transform = 'translate(' + x + 'px,' + y + 'px) scale(' + scale / dpr + ')';
         stream.style.visibility = 'visible';
         lastFit = key;
         return true;
@@ -903,7 +920,7 @@
     // smaller modules would be harder to read. The defaults are rough and
     // meant to be tuned.
     const defaultModuleSizes = {4: 6, 8: 6, 16: 6, 32: 8, 64: 9, 128: 11, 256: 12};
-    const smallestSymbol = 21, largestSymbol = 145;
+    const smallestSymbol = 21;
     // quietZone returns the modules the white margin takes of each side of
     // the stage, half of them at each edge.
     function quietZone() {
@@ -922,17 +939,18 @@
     // and not down on a page that is zoomed out.
     function defaultModulePx() {
         const px = Math.round(defaultModuleSizes[jabColorCount()] * Math.max(1, window.devicePixelRatio || 1));
-        return Math.min(px, largestModulePx(), directSender ? 16 : Infinity);
+        return Math.min(px, largestModulePx());
     }
     function largestModulePx() {
         return Math.max(1, Math.floor(Math.min(...stagePixels()) / (smallestSymbol + quietZone())));
     }
     // moduleRange returns the least and the largest size to choose, which
-    // always include the default.
+    // always include the default. A direct link can name a smaller size, and
+    // one that needs a larger window.
     function moduleRange() {
-        if (directSender) return [1, 16];
-        const px = defaultModulePx();
-        return [Math.min(5, px), Math.min(Math.max(20, px), largestModulePx())];
+        const px = defaultModulePx(), largest = Math.max(20, px);
+        if (directSender) return [1, largest];
+        return [Math.min(5, px), Math.min(largest, largestModulePx())];
     }
     // An empty entry stands for the default, and one out of range for the
     // nearest size in it.
@@ -990,15 +1008,6 @@
         shownGeometry = JSON.stringify(geometry);
         return geometry;
     }
-    // A file that one symbol completes comes as one still code, smaller than
-    // the area asked for, and is shown as large as it fits. The codes of a
-    // stream leave fewer than 4 modules of the area free each way, up to the
-    // largest symbol or three of them.
-    function jabStill(modulesX, modulesY) {
-        const {area, single} = shownGeometry ? JSON.parse(shownGeometry) : {};
-        const most = single ? largestSymbol : 3 * largestSymbol;
-        return !!area && [modulesX, modulesY].some((modules, i) => modules - quietZone() + 4 <= Math.min(area[i], most));
-    }
     function followStage() {
         nameDefaults();
         clearTimeout(stageTimer);
@@ -1013,9 +1022,15 @@
     window.addEventListener('resize', frameReady);
     function stopQrPreparing() {
         clearTimeout(qrPrepareTimer);
-        clearInterval(qrPollTimer);
         qrStatus.hidden = true;
         qrStatus.textContent = '';
+    }
+    function senderFailed(message) {
+        stopQrPreparing();
+        clearCode();
+        shownGeometry = '';
+        qrStatus.textContent = message;
+        qrStatus.hidden = false;
     }
     {{if .Offline}}
     const offlineAssets = {{.OfflineAssets}};
@@ -1031,8 +1046,7 @@
             }
             return target.href;
         }
-        if (directSender) link.dataset.modulePx = jabModule.value || '1';
-        target.searchParams.set('module', link.dataset.modulePx);
+        target.searchParams.set('module', jabModulePx()); // for the log
         if (senderOptions()) {
             if (jabColors?.value) target.searchParams.set('colors', jabColors.value);
             if (jabECC.value) target.searchParams.set('ecc', jabECC.value);
@@ -1047,8 +1061,7 @@
     }
     function openSender(link) {
         const name = link.dataset.name;
-        lastFit = '';
-        stream.style.visibility = 'hidden';
+        clearCode();
         caption.textContent = name;
         activeBarcodeLink = link;
         senderTitle.textContent = link.dataset.transportId === 'jab' ? 'Send JAB Code' : 'Send QR';
@@ -1062,7 +1075,6 @@
                 qrStatus.hidden = false;
             }
         }, 150);
-        qrPollTimer = setInterval(frameReady, 120);
         qrDialog.showModal();
         startStream(link);
     }
@@ -1076,10 +1088,8 @@
     function restartStream(backend) {
         if (!activeBarcodeLink || activeBarcodeLink.dataset.transportId !== backend || !qrDialog.open) return;
         stopQrPreparing();
-        lastFit = '';
-        stream.style.visibility = 'hidden';
+        clearCode();
         startStream(activeBarcodeLink);
-        qrPollTimer = setInterval(frameReady, 120);
     }
     const restartJABStream = () => restartStream('jab');
     if (jabColors) jabColors.addEventListener('change', restartJABStream);
@@ -1132,45 +1142,55 @@
         update();
     }
     {{end}}
-    /* a load event (one per replaced frame) is the fast path; the poll
-       above is the fallback for browsers that render the multipart
-       stream without firing load */
-    function startStream(link) {
-        const previous = stream;
-        const next = document.createElement('img');
-        next.alt = 'Optical transfer stream';
-        stream = next;
-        previous.src = blankFrame;
-        previous.replaceWith(next);
-        next.addEventListener('load', () => { if (next === stream) frameReady(); });
-        next.addEventListener('error', () => {
-            if (next !== stream || !qrDialog.open || !activeBarcodeLink) return;
-            clearTimeout(qrPrepareTimer);
-            clearInterval(qrPollTimer);
-            next.style.visibility = 'hidden';
-            lastFit = '';
-            shownGeometry = '';
-            qrStatus.textContent = 'Could not prepare ' + caption.textContent;
-            qrStatus.hidden = false;
-        });
-        next.src = barcodeURL(link);
+    // The response stays open and brings one code after the other, each at
+    // the moment it is to be shown.
+    let streamRequest;
+    async function startStream(link) {
+        streamRequest?.abort();
+        const {signal} = streamRequest = new AbortController();
         {{if .DecoderDiag}}watchAutoRate(link);{{end}}
+        try {
+            const response = await fetch(barcodeURL(link), {cache: 'no-store', signal});
+            if (!response.ok) throw new Error(response.statusText);
+            const [width, height] = response.headers.get('Code-Size').split('x').map(Number);
+            const still = response.headers.has('Code-Still');
+            const reader = response.body.getReader();
+            let held = new Uint8Array(0);
+            while (true) {
+                const {done, value} = await reader.read();
+                if (done) throw new Error('the stream ended');
+                const joined = new Uint8Array(held.length + value.length);
+                joined.set(held);
+                joined.set(value, held.length);
+                held = joined;
+                while (held.length) {
+                    const size = 1 + 3 * (held[0] + 1) + width * height;
+                    if (held.length < size) break;
+                    drawCode(width, height, still, held.subarray(0, size));
+                    held = held.subarray(size);
+                }
+            }
+        } catch {
+            if (signal.aborted) return;
+            senderFailed((qrFrameShown() ? 'Lost the stream of ' : 'Could not prepare ') + caption.textContent);
+        }
     }
+    // A browser may keep a page that was left, with its open requests, for
+    // the way back, and serve would go on sending to it.
+    window.addEventListener('pagehide', () => streamRequest?.abort());
+    window.addEventListener('pageshow', e => { if (e.persisted && activeBarcodeLink) startStream(activeBarcodeLink); });
     {{end}}
     // The sender fills the viewport, so it has no backdrop to dismiss on.
-    /* swap in a blank image on close so the browser aborts the stream */
     function closeSender() {
         closePicker();
-        {{if .Offline}}stopOfflineSender();{{end}}
+        {{if .Offline}}stopOfflineSender();{{else}}streamRequest?.abort();{{end}}
         stopQrPreparing();
         endSenderPinch();
         activeBarcodeLink = null;
-        lastFit = '';
-        stream.style.visibility = 'hidden';
+        clearCode();
         setFullscreen(false);
         qrOptions.hidden = true;
         if (jabOptions) jabOptions.hidden = true;
-        stream.src = blankFrame;
         qrDialog.close();
         if (directSender) location.assign('/');
     }

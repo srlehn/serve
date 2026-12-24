@@ -75,7 +75,8 @@ func TestCoveredSymbolCostsOnlyItsParts(t *testing.T) {
 			t.Fatal(err)
 		}
 		frames++
-		covered := img.(*image.RGBA)
+		covered := image.NewRGBA(img.Rect)
+		draw.Draw(covered, covered.Rect, img, image.Point{}, draw.Src)
 		corner := image.Rect(0, 0, (2+side(1))*6, (2+side(1))*6)
 		draw.Draw(covered, corner.Add(covered.Rect.Max.Sub(corner.Max)), image.White, image.Point{}, draw.Src)
 		_, err := decoder.DecodeMessage(covered)

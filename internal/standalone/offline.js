@@ -19,7 +19,7 @@ function offlineWorker(id) {
 // shared with the HTTP page. Only the frame source differs.
 const localFile = document.querySelector('#localFile');
 const sendButtons = [...document.querySelectorAll('.offline-send')];
-let sender, senderTimer, frameURL, pendingFrameURL, sendGeneration = 0;
+let sender, senderTimer, sendGeneration = 0;
 function updateSendButtons() {
     for (const button of sendButtons) button.disabled = !localFile.files.length;
 }
@@ -31,19 +31,7 @@ function stopOfflineSender() {
     clearTimeout(senderTimer);
     if (sender) sender.terminate();
     sender = null;
-    if (frameURL) URL.revokeObjectURL(frameURL);
-    if (pendingFrameURL) URL.revokeObjectURL(pendingFrameURL);
-    frameURL = pendingFrameURL = null;
     shownGeometry = '';
-}
-
-function resetOfflineFrame() {
-    const next = new Image();
-    next.alt = 'Optical transfer stream';
-    next.src = blankFrame;
-    stream.replaceWith(next);
-    stream = next;
-    lastFit = '';
 }
 
 function jabSettings() {
@@ -53,7 +41,7 @@ function jabSettings() {
 async function startOfflineSender(file, button) {
     stopOfflineSender();
     stopQrPreparing();
-    resetOfflineFrame();
+    clearCode();
     const generation = sendGeneration;
     const backend = button.dataset.transportId;
     activeBarcodeLink = button;
@@ -75,10 +63,7 @@ async function startOfflineSender(file, button) {
     function fail(message) {
         if (generation !== sendGeneration) return;
         stopOfflineSender();
-        stopQrPreparing();
-        resetOfflineFrame();
-        qrStatus.textContent = message;
-        qrStatus.hidden = false;
+        senderFailed(message);
     }
 
     try {
@@ -98,31 +83,16 @@ async function startOfflineSender(file, button) {
                 if (generation === sendGeneration) worker.postMessage({type: 'frame'});
             }, 1000 / rate);
         };
-        worker.onmessage = async e => {
+        worker.onmessage = e => {
             if (generation !== sendGeneration) return;
             if (e.data.error) { fail(e.data.error); return; }
             if (e.data.ready) { worker.postMessage({type: 'frame'}); return; }
             // A still code stays until a setting changes it.
             if (e.data.frame === null) { frameAfterDisplay(); return; }
             if (!e.data.frame) { fail('sender returned no frame'); return; }
-            try {
-                // Keep the previous frame visible while decoding the next
-                // PNG. Install the decoded frame at the existing geometry.
-                const next = new Image();
-                next.alt = 'Optical transfer stream';
-                const url = pendingFrameURL = URL.createObjectURL(new Blob([e.data.frame], {type: 'image/png'}));
-                next.src = url;
-                await next.decode();
-                if (generation !== sendGeneration) return;
-                next.style.cssText = stream.style.cssText;
-                stream.replaceWith(next);
-                stream = next;
-                if (frameURL) URL.revokeObjectURL(frameURL);
-                frameURL = url;
-                pendingFrameURL = null;
-                frameReady();
-                frameAfterDisplay();
-            } catch (err) { fail(err.message); }
+            const {width, height, still, code} = e.data.frame;
+            drawCode(width, height, still, code);
+            frameAfterDisplay();
         };
         const settings = backend === 'jab' ? jabSettings() : {ecc: developerMode && qrECC.value || 'Q'};
         worker.postMessage({type: 'prepare', backend, name: file.name, buffer, ...settings}, [buffer]);

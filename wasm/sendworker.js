@@ -18,7 +18,7 @@ onmessage = async e => {
             const frame = serveFrame();
             if (typeof frame === 'string') throw new Error(frame);
             // null while the still code drawn last stays
-            postMessage({frame}, frame ? [frame.buffer] : []);
+            postMessage({frame}, frame ? [frame.code.buffer] : []);
         }
     } catch (err) {
         postMessage({error: err.message || String(err)});

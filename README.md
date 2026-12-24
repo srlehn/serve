@@ -98,7 +98,8 @@ experimental color alternative to the QR codes. The page opens it with the
 defaults and an `area` that fills the sender. The wheel or a pinch on the code
 makes its modules larger or smaller, and a middle click sets them back to the
 default. Opening a `/jab/` link in a browser shows the sender with its
-settings sidebar. Clients requesting the image receive the PNG stream. A
+settings sidebar. Other clients get the modules and colors of each code, which
+the page draws itself, in the form that `internal/modulestream` describes. A
 link with both `area` and `module` keeps that geometry when the window
 resizes. Use fullscreen if the code needs more room. For example,
 `/jab/photo.jpg?colors=8&ecc=6` sets the colors and ECC.
@@ -117,10 +118,11 @@ resizes. Use fullscreen if the code needs more room. For example,
   not at all (default `0`)
 - `quiet` `0` leaves out the white quiet zone around the code, which JAB Code
   does not require (default `1`)
-- `module` pixels per module, `1` to `16` (default `8`)
-- `fps` symbols per second, `0.1` to `60` (default `5`); symbols are rendered
-  on several CPU cores, and a rate beyond what the cores keep up with sends
-  each symbol as soon as it is ready
+- `module` pixels per module on the screen, from `1` to `20` or more where the
+  default is larger; the default depends on the colors and the screen
+- `fps` symbols per second, `0.1` to `60` (default `5`); symbols are encoded
+  on up to a quarter of the CPU cores, and a rate beyond what those keep up with
+  sends each symbol as soon as it is ready
 
 A file that one symbol completes is shown as one still code instead of a
 stream, in the smallest symbol that holds it, so that its modules are as large

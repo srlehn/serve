@@ -5,8 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"image"
-	"image/color"
 	"image/gif"
 	"image/png"
 	"io"
@@ -24,6 +22,10 @@ import (
 	"github.com/srlehn/serve/jabstream/receive"
 	"github.com/srlehn/serve/unixarchive"
 )
+
+// maxExportModulePx bounds the memory and the size of an export, which
+// grow with the square of the module size.
+const maxExportModulePx = 16
 
 func runEncode(args []string, output io.Writer) error {
 	flags := commandFlags("encode", " FILE_OR_FOLDER", output)
@@ -51,7 +53,7 @@ func runEncode(args []string, output io.Writer) error {
 	for _, setting := range settings {
 		query.Set(setting.name, flags.Lookup(setting.name).Value.String())
 	}
-	options, err := jabOptions(query)
+	options, err := jabOptions(query, maxExportModulePx)
 	if err != nil {
 		return err
 	}
@@ -199,39 +201,12 @@ func writeJABGIF(ctx context.Context, dst io.Writer, stream *jabstream.Stream) e
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		indexed, err := indexJABFrame(frame)
-		if err != nil {
-			return err
-		}
-		g.Image = append(g.Image, indexed)
+		g.Image = append(g.Image, frame)
 		tick := int(math.Round(float64(len(g.Image)) * interval))
 		g.Delay = append(g.Delay, tick-lastTick)
 		lastTick = tick
 	}
 	return gif.EncodeAll(dst, g)
-}
-
-func indexJABFrame(frame image.Image) (*image.Paletted, error) {
-	bounds := frame.Bounds()
-	indexed := image.NewPaletted(image.Rect(0, 0, bounds.Dx(), bounds.Dy()), nil)
-	indices := make(map[color.RGBA]uint8)
-	for y := range bounds.Dy() {
-		for x := range bounds.Dx() {
-			r, g, b, a := frame.At(bounds.Min.X+x, bounds.Min.Y+y).RGBA()
-			pixel := color.RGBA{R: uint8(r >> 8), G: uint8(g >> 8), B: uint8(b >> 8), A: uint8(a >> 8)}
-			index, ok := indices[pixel]
-			if !ok {
-				if len(indexed.Palette) == 256 {
-					return nil, errors.New("frame uses more than 256 colors; use APNG or MKV for exact colors")
-				}
-				index = uint8(len(indexed.Palette))
-				indices[pixel] = index
-				indexed.Palette = append(indexed.Palette, pixel)
-			}
-			indexed.Pix[y*indexed.Stride+x] = index
-		}
-	}
-	return indexed, nil
 }
 
 func writeJABMedia(ctx context.Context, target, format string, stream *jabstream.Stream, output io.Writer) error {
