@@ -404,11 +404,14 @@ func TestRunPageSaysWhatIsLeft(t *testing.T) {
 	if status, answer := rt.post(`/run/display`, `{"page": "a", "width": 1920, "height": 1080}`); status != http.StatusOK {
 		t.Fatalf("display: %d %v", status, answer)
 	}
-	play := func(refused int, heat string) (end, note string) {
+	play := func(number, refused int, heat string) (end, note string) {
 		t.Helper()
 		status, joined := rt.post(`/run/join`, testPhone)
 		if status != http.StatusOK {
 			t.Fatalf("join: %d %v", status, joined)
+		}
+		if joined[`number`] != float64(number) || joined[`of`] != 2. {
+			t.Errorf("the phone is told run %v of %v, want %d of 2", joined[`number`], joined[`of`], number)
 		}
 		run, steps := joined[`run`].(string), int(joined[`steps`].(float64))
 		for n := 1; n <= steps; n++ {
@@ -430,17 +433,18 @@ func TestRunPageSaysWhatIsLeft(t *testing.T) {
 		return end, note
 	}
 	for _, tt := range []struct {
+		number  int
 		refused int
 		heat    string
 		end     string
 		notes   []string
 	}{
-		{2, `nominal`, `the phone refused every step: focus`, []string{`Next run, 1 of 2: one`}},
-		{1, `serious`, runDone, []string{`refused 1 of 2 steps: focus`, `phone is hot`, `Next run, 2 of 2: two`}},
-		{0, `nominal`, runDone, []string{`All runs are finished, 2 of 2. Another start repeats them from one.`}},
-		{0, `nominal`, runDone, []string{`Next run, 2 of 2: two`}},
+		{1, 2, `nominal`, `the phone refused every step: focus`, []string{`Next run, 1 of 2: one`}},
+		{1, 1, `serious`, runDone, []string{`refused 1 of 2 steps: focus`, `phone is hot`, `Next run, 2 of 2: two`}},
+		{2, 0, `nominal`, runDone, []string{`All runs are finished, 2 of 2. Another start repeats them from one.`}},
+		{1, 0, `nominal`, runDone, []string{`Next run, 2 of 2: two`}},
 	} {
-		end, note := play(tt.refused, tt.heat)
+		end, note := play(tt.number, tt.refused, tt.heat)
 		if end != tt.end {
 			t.Errorf("the run ended with %q, want %q", end, tt.end)
 		}

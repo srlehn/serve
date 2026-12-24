@@ -593,7 +593,8 @@ func (c *conductor) join(body json.RawMessage) (int, any) {
 		c.srv.logger.Printf(`run script: %v`, err)
 		return http.StatusConflict, runReason(`serve cannot read the script: %v`, err)
 	}
-	plan := c.plans[c.nextPlan()]
+	next := c.nextPlan()
+	plan := c.plans[next]
 	id := plan.name + `-` + time.Now().Format(`150405.000`)
 	seed := rand.Uint64()
 	reasons := make([]string, len(plan.cases))
@@ -634,7 +635,9 @@ func (c *conductor) join(body json.RawMessage) (int, any) {
 	}
 	c.run = run
 	c.prepare(1)
-	return http.StatusOK, map[string]any{`run`: id, `steps`: len(run.steps), `seconds`: math.Ceil(seconds), `frames`: frames, `skipped`: skipped}
+	// number and of let the phone offer the next run only where there is one:
+	// a join after the last run would start the script again.
+	return http.StatusOK, map[string]any{`run`: id, `number`: next + 1, `of`: len(c.plans), `steps`: len(run.steps), `seconds`: math.Ceil(seconds), `frames`: frames, `skipped`: skipped}
 }
 
 func (c *conductor) nextStep(w http.ResponseWriter, req *http.Request) {
