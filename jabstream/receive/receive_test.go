@@ -240,20 +240,20 @@ func TestDockedSymbols(t *testing.T) {
 	// of a code read in part the symbols that did read count, joined
 	for mask := range 1 << (len(sealed) - 1) {
 		partly, want := bytes.Clone(sealed[0]), partsIn(sealed, 0)
-		seqs, part := []uint32{0}, uint32(partsIn(sealed, 0))
+		parts, part := []Parts{{0, partsIn(sealed, 0)}}, uint32(partsIn(sealed, 0))
 		for i := 1; i < len(sealed); i++ {
 			if mask>>(i-1)&1 != 0 {
 				partly = append(partly, sealed[i]...)
 				want += partsIn(sealed, i)
-				seqs = append(seqs, part)
+				parts = append(parts, Parts{part, partsIn(sealed, i)})
 			}
 			part += uint32(partsIn(sealed, i))
 		}
 		if p, err := NewCollector(Limits{}).AddBytes(partly); err != nil || p.Have != want {
 			t.Fatalf("symbols %b: %+v, %v, want %d parts", mask, p, err, want)
 		}
-		if got := FrameSeqs(partly); !slices.Equal(got, seqs) {
-			t.Fatalf("symbols %b: FrameSeqs = %d, want %d", mask, got, seqs)
+		if got := FrameParts(partly); !slices.Equal(got, parts) {
+			t.Fatalf("symbols %b: FrameParts = %v, want %v", mask, got, parts)
 		}
 	}
 }

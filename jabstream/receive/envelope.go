@@ -194,17 +194,24 @@ func FrameID(sealed []byte) (fileID uint32, ok bool) {
 	return barcodestream.FrameID(frame)
 }
 
-// FrameSeqs returns the index of the first part of every frame in the
-// content of a code, so that a receiver that read a code in part can
-// log which of its symbols it has.
-func FrameSeqs(content []byte) []uint32 {
-	var seqs []uint32
+// Parts are the parts of the stream that one frame carries: Count of
+// them, which follow one another from First on.
+type Parts struct {
+	First uint32
+	Count int
+}
+
+// FrameParts returns the parts in every frame of the content of a code,
+// so that a receiver that read a code in part can log which of its
+// symbols it has, and tell how much of what it read is new.
+func FrameParts(content []byte) []Parts {
+	var parts []Parts
 	for frame := range frames(content) {
-		if part, ok := barcodestream.FrameSeq(frame); ok {
-			seqs = append(seqs, part)
+		if first, ok := barcodestream.FrameSeq(frame); ok {
+			parts = append(parts, Parts{First: first, Count: barcodestream.FrameParts(frame)})
 		}
 	}
-	return seqs
+	return parts
 }
 
 // FrameSeq returns the index of a sealed frame's first part, which

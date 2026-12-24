@@ -162,13 +162,13 @@ func TestDockedCodesRotateTheLoop(t *testing.T) {
 				if f.part != next {
 					t.Fatalf("fountain=%t, from %d: a code starts at part %d, want %d", fountain, first, f.part, next)
 				}
-				seqs := receive.FrameSeqs(f.sealed)
-				if len(seqs) != len(f.parts) {
-					t.Fatalf("fountain=%t, from %d: %d of %d frames open", fountain, first, len(seqs), len(f.parts))
+				read := receive.FrameParts(f.sealed)
+				if len(read) != len(f.parts) {
+					t.Fatalf("fountain=%t, from %d: %d of %d frames open", fountain, first, len(read), len(f.parts))
 				}
 				for i, n := range f.parts {
-					if uint64(seqs[i]) != next {
-						t.Fatalf("fountain=%t, from %d: a frame starts at part %d, want %d", fountain, first, seqs[i], next)
+					if uint64(read[i].First) != next || read[i].Count != n {
+						t.Fatalf("fountain=%t, from %d: a frame has the parts %+v, want %d from %d", fountain, first, read[i], n, next)
 					}
 					next = (next + uint64(n)) % loop
 					sent += uint64(n)
