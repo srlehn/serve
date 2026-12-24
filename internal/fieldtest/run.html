@@ -13,6 +13,13 @@ canvas { position: absolute; top: 0; left: 0; transform-origin: top left; image-
 #panel[hidden] { display: none; }
 #address { background: #fff; padding: 8px; width: 200px; height: 200px; image-rendering: pixelated; }
 #note { font-size: 24px; color: #fff; }
+/* A phone in landscape has no room for the code below the text. */
+@media (max-height: 480px) {
+    #panel { grid-template-columns: auto minmax(0, 24em); gap: 8px 20px; font-size: 16px; line-height: 1.35; }
+    #panel > * { grid-column: 2; }
+    #panel > #address { grid-area: 1 / 1 / span 4; align-self: center; }
+    #note { font-size: 20px; }
+}
 button { font: inherit; padding: 10px 20px; border: 1px solid #888; border-radius: 4px; background: #2a2a2a; color: #fff; cursor: pointer; }
 .running { cursor: none; }
 </style>
