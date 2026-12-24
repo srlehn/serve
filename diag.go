@@ -427,7 +427,7 @@ func (d *decoderDiag) rate(path string) (float64, bool) {
 // streamRate tells the sender page the rate of the stream it shows at
 // the escaped path in the query, so that the page can say what the
 // steered rate of its "auto" setting is while it changes. Registered
-// only when -decoder-diag is set.
+// only when --decoder-diag is set.
 func (s *server) streamRate(w http.ResponseWriter, req *http.Request) {
 	if req.Method != http.MethodGet {
 		methodNotAllowed(w, http.MethodGet)
@@ -521,7 +521,7 @@ func parseDecoderRecords(data []byte) ([]byte, []decoderRecord, error) {
 // in a debug session as JSON lines, gzip-compressed when the request
 // says so. A batch with one malformed record is refused whole, so the
 // stored log holds only checked records. Registered only when
-// -decoder-diag is set.
+// --decoder-diag is set.
 func (s *server) decoderRecords(w http.ResponseWriter, req *http.Request) {
 	if req.Method != http.MethodPost {
 		methodNotAllowed(w, http.MethodPost)

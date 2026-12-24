@@ -545,7 +545,7 @@ func TestStoreFrameRouteNeedsFlag(t *testing.T) {
 	rec := httptest.NewRecorder()
 	srv.mux().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, frameStorePath+`?w=1&h=1`, bytes.NewReader(make([]byte, 4))))
 	if rec.Code == http.StatusNoContent {
-		t.Fatal("frame store responded without -store-frames")
+		t.Fatal("frame store responded without --store-frames")
 	}
 	if rec.Code < http.StatusBadRequest {
 		t.Fatalf("frame store fallthrough status = %d, want an error", rec.Code)

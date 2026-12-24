@@ -2,9 +2,10 @@ package main
 
 import (
 	"errors"
-	"flag"
 	"fmt"
 	"io"
+
+	"github.com/spf13/pflag"
 )
 
 func runCLI(args []string, output io.Writer) int {
@@ -30,7 +31,7 @@ func runCLI(args []string, output io.Writer) int {
 		usage()
 		return 2
 	}
-	if errors.Is(err, flag.ErrHelp) {
+	if errors.Is(err, pflag.ErrHelp) {
 		return 0
 	}
 	if err != nil {
@@ -40,9 +41,10 @@ func runCLI(args []string, output io.Writer) int {
 	return 0
 }
 
-func commandFlags(name, operands string, output io.Writer) *flag.FlagSet {
-	flags := flag.NewFlagSet("serve "+name, flag.ContinueOnError)
+func commandFlags(name, operands string, output io.Writer) *pflag.FlagSet {
+	flags := pflag.NewFlagSet("serve "+name, pflag.ContinueOnError)
 	flags.SetOutput(output)
+	flags.SortFlags = false
 	flags.Usage = func() {
 		fmt.Fprintln(output, "Usage:", flags.Name(), "[flags]"+operands)
 		flags.PrintDefaults()

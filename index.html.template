@@ -1316,7 +1316,7 @@
     {{if .Offline}}
     function storeFrame() {}
     {{else}}
-    /* frame store: when the server runs with -store-frames, captured
+    /* frame store: when the server runs with --store-frames, captured
        frames are posted as raw RGBA and written server-side as
        lossless PNGs, so a failing field scan leaves the exact
        decoder input behind. Uploads are serialized so frames arrive

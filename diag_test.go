@@ -206,7 +206,7 @@ func TestDecoderRecordsIntake(t *testing.T) {
 	rec = httptest.NewRecorder()
 	plainSrv.mux().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, decoderDiagPath, strings.NewReader(`{}`)))
 	if rec.Code == http.StatusNoContent {
-		t.Error("records were taken without -decoder-diag")
+		t.Error("records were taken without --decoder-diag")
 	}
 }
 

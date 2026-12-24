@@ -27,19 +27,19 @@ import (
 
 func runEncode(args []string, output io.Writer) error {
 	flags := commandFlags("encode", " FILE_OR_FOLDER", output)
-	dst := flags.String("o", "", "output .gif, .apng, or .mkv (default: INPUT.jab.gif)")
-	settings := []struct{ name, help string }{
-		{"colors", "JAB palette size (default 8)"},
-		{"ecc", "error correction level from 1 to 10 (default depends on colors)"},
-		{"version", "square symbol version from 1 to 32 (default 20)"},
-		{"area", "width x height in modules, e.g. 239x135 (replaces version)"},
-		{"single", "use one symbol in the requested area (1), or docked symbols (0, default)"},
-		{"quiet", "include the quiet zone (1, default) or omit it (0)"},
-		{"module", "pixels per module from 1 to 16 (default 8)"},
-		{"fps", "symbols per second from 0.1 to 60 (default 5)"},
+	dst := flags.StringP("output", "o", "", "output `FILE`: .gif, .apng, or .mkv (default INPUT.jab.gif)")
+	settings := []struct{ name, short, help string }{
+		{"colors", "c", "JAB palette size `N` (default 8)"},
+		{"ecc", "e", "error correction `LEVEL` from 1 to 10 (default depends on colors)"},
+		{"fps", "r", "symbols per second `RATE` from 0.1 to 60 (default 5)"},
+		{"version", "", "square symbol version `N` from 1 to 32 (default 20)"},
+		{"area", "", "`WxH` in modules, e.g. 239x135 (replaces version)"},
+		{"single", "", "fill the area with docked symbols or with one symbol: `0|1` (default 0)"},
+		{"quiet", "", "leave out or include the quiet zone: `0|1` (default 1)"},
+		{"module", "", "`PIXELS` per module from 1 to 16 (default 8)"},
 	}
 	for _, setting := range settings {
-		flags.String(setting.name, "", setting.help)
+		flags.StringP(setting.name, setting.short, "", setting.help)
 	}
 	if err := flags.Parse(args); err != nil {
 		return err

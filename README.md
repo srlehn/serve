@@ -27,21 +27,21 @@ the checkout. Each run gets a new directory there, named by its start time, with
 `~/.config/serve/tls/key.pem` and `~/.config/serve/tls/cert.pem`.
 
 Pass server flags after `webui`, for example
-`serve webui -browser-log -upload-limit 2GiB`.
+`serve webui --browser-log --upload-limit 2GiB`.
 
-- `-tls-cert` and `-tls-key` load a PEM certificate and matching private key
+- `--tls-cert` and `--tls-key` load a PEM certificate and matching private key
   for HTTPS; both are required together. Without them, Serve generates a
   temporary self-signed certificate in memory. Keep the private key outside
   the directory being served, and make sure the certificate covers the
   hostname or IP address clients use.
-- `-upload-limit` maximum upload size, e.g. `500MB`, `2GiB` (`0` = unlimited)
-- `-browser-log` log browser scanner diagnostics
-- `-store-frames` store scanned camera frames as lossless PNGs plus a
+- `--upload-limit` maximum upload size, e.g. `500MB`, `2GiB` (`0` = unlimited)
+- `--browser-log` log browser scanner diagnostics
+- `--store-frames` store scanned camera frames as lossless PNGs plus a
   `frames.jsonl` metadata log; the value is a filename prefix (trailing `/` for
   a directory)
-- `-decoder-diag` take a receiving decoder's records and steer JAB streams,
+- `--decoder-diag` take a receiving decoder's records and steer JAB streams,
   see [Decoder diagnostics](#decoder-diagnostics); the value is a filename
-  prefix as for `-store-frames`
+  prefix as for `--store-frames`
 
 Browser diagnostics and frame storage require enabling Developer mode in the
 page settings as well as the corresponding server flag. The setting is stored
@@ -51,8 +51,8 @@ per browser origin.
 
 ```sh
 serve encode photo.jpg
-serve encode -o photos.apng -colors 16 -fps 10 photos/
-serve encode -o photos.mkv -fps 10 photos/
+serve encode -o photos.apng --colors 16 --fps 10 photos/
+serve encode -o photos.mkv --fps 10 photos/
 ```
 
 By default, the output is `INPUT.jab.gif` beside the input. `-o` selects
@@ -139,7 +139,7 @@ which is not compressed a second time.
 
 ## Decoder diagnostics
 
-With `-decoder-diag`, a receiver posts its decoder's records to `/diag` in a
+With `--decoder-diag`, a receiver posts its decoder's records to `/diag` in a
 debug session: JSON lines, one object per camera frame tried, gzip-compressed
 with `Content-Encoding: gzip` if it likes. A batch with a malformed record is
 refused whole. Serve stores the records as sent in `<prefix><start>-decoder.jsonl`

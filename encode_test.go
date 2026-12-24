@@ -27,7 +27,7 @@ func TestEncodeCommand(t *testing.T) {
 	}
 	var output bytes.Buffer
 	colors := slices.Max(jabstream.SupportedColors())
-	if code := runCLI([]string{"encode", "-colors", strconv.Itoa(colors), "-version", "8", "-module", "6", input}, &output); code != 0 {
+	if code := runCLI([]string{"encode", "-c", strconv.Itoa(colors), "--version", "8", "--module=6", input}, &output); code != 0 {
 		t.Fatalf("exit %d: %s", code, &output)
 	}
 	target := input + ".jab.gif"
@@ -134,7 +134,7 @@ func TestEncodeFolder(t *testing.T) {
 	if err != nil || name != "photos.tar.zst" || len(data) == 0 {
 		t.Fatalf("folder payload %q (%d bytes): %v %s", name, len(data), err, &output)
 	}
-	if code := runCLI([]string{"encode", "-module", "1", folder}, &output); code != 0 {
+	if code := runCLI([]string{"encode", folder, "--module", "1"}, &output); code != 0 {
 		t.Fatalf("exit %d: %s", code, &output)
 	}
 }

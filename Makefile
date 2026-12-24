@@ -55,7 +55,7 @@ serve:
 	@[ -n "$$SERVE_RUN_DIR" ] || [ ! -f .env ] || . ./.env; \
 	mkdir -p "$${SERVE_RUN_DIR:?must name the directory that takes the runs}" && \
 	time=$$(date +%Y.%m.%d_%T) && run="$$SERVE_RUN_DIR/$$time" && mkdir "$$run" && mkdir "$$run/log" && \
-	./serve webui -browser-log -tls-key ~/.config/serve/tls/key.pem -tls-cert ~/.config/serve/tls/cert.pem -decoder-diag "$$run/diag/" -store-frames "$$run/frames/" 2>&1 | tee "$$run/log/serve_session_$$time.log"
+	./serve webui --browser-log --tls-key ~/.config/serve/tls/key.pem --tls-cert ~/.config/serve/tls/cert.pem --decoder-diag "$$run/diag/" --store-frames "$$run/frames/" 2>&1 | tee "$$run/log/serve_session_$$time.log"
 
 test: wasm
 	$(GO) vet -tags=$(JAB_TAGS) ./...

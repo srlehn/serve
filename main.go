@@ -79,6 +79,8 @@ const (
 
 type byteSizeValue int64
 
+func (v *byteSizeValue) Type() string { return `size` }
+
 func (v *byteSizeValue) String() string {
 	if v == nil || *v == 0 {
 		return `0`
@@ -175,7 +177,7 @@ type server struct {
 	browserLogging  bool
 	uploadLimit     int64
 	frameStore      *frameStore
-	diag            *decoderDiag // nil unless -decoder-diag is set
+	diag            *decoderDiag // nil unless --decoder-diag is set
 	archiveStatuses archiveStatusStore
 	parts           partMemory
 	jabStreams      atomic.Int64 // numbers the /jab/ streams
@@ -262,12 +264,12 @@ func main() {
 func runWebUI(args []string, output io.Writer) error {
 	flags := commandFlags("webui", "", output)
 	browserLogging := flags.Bool(`browser-log`, false, `log browser scanner diagnostics`)
-	storeFrames := flags.String(`store-frames`, ``, `store scanned camera frames as PNGs with this filename prefix, plus a metadata log (trailing / stores into a directory)`)
-	decoderDiag := flags.String(`decoder-diag`, ``, `take a receiving decoder's records at `+decoderDiagPath+`, log each JAB symbol sent, and steer the rate of JAB streams that set none; the logs get this filename prefix (trailing / stores into a directory)`)
-	tlsCert := flags.String(`tls-cert`, ``, `TLS certificate PEM file (requires -tls-key)`)
-	tlsKey := flags.String(`tls-key`, ``, `TLS private key PEM file (requires -tls-cert)`)
+	storeFrames := flags.String(`store-frames`, ``, "store scanned camera frames as PNGs with this filename `PREFIX`, plus a metadata log (trailing / stores into a directory)")
+	decoderDiag := flags.String(`decoder-diag`, ``, `take a receiving decoder's records at `+decoderDiagPath+", log each JAB symbol sent, and steer the rate of JAB streams that set none; the logs get this filename `PREFIX` (trailing / stores into a directory)")
+	tlsCert := flags.String(`tls-cert`, ``, "TLS certificate PEM `FILE` (requires --tls-key)")
+	tlsKey := flags.String(`tls-key`, ``, "TLS private key PEM `FILE` (requires --tls-cert)")
 	var uploadLimit byteSizeValue
-	flags.Var(&uploadLimit, `upload-limit`, `maximum multipart upload request size, e.g. 500MB or 2GiB (0 is unlimited)`)
+	flags.Var(&uploadLimit, `upload-limit`, "maximum multipart upload request `SIZE`, e.g. 500MB or 2GiB (0 is unlimited)")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -312,7 +314,7 @@ func webUICertificate(certFile, keyFile string) (tls.Certificate, error) {
 		return serverCert()
 	}
 	if certFile == `` || keyFile == `` {
-		return tls.Certificate{}, errors.New(`-tls-cert and -tls-key must be used together`)
+		return tls.Certificate{}, errors.New(`--tls-cert and --tls-key must be used together`)
 	}
 	cert, err := tls.LoadX509KeyPair(certFile, keyFile)
 	if err != nil {
@@ -1071,7 +1073,7 @@ func parseArea(value string) (image.Point, error) {
 // n/fps after the start, so a camera frame can be matched to the
 // symbol on screen. This holds while the CPU renders symbols at least
 // as fast as fps; beyond that the stream falls behind and shows each
-// symbol until the next is ready. With -decoder-diag each symbol is
+// symbol until the next is ready. With --decoder-diag each symbol is
 // logged as it goes out, and a stream whose request sets no fps is
 // steered, see decoderDiag.
 func (s *server) jab(w http.ResponseWriter, req *http.Request) {
@@ -1312,8 +1314,8 @@ type pageData struct {
 	HTTPSURL       string
 	ShowQR         bool
 	BrowserLogging bool
-	FrameStoreURL  string // empty unless -store-frames is set
-	DecoderDiag    bool   // -decoder-diag steers streams without a rate
+	FrameStoreURL  string // empty unless --store-frames is set
+	DecoderDiag    bool   // --decoder-diag steers streams without a rate
 }
 
 func (s *server) page(w http.ResponseWriter, req *http.Request) {
@@ -1629,7 +1631,7 @@ func (st *frameStore) store(img *image.NRGBA, meta frameMeta) (string, error) {
 
 // storeFrame receives one camera frame from the scanner page as raw
 // RGBA bytes (the exact ImageData the decoder worker gets) and hands
-// it to the frame store. Registered only when -store-frames is set.
+// it to the frame store. Registered only when --store-frames is set.
 func (s *server) storeFrame(w http.ResponseWriter, req *http.Request) {
 	if req.Method != http.MethodPost {
 		methodNotAllowed(w, http.MethodPost)
