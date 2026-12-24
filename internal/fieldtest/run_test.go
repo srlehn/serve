@@ -72,6 +72,7 @@ func TestParseRunScript(t *testing.T) {
 		`vary without a side`: strings.Replace(testRunScript, `"sender.fps"`, `"fps"`, 1),
 		`sets and vary`:       strings.Replace(testRunScript, `"sets"`, `"vary": {"sender.fps": [5]}, "sets"`, 1),
 		`vary without values`: strings.Replace(testRunScript, `[5, 7.5, 10]`, `[]`, 1),
+		`unknown optional`:    strings.Replace(testRunScript, `"seconds": 6`, `"seconds": 6, "optional": ["zoom"]`, 1),
 		`bad order`:           strings.Replace(testRunScript, `"mirror"`, `"up"`, 1),
 		`no time`:             strings.Replace(testRunScript, `"seconds": 6`, `"seconds": 0`, 1),
 		`name with a slash`:   strings.Replace(testRunScript, `"name": "rate"`, `"name": "a/b"`, 1),
@@ -352,6 +353,43 @@ func TestRunNeedsWhatThePhoneOffers(t *testing.T) {
 	}
 	if answer := rt.next(`unknown`, 0); answer[`end`] == nil {
 		t.Errorf("an unknown run goes on: %v", answer)
+	}
+}
+
+// A step goes on without an optional setting that the phone does not offer or
+// refuses, and the phone learns whether it is skipped.
+func TestRunOptionalSettings(t *testing.T) {
+	rt := newRunTest(t, false, testRunLimits)
+	script := `{"seconds": 6, "sender": {"colors": 8, "module": 2, "version": 6, "fps": 10}, "runs": [
+		{"name": "one", "phone": {"focus": "held", "white_balance": "held", "route": "cpu"}, "optional": ["focus", "white_balance"]}]}`
+	if err := os.WriteFile(rt.script, []byte(script), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rt.openPage(`a`, 1920, 1080)
+	for _, tt := range []struct {
+		refused string
+		skipped bool
+	}{
+		{`{"focus": "no"}`, false},
+		{`{"focus": "no", "route": "no"}`, true},
+	} {
+		status, joined := rt.post(`/run/join`, testPhone)
+		if status != http.StatusOK || joined[`steps`] != 1. {
+			t.Fatalf("join: %d %v", status, joined)
+		}
+		run := joined[`run`].(string)
+		if phone := rt.next(run, 0)[`phone`].(map[string]any); len(phone) != 2 || phone[`focus`] != `held` || phone[`route`] != `cpu` {
+			t.Errorf("the phone is asked for %v, want no white_balance, which it does not offer", phone)
+		}
+		for range 2 { // the answer to the first was lost
+			_, answer := rt.post(`/run/ready`, fmt.Sprintf(`{"run": %q, "step": 1, "refused": %s}`, run, tt.refused))
+			if skipped := answer[`skipped`] == true; skipped != tt.skipped {
+				t.Errorf("refused %s: skipped %t, want %t", tt.refused, skipped, tt.skipped)
+			}
+		}
+		if end := rt.next(run, 1)[`end`]; (end == runDone) == tt.skipped {
+			t.Errorf("refused %s: the run ends with %q", tt.refused, end)
+		}
 	}
 }
 

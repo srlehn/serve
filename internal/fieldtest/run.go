@@ -66,7 +66,9 @@ type runSettings struct {
 	Order   string         `json:"order"`
 	Sender  map[string]any `json:"sender"`
 	Phone   map[string]any `json:"phone"`
-	Capture struct {
+	// Optional names settings of the phone that a step can do without.
+	Optional []string `json:"optional"`
+	Capture  struct {
 		Frames int `json:"frames"`
 	} `json:"capture"`
 }
@@ -85,7 +87,9 @@ type runCase struct {
 	Sender  url.Values     `json:"-"`
 	Shown   map[string]any `json:"sender"`
 	Phone   map[string]any `json:"phone"`
-	Frames  int            `json:"frames,omitempty"`
+	// Optional is as in runSettings.
+	Optional []string `json:"optional,omitempty"`
+	Frames   int      `json:"frames,omitempty"`
 	// Needs is the size of its codes in pixels of the screen.
 	Needs [2]int `json:"needs"`
 }
@@ -115,6 +119,7 @@ func parseRunScript(data []byte) ([]runPlan, error) {
 		return nil, errors.New(`the script has no runs`)
 	}
 	var plans []runPlan
+	inUse := make(map[string]bool) // the phone's settings that the script names
 	for _, run := range script.Runs {
 		fail := func(err error) ([]runPlan, error) { return nil, fmt.Errorf(`run %q: %w`, run.Name, err) }
 		if run.Name == `` || strings.Trim(run.Name, `abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.`) != `` {
@@ -147,6 +152,9 @@ func parseRunScript(data []byte) ([]runPlan, error) {
 		}
 		base.Shown = merged(script.Sender, run.Sender)
 		base.Phone = merged(script.Phone, run.Phone)
+		if base.Optional = run.Optional; base.Optional == nil {
+			base.Optional = script.Optional
+		}
 		plan.cases = []runCase{base}
 		if len(run.Sets) > 0 {
 			if len(run.Vary) > 0 {
@@ -186,8 +194,18 @@ func parseRunScript(data []byte) ([]runPlan, error) {
 			if err := plan.cases[i].check(); err != nil {
 				return fail(err)
 			}
+			for name := range plan.cases[i].Phone {
+				inUse[name] = true
+			}
 		}
 		plans = append(plans, plan)
+	}
+	for _, plan := range plans {
+		for _, name := range plan.cases[0].Optional {
+			if !inUse[name] {
+				return nil, fmt.Errorf(`run %q: optional names %q, which the script never sets for the phone`, plan.name, name)
+			}
+		}
 	}
 	return plans, nil
 }
@@ -288,6 +306,17 @@ func (o runOffer) has(value any) bool {
 type runPhone struct {
 	Settings map[string]runOffer `json:"settings"`
 	Captures map[string]runOffer `json:"captures"`
+}
+
+// offeredBy returns the case without the optional settings that the phone does
+// not offer.
+func (c runCase) offeredBy(phone runPhone) runCase {
+	c.Phone = maps.Clone(c.Phone)
+	maps.DeleteFunc(c.Phone, func(name string, value any) bool {
+		offer, ok := phone.Settings[name]
+		return slices.Contains(c.Optional, name) && (!ok || !offer.has(value))
+	})
+	return c
 }
 
 // missing says why a phone and a display cannot do the case, or nothing.
@@ -618,6 +647,7 @@ func (c *Conductor) join(body json.RawMessage) (int, any) {
 	reasons := make([]string, len(plan.cases))
 	skipped := []map[string]any{}
 	for i := range plan.cases {
+		plan.cases[i] = plan.cases[i].offeredBy(phone)
 		if reasons[i] = plan.cases[i].missing(phone, c.display, c.pictures); reasons[i] != `` {
 			skipped = append(skipped, map[string]any{`sender`: plan.cases[i].Shown, `phone`: plan.cases[i].Phone, `reason`: reasons[i]})
 		}
@@ -725,6 +755,11 @@ func (c *Conductor) report(body json.RawMessage) (runReport, *runStep, any) {
 	return report, step, nil
 }
 
+// stepSkipped tells a phone that a step shows no codes. Any other answer to
+// ready means that they are on screen, also if the phone refused an optional
+// setting.
+var stepSkipped = map[string]bool{`skipped`: true}
+
 // ready starts the codes of a step whose settings the phone has, and
 // answers once they are on screen. The phone sends it again when the answer
 // was lost.
@@ -739,19 +774,22 @@ func (c *Conductor) ready(body json.RawMessage) (int, any) {
 	c.alive(step.Seconds)
 	if step.over {
 		c.mu.Unlock()
-		return http.StatusOK, struct{}{}
+		return http.StatusOK, stepSkipped
 	}
 	if step.begun == nil {
 		c.note(`ready`, map[string]any{`run`: run.id, `step`: step.Step, `phone`: body})
 		run.hot = report.Heat == `serious` || report.Heat == `critical`
 		if len(report.Refused) > 0 {
+			c.diag.logger.Printf(`run %s step=%d refused by the phone: %s`, run.id, step.Step, slices.Sorted(maps.Keys(report.Refused)))
+		}
+		maps.DeleteFunc(report.Refused, func(name string, _ json.RawMessage) bool { return slices.Contains(step.Optional, name) })
+		if len(report.Refused) > 0 {
 			step.over = true
 			run.refused++
 			maps.Copy(run.refusals, report.Refused)
-			c.diag.logger.Printf(`run %s step=%d refused by the phone: %s`, run.id, step.Step, slices.Sorted(maps.Keys(report.Refused)))
 			c.prepare(step.Step + 1)
 			c.mu.Unlock()
-			return http.StatusOK, struct{}{}
+			return http.StatusOK, stepSkipped
 		}
 		st, err := step.encoded()
 		if err != nil {
