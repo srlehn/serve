@@ -51,15 +51,21 @@ func TestPageAssetsAreServed(t *testing.T) {
 // command of a Chromium, with flags if it needs any, because starting one
 // is much for every test run. The camera is the browser's fake one.
 func TestPageInBrowser(t *testing.T) {
+	srv, dir := testServer(t)
+	checkPageInBrowser(t, srv, dir, ``)
+}
+
+// checkPageInBrowser puts script before those of the page.
+func checkPageInBrowser(t *testing.T, srv *server, dir, script string) {
+	t.Helper()
 	command := strings.Fields(os.Getenv(`SERVE_TEST_BROWSER`))
 	if len(command) == 0 {
 		t.Skip(`SERVE_TEST_BROWSER names no browser`)
 	}
-	srv, dir := testServer(t)
 	if err := os.WriteFile(filepath.Join(dir, `file.txt`), []byte(`text`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	script, err := os.ReadFile(`testdata/page_check.js`)
+	check, err := os.ReadFile(`testdata/page_check.js`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,9 +76,10 @@ func TestPageInBrowser(t *testing.T) {
 		rec := httptest.NewRecorder()
 		served.ServeHTTP(rec, req)
 		w.Header().Set(`Content-Type`, rec.Header().Get(`Content-Type`))
-		w.Write(bytes.Replace(rec.Body.Bytes(), []byte(`</body>`), []byte(`<script src="/page_check.js"></script></body>`), 1))
+		page := bytes.Replace(rec.Body.Bytes(), []byte(`<body>`), []byte(`<body><script>`+script+`</script>`), 1)
+		w.Write(bytes.Replace(page, []byte(`</body>`), []byte(`<script src="/page_check.js"></script></body>`), 1))
 	})
-	mux.HandleFunc(`/page_check.js`, serveStatic(`text/javascript`, script))
+	mux.HandleFunc(`/page_check.js`, serveStatic(`text/javascript`, check))
 	mux.HandleFunc(`/page_check/result`, func(w http.ResponseWriter, req *http.Request) {
 		body, _ := io.ReadAll(req.Body)
 		result <- string(body)

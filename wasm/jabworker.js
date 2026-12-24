@@ -2,19 +2,9 @@
 // thread, the JAB Code peer of qrworker.js: symbol decoding is far
 // heavier than a page can afford per camera frame.
 
-const logging = !self.serveLoadWasm && new URLSearchParams(self.location.search).get('log') === '1';
-function wlog(message) {
-    if (!logging) return;
-    const text = 'worker ' + String(message);
-    console.debug('[serve]', text);
-    try {
-        fetch('/log', {
-            method: 'POST',
-            headers: { 'Content-Type': 'text/plain; charset=utf-8' },
-            body: text,
-        }).catch(() => {});
-    } catch {}
-}
+// A debug build of serve puts this function before the script.
+const logging = !!self.serveWorkerLog;
+const wlog = self.serveWorkerLog || (() => {});
 
 /* uncaught worker errors otherwise reach the page as a detail-free
    'error' event; name them here where the detail still exists */

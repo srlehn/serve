@@ -1,3 +1,5 @@
+//go:build serve_debug
+
 package main
 
 import (
@@ -13,73 +15,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"regexp"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/srlehn/serve/jabstream"
 )
-
-func testServerWithDiag(t *testing.T, logger *log.Logger) (srv *server, dir, diagDir string) {
-	t.Helper()
-	dir = t.TempDir()
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { root.Close() })
-	diagDir = t.TempDir()
-	srv, err = newServer(root.FS(), root, logger, false, 0, ``, diagDir+`/`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return srv, dir, diagDir
-}
-
-// jabPartsPerFrame returns the parts a /jab/ symbol of plan carries.
-func jabPartsPerFrame(t *testing.T, plan jabstream.Plan) int {
-	t.Helper()
-	st, err := jabstream.Encode(`f.bin`, []byte(`payload`), &jabstream.Options{Plan: plan, Fountain: true, Redundancy: everyCode})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return st.PartsPerFrame()
-}
-
-// A restarted stream goes on with the parts after the last one sent,
-// so its receiver gets new parts instead of the first ones again,
-// whatever symbol plan the new request asks for.
-func TestJABStreamsGoOnWithTheirParts(t *testing.T) {
-	base, ecc10 := jabPartsPerFrame(t, jabstream.Plan{}), jabPartsPerFrame(t, jabstream.Plan{ECC: 10})
-	first := regexp.MustCompile(`(?m)^jab stream start t=\d+ stream=\d+ first=(\d+) `)
-	var logged bytes.Buffer
-	srv, dir := testServerWithLogging(t, log.New(&logged, ``, 0), false)
-	if err := os.WriteFile(filepath.Join(dir, `f.bin`), streamData(), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	for _, tt := range []struct {
-		query  string
-		frames int
-		first  int
-	}{
-		{`?fps=60`, 3, 0},
-		{`?fps=60`, 2, 3 * base},
-		{`?fps=60&ecc=10`, 1, 5 * base},
-		{`?fps=60&module=3`, 1, 5*base + ecc10},
-	} {
-		logged.Reset()
-		barcodeStreamFrames(t, srv.jab, `/jab/f.bin`+tt.query, tt.frames)
-		m := first.FindStringSubmatch(logged.String())
-		if m == nil {
-			t.Fatalf("%s logged %q, want a start line", tt.query, logged.String())
-		}
-		if got, _ := strconv.Atoi(m[1]); got != tt.first {
-			t.Errorf("%s started at part %d, want %d", tt.query, got, tt.first)
-		}
-	}
-}
 
 func readJSONLines(t *testing.T, path string) []map[string]any {
 	t.Helper()
@@ -104,7 +45,7 @@ func readJSONLines(t *testing.T, path string) []map[string]any {
 }
 
 func TestDecoderDiagLogsEachSymbol(t *testing.T) {
-	srv, dir, _ := testServerWithDiag(t, log.New(io.Discard, ``, 0))
+	srv, dir := testServerWithDebug(t, log.New(io.Discard, ``, 0), `--decoder-diag`, t.TempDir()+`/`)
 	if err := os.WriteFile(filepath.Join(dir, `f.bin`), streamData(), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +78,7 @@ func TestDecoderDiagLogsEachSymbol(t *testing.T) {
 }
 
 func TestDecoderRecordsIntake(t *testing.T) {
-	srv, _, _ := testServerWithDiag(t, log.New(io.Discard, ``, 0))
+	srv, _ := testServerWithDebug(t, log.New(io.Discard, ``, 0), `--decoder-diag`, t.TempDir()+`/`)
 	mux := srv.mux()
 	post := func(body []byte, header map[string]string) int {
 		req := httptest.NewRequest(http.MethodPost, decoderDiagPath, bytes.NewReader(body))
@@ -383,33 +324,10 @@ func TestDiagnosticsCountDockedSymbols(t *testing.T) {
 	}
 }
 
-func TestPageNamesTheDefaults(t *testing.T) {
-	levels, err := json.Marshal(jabstream.DefaultECC())
-	if err != nil {
-		t.Fatal(err)
-	}
-	ecc := `const defaultECC = ` + string(levels) + `;`
-	for _, tt := range []struct {
-		srv  *server
-		want []string
-	}{
-		{func() *server { s, _ := testServer(t); return s }(), []string{`placeholder="default (2)"`, `placeholder="default (5)"`, ecc}},
-		{func() *server { s, _, _ := testServerWithDiag(t, log.New(io.Discard, ``, 0)); return s }(), []string{`placeholder="default (2)"`, `placeholder="default (5)"`, ecc, `/diag/rate`}},
-	} {
-		rec := httptest.NewRecorder()
-		tt.srv.mux().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, `/`, nil))
-		for _, want := range tt.want {
-			if !strings.Contains(rec.Body.String(), want) {
-				t.Errorf("page lacks %s", want)
-			}
-		}
-	}
-}
-
 // The page asks for the rate of the newest stream of the path it shows,
 // sending the path as the browser escaped it.
 func TestStreamRateNamesTheNewestStream(t *testing.T) {
-	srv, _, _ := testServerWithDiag(t, log.New(io.Discard, ``, 0))
+	srv, _ := testServerWithDebug(t, log.New(io.Discard, ``, 0), `--decoder-diag`, t.TempDir()+`/`)
 	st, err := jabstream.Encode(`a b.bin`, []byte(`payload`), &jabstream.Options{Fountain: true, Redundancy: everyCode})
 	if err != nil {
 		t.Fatal(err)

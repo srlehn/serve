@@ -11,12 +11,10 @@ import (
 	"crypto/x509/pkix"
 	"embed"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"html/template"
 	"image"
-	"image/png"
 	"io"
 	"io/fs"
 	"log"
@@ -51,11 +49,6 @@ const (
 	httpPort           = `:8000`
 	httpsPort          = `:8443`
 	maxBarcodeFileSize = 64 << 20
-	maxClientLog       = 16 << 10
-	// maxStoredFramePixels bounds one camera frame posted to the
-	// frame store, mirroring the wasm shim's allocation bound.
-	maxStoredFramePixels = 4096 * 4096
-	frameStorePath       = `/framestore`
 
 	// Limits of the settings a /jab/ request may choose. Version and
 	// ECC span what JAB Code defines, and an area holds no more than
@@ -148,7 +141,7 @@ func parseByteSize(value string) (int64, error) {
 // index.html.template has the markup and decides which of the parts in page
 // a page gets, so that the scripts among them stay plain JavaScript.
 //
-//go:embed index.html.template page
+//go:embed index.html.template page/*.js page/*.svg
 var pageParts embed.FS
 
 //go:embed style.css
@@ -170,24 +163,21 @@ var (
 )
 
 type server struct {
-	files           fs.FS
-	uploadRoot      *os.Root
-	placeUpload     sync.Mutex // held while an upload takes its name
-	archiveRoot     *os.Root
-	browser         *filebrowser.Handler
-	template        *template.Template
-	logger          *log.Logger
-	browserLogging  bool
-	uploadLimit     int64
-	frameStore      *frameStore
-	diag            *decoderDiag // nil unless --decoder-diag is set
-	runs            *conductor   // nil unless --run-script is set
+	files       fs.FS
+	uploadRoot  *os.Root
+	placeUpload sync.Mutex // held while an upload takes its name
+	archiveRoot *os.Root
+	browser     *filebrowser.Handler
+	template    *template.Template
+	logger      *log.Logger
+	uploadLimit int64
+	debugFeatures
 	archiveStatuses archiveStatusStore
 	parts           partMemory
 	jabStreams      atomic.Int64 // numbers the /jab/ streams
 }
 
-func newServer(files fs.FS, uploadRoot *os.Root, logger *log.Logger, browserLogging bool, uploadLimit int64, frameStorePrefix, decoderDiagPrefix string) (*server, error) {
+func newServer(files fs.FS, uploadRoot *os.Root, logger *log.Logger, uploadLimit int64) (*server, error) {
 	if uploadLimit < 0 {
 		return nil, errors.New(`upload limit must not be negative`)
 	}
@@ -195,22 +185,18 @@ func newServer(files fs.FS, uploadRoot *os.Root, logger *log.Logger, browserLogg
 	if err != nil {
 		return nil, err
 	}
+	if tp, err = debugTemplates(tp); err != nil {
+		return nil, err
+	}
 	s := &server{
-		files:          files,
-		uploadRoot:     uploadRoot,
-		template:       tp,
-		logger:         logger,
-		browserLogging: browserLogging,
-		uploadLimit:    uploadLimit,
+		files:       files,
+		uploadRoot:  uploadRoot,
+		template:    tp,
+		logger:      logger,
+		uploadLimit: uploadLimit,
 	}
 	if uploadRoot != nil && sameFileSystem(files, uploadRoot.FS()) {
 		s.archiveRoot = uploadRoot
-	}
-	if frameStorePrefix != `` {
-		s.frameStore = newFrameStore(frameStorePrefix)
-	}
-	if decoderDiagPrefix != `` {
-		s.diag = newDecoderDiag(decoderDiagPrefix, logger)
 	}
 	s.browser, err = filebrowser.NewHandler(
 		files,
@@ -235,25 +221,13 @@ func (s *server) mux() *http.ServeMux {
 	mux.HandleFunc("/qr/", s.qr)
 	mux.HandleFunc("/jab/", s.jab)
 	mux.HandleFunc("/qrurl", s.qrurl)
-	if s.browserLogging {
-		mux.HandleFunc("/log", s.clientLog)
-	}
-	if s.frameStore != nil {
-		mux.HandleFunc(frameStorePath, s.storeFrame)
-	}
-	if s.diag != nil {
-		mux.HandleFunc(decoderDiagPath, s.decoderRecords)
-		mux.HandleFunc(streamRatePath, s.streamRate)
-	}
-	if s.runs != nil {
-		s.runs.register(mux)
-	}
+	s.debugRoutes(mux)
 	// instantiateStreaming requires the exact wasm content type.
 	mux.HandleFunc("/qrstream.wasm", serveStatic(`application/wasm`, qrWASM))
 	mux.HandleFunc("/jabstream.wasm", serveStatic(`application/wasm`, jabWASM))
 	mux.HandleFunc("/wasm_exec.js", serveStatic(`text/javascript`, wasmExec))
-	mux.HandleFunc("/qrworker.js", serveStatic(`text/javascript`, qrWorker))
-	mux.HandleFunc("/jabworker.js", serveStatic(`text/javascript`, jabWorker))
+	mux.HandleFunc("/qrworker.js", s.worker(qrWorker))
+	mux.HandleFunc("/jabworker.js", s.worker(jabWorker))
 	mux.HandleFunc("/style.css", serveStatic(`text/css`, styleCSS))
 	return mux
 }
@@ -264,14 +238,11 @@ func main() {
 
 func runWebUI(args []string, output io.Writer) error {
 	flags := commandFlags("webui", "", output)
-	browserLogging := flags.Bool(`browser-log`, false, `log browser scanner diagnostics`)
-	storeFrames := flags.String(`store-frames`, ``, "store scanned camera frames as PNGs with this filename `PREFIX`, plus a metadata log (trailing / stores into a directory)")
-	decoderDiag := flags.String(`decoder-diag`, ``, `take a receiving decoder's records at `+decoderDiagPath+", log each JAB symbol sent, and steer the rate of JAB streams that set none; the logs get this filename `PREFIX` (trailing / stores into a directory)")
-	runScript := flags.String(`run-script`, ``, `lead hands-free test runs of a receiver at `+runPath+" by this script `FILE` (requires --decoder-diag)")
 	tlsCert := flags.String(`tls-cert`, ``, "TLS certificate PEM `FILE` (requires --tls-key)")
 	tlsKey := flags.String(`tls-key`, ``, "TLS private key PEM `FILE` (requires --tls-cert)")
 	var uploadLimit byteSizeValue
 	flags.Var(&uploadLimit, `upload-limit`, "maximum multipart upload request `SIZE`, e.g. 500MB or 2GiB (0 is unlimited)")
+	debug := debugFlags(flags)
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -284,18 +255,12 @@ func runWebUI(args []string, output io.Writer) error {
 		return err
 	}
 	defer root.Close()
-	srv, err := newServer(root.FS(), root, log.Default(), *browserLogging, int64(uploadLimit), *storeFrames, *decoderDiag)
+	srv, err := newServer(root.FS(), root, log.Default(), int64(uploadLimit))
 	if err != nil {
 		return err
 	}
-	if *runScript != `` {
-		if srv.diag == nil {
-			return errors.New("--run-script needs --decoder-diag for the records")
-		}
-		if srv.runs, err = newConductor(srv, *runScript); err != nil {
-			return fmt.Errorf(`run script: %w`, err)
-		}
-		log.Printf(`hands-free runs: open http://localhost%s%s on this display`, httpPort, runPath)
+	if err := debug(srv); err != nil {
+		return err
 	}
 	mux := srv.mux()
 
@@ -1093,9 +1058,9 @@ func parseArea(value string) (image.Point, error) {
 // n/fps after the start, so a camera frame can be matched to the
 // symbol on screen. This holds while the CPU encodes symbols at least
 // as fast as fps; beyond that the stream falls behind and shows each
-// symbol until the next is ready. With --decoder-diag each symbol is
-// logged as it goes out, and a stream whose request sets no fps is
-// steered, see decoderDiag.
+// symbol until the next is ready. In a debug build with --decoder-diag
+// each symbol is logged as it goes out, and a stream whose request sets
+// no fps is steered.
 func (s *server) jab(w http.ResponseWriter, req *http.Request) {
 	if req.Method != http.MethodGet {
 		methodNotAllowed(w, http.MethodGet)
@@ -1136,11 +1101,8 @@ func (s *server) sendJAB(w http.ResponseWriter, req *http.Request, id int64, pat
 	if !st.Still() {
 		sender.First = s.parts.first(st.FileID())
 	}
-	var live *liveStream
-	if s.diag != nil {
-		live = s.diag.open(id, path, st, sender, steered, time.Now())
-		defer func() { s.diag.close(live, time.Now()) }()
-	}
+	watch := s.watch(id, path, st, sender, steered)
+	defer watch.close()
 	sender.Sent = func(part uint64, parts []int, at time.Time) {
 		next := part
 		for _, n := range parts {
@@ -1150,9 +1112,7 @@ func (s *server) sendJAB(w http.ResponseWriter, req *http.Request, id int64, pat
 		if !st.Still() {
 			s.parts.sent(st.FileID(), next)
 		}
-		if live != nil {
-			s.diag.sent(live, int64(part), parts, at)
-		}
+		watch.sent(part, parts, at)
 	}
 	geometry := fmt.Sprintf(`version=%d`, used.Plan.Version)
 	if area := used.Plan.Area; area != (image.Point{}) {
@@ -1209,9 +1169,6 @@ type pageAction struct {
 
 type scannerBackend = webui.ScannerBackend
 
-func qrScannerBackend(logging bool) scannerBackend  { return webui.QRScannerBackend(logging) }
-func jabScannerBackend(logging bool) scannerBackend { return webui.JABScannerBackend(logging) }
-
 type transferBackend struct {
 	ID               string
 	SenderAvailable  bool
@@ -1225,7 +1182,7 @@ type transferBackend struct {
 	Scanner          scannerBackend
 }
 
-func configuredTransferBackends(browserLogging bool) []transferBackend {
+func configuredTransferBackends() []transferBackend {
 	return []transferBackend{
 		{
 			ID:               `qr`,
@@ -1237,7 +1194,7 @@ func configuredTransferBackends(browserLogging bool) []transferBackend {
 			ActionClass:      `qr-transfer`,
 			ActionIconID:     `action-icon-qr`,
 			DirActionIconID:  `action-icon-qr-archive`,
-			Scanner:          qrScannerBackend(browserLogging),
+			Scanner:          webui.QRScannerBackend(),
 		},
 		{
 			ID:               `jab`,
@@ -1249,7 +1206,7 @@ func configuredTransferBackends(browserLogging bool) []transferBackend {
 			ActionClass:      `jab-transfer`,
 			ActionIconID:     `action-icon-jab`,
 			DirActionIconID:  `action-icon-jab-archive`,
-			Scanner:          jabScannerBackend(browserLogging),
+			Scanner:          webui.JABScannerBackend(),
 		},
 	}
 }
@@ -1306,27 +1263,25 @@ type pageCrumb struct {
 }
 
 type pageData struct {
-	Offline        bool // standalone HTML uses the same camera and sender UI
-	DirectSender   *pageAction
-	UploadLimit    int64
-	CurrentPath    string
-	Breadcrumbs    []pageCrumb
-	ConnectURL     string
-	Files          []pageEntry
-	Backends       []transferBackend
-	JABColors      []int
-	JABDefaultECC  map[int]int // by color count
-	ArchiveURL     string
-	DirActions     []pageAction
-	UploadURL      string
-	QRURL          string
-	Scanner        scannerBackend   // initial selection
-	Scanners       []scannerBackend // every compiled-in scanner
-	HTTPSURL       string
-	ShowQR         bool
-	BrowserLogging bool
-	FrameStoreURL  string // empty unless --store-frames is set
-	DecoderDiag    bool   // --decoder-diag steers streams without a rate
+	Offline       bool // standalone HTML uses the same camera and sender UI
+	DirectSender  *pageAction
+	UploadLimit   int64
+	CurrentPath   string
+	Breadcrumbs   []pageCrumb
+	ConnectURL    string
+	Files         []pageEntry
+	Backends      []transferBackend
+	JABColors     []int
+	JABDefaultECC map[int]int // by color count
+	ArchiveURL    string
+	DirActions    []pageAction
+	UploadURL     string
+	QRURL         string
+	Scanner       scannerBackend   // initial selection
+	Scanners      []scannerBackend // every compiled-in scanner
+	HTTPSURL      string
+	ShowQR        bool
+	Debug         any // for the page's debug parts, nil without them
 }
 
 func (s *server) page(w http.ResponseWriter, req *http.Request) {
@@ -1348,7 +1303,7 @@ func (s *server) directSender(w http.ResponseWriter, req *http.Request, backendI
 					continue
 				}
 			}
-			backends := configuredTransferBackends(s.browserLogging)
+			backends := configuredTransferBackends()
 			data := s.senderPage(backends)
 			for _, backend := range backends {
 				if backend.ID == backendID {
@@ -1374,22 +1329,18 @@ func (s *server) directSender(w http.ResponseWriter, req *http.Request, backendI
 func (s *server) senderPage(backends []transferBackend) pageData {
 	scanners := availableScanners(backends)
 	data := pageData{
-		Backends:       backends,
-		JABColors:      jabstream.SupportedColors(),
-		JABDefaultECC:  jabstream.DefaultECC(),
-		Scanner:        scanners[0],
-		Scanners:       scanners,
-		BrowserLogging: s.browserLogging,
-		DecoderDiag:    s.diag != nil,
-	}
-	if s.frameStore != nil {
-		data.FrameStoreURL = frameStorePath
+		Backends:      backends,
+		JABColors:     jabstream.SupportedColors(),
+		JABDefaultECC: jabstream.DefaultECC(),
+		Scanner:       scanners[0],
+		Scanners:      scanners,
+		Debug:         s.debugPage(),
 	}
 	return data
 }
 
 func (s *server) renderDirectory(w io.Writer, req *http.Request, directory filebrowser.Directory) error {
-	backends := configuredTransferBackends(s.browserLogging)
+	backends := configuredTransferBackends()
 	data := s.senderPage(backends)
 	entries := make([]pageEntry, 0, len(directory.Entries))
 	for _, file := range directory.Entries {
@@ -1532,208 +1483,6 @@ func sameOrigin(req *http.Request) bool {
 		scheme = `https`
 	}
 	return u.Scheme == scheme && u.Host == req.Host
-}
-
-func (s *server) clientLog(w http.ResponseWriter, req *http.Request) {
-	if req.Method != http.MethodPost {
-		methodNotAllowed(w, http.MethodPost)
-		return
-	}
-	if !sameOrigin(req) {
-		http.Error(w, http.StatusText(http.StatusForbidden), http.StatusForbidden)
-		return
-	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, req.Body, maxClientLog))
-	if err != nil {
-		status := http.StatusBadRequest
-		message := `could not read browser log`
-		var maxErr *http.MaxBytesError
-		if errors.As(err, &maxErr) {
-			status = http.StatusRequestEntityTooLarge
-			message = `browser log is too large`
-		}
-		s.requestError(w, req, status, message, err)
-		return
-	}
-	if message := strings.TrimSpace(string(body)); message != `` {
-		s.logger.Printf("browser message=%q", message)
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-// frameStore writes camera frames posted by the scanner page to
-// disk: one lossless PNG per frame named prefix<start>-<n>.png plus
-// one JSON metadata line each in prefixframes.jsonl. The per-process
-// start stamp keeps repeated runs with the same prefix from
-// overwriting each other. It exists for field debugging: a failing
-// scan leaves the exact decoder input behind as replayable fixtures.
-type frameStore struct {
-	prefix string
-	start  string
-	mu     sync.Mutex
-	n      int
-}
-
-func newFrameStore(prefix string) *frameStore {
-	return &frameStore{prefix: prefix, start: time.Now().Format(`20060102-150405`)}
-}
-
-// frameMeta is the metadata stored with each frame: the page reports
-// capture geometry, the server adds provenance. The file name is
-// relative to the metadata log's own directory.
-type frameMeta struct {
-	File string `json:"file"`
-	Time string `json:"time"`
-	// Seq numbers every page-side capture, stored or skipped, so
-	// gaps in the stored sequence are visible; Dropped is the
-	// running count of frames the page skipped under upload
-	// backpressure.
-	Seq     int64 `json:"seq,omitempty"`
-	Dropped int64 `json:"dropped,omitempty"`
-	// FileID ties a frame to its transfer: the stream fileID as 8
-	// lowercase hex digits, sent by a receiver that has read it.
-	FileID string `json:"file_id,omitempty"`
-	// Step and Frame are a hands-free run's step and the frame's number
-	// in the decoder's records.
-	Step        int64   `json:"step,omitempty"`
-	Frame       int64   `json:"frame,omitempty"`
-	Width       int     `json:"width"`
-	Height      int     `json:"height"`
-	VideoWidth  int     `json:"video_width,omitempty"`
-	VideoHeight int     `json:"video_height,omitempty"`
-	Zoom        float64 `json:"zoom,omitempty"`
-	CropZoom    float64 `json:"crop_zoom,omitempty"`
-	Backend     string  `json:"backend,omitempty"`
-	PageTimeMS  int64   `json:"page_time_ms,omitempty"`
-	UserAgent   string  `json:"user_agent,omitempty"`
-	RemoteAddr  string  `json:"remote_addr,omitempty"`
-}
-
-func (st *frameStore) store(img *image.NRGBA, meta frameMeta) (string, error) {
-	var buf bytes.Buffer
-	// BestSpeed: the store keeps up with a scan session; PNG stays
-	// lossless at every compression level.
-	if err := (&png.Encoder{CompressionLevel: png.BestSpeed}).Encode(&buf, img); err != nil {
-		return ``, err
-	}
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	// only now, so that a session without frames leaves no empty directory
-	if err := os.MkdirAll(filepath.Dir(st.prefix+`frames.jsonl`), 0o755); err != nil {
-		return ``, err
-	}
-	st.n++
-	name := fmt.Sprintf(`%s%s-%04d.png`, st.prefix, st.start, st.n)
-	if err := os.WriteFile(name, buf.Bytes(), 0o644); err != nil {
-		return ``, err
-	}
-	meta.File = filepath.Base(name)
-	line, err := json.Marshal(meta)
-	if err != nil {
-		return ``, err
-	}
-	f, err := os.OpenFile(st.prefix+`frames.jsonl`, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
-	if err != nil {
-		return ``, err
-	}
-	if _, err := f.Write(append(line, '\n')); err != nil {
-		f.Close()
-		return ``, err
-	}
-	return name, f.Close()
-}
-
-// storeFrame receives one camera frame from the scanner page as raw
-// RGBA bytes (the exact ImageData the decoder worker gets) and hands
-// it to the frame store. Registered only when --store-frames is set.
-func (s *server) storeFrame(w http.ResponseWriter, req *http.Request) {
-	if req.Method != http.MethodPost {
-		methodNotAllowed(w, http.MethodPost)
-		return
-	}
-	if !sameOrigin(req) {
-		http.Error(w, http.StatusText(http.StatusForbidden), http.StatusForbidden)
-		return
-	}
-	query := req.URL.Query()
-	width, _ := strconv.Atoi(query.Get(`w`))
-	height, _ := strconv.Atoi(query.Get(`h`))
-	if width <= 0 || height <= 0 || width > maxStoredFramePixels/height {
-		s.requestError(w, req, http.StatusBadRequest,
-			fmt.Sprintf(`bad frame dimensions %dx%d`, width, height), nil)
-		return
-	}
-	fileID := query.Get(`file_id`)
-	if fileID != `` && !validFileID(fileID) {
-		s.requestError(w, req, http.StatusBadRequest,
-			fmt.Sprintf(`bad file_id %q, want 8 lowercase hex digits`, fileID), nil)
-		return
-	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, req.Body, 4*maxStoredFramePixels))
-	if err != nil {
-		status := http.StatusBadRequest
-		message := `could not read the frame`
-		var maxErr *http.MaxBytesError
-		if errors.As(err, &maxErr) {
-			status = http.StatusRequestEntityTooLarge
-			message = `frame is too large`
-		}
-		s.requestError(w, req, status, message, err)
-		return
-	}
-	if len(body) != 4*width*height {
-		s.requestError(w, req, http.StatusBadRequest,
-			fmt.Sprintf(`frame has %d bytes, dimensions %dx%d need %d`, len(body), width, height, 4*width*height), nil)
-		return
-	}
-	img := &image.NRGBA{Pix: body, Stride: 4 * width, Rect: image.Rect(0, 0, width, height)}
-	videoWidth, _ := strconv.Atoi(query.Get(`vw`))
-	videoHeight, _ := strconv.Atoi(query.Get(`vh`))
-	zoom, _ := strconv.ParseFloat(query.Get(`zoom`), 64)
-	cropZoom, _ := strconv.ParseFloat(query.Get(`crop`), 64)
-	pageTime, _ := strconv.ParseInt(query.Get(`t`), 10, 64)
-	seq, _ := strconv.ParseInt(query.Get(`seq`), 10, 64)
-	dropped, _ := strconv.ParseInt(query.Get(`dropped`), 10, 64)
-	step, _ := strconv.ParseInt(query.Get(`step`), 10, 64)
-	frame, _ := strconv.ParseInt(query.Get(`frame`), 10, 64)
-	name, err := s.frameStore.store(img, frameMeta{
-		Time:        time.Now().Format(time.RFC3339Nano),
-		Seq:         seq,
-		Dropped:     dropped,
-		FileID:      fileID,
-		Step:        step,
-		Frame:       frame,
-		Width:       width,
-		Height:      height,
-		VideoWidth:  videoWidth,
-		VideoHeight: videoHeight,
-		Zoom:        zoom,
-		CropZoom:    cropZoom,
-		Backend:     query.Get(`backend`),
-		PageTimeMS:  pageTime,
-		UserAgent:   req.UserAgent(),
-		RemoteAddr:  req.RemoteAddr,
-	})
-	if err != nil {
-		s.requestError(w, req, http.StatusInternalServerError, `could not store the frame`, err)
-		return
-	}
-	s.logger.Printf(`stored frame %s seq=%d dropped=%d`, name, seq, dropped)
-	w.WriteHeader(http.StatusNoContent)
-}
-
-// validFileID reports whether s is a stream fileID written as serve
-// writes it: exactly 8 lowercase hex digits.
-func validFileID(s string) bool {
-	if len(s) != 8 {
-		return false
-	}
-	for _, c := range []byte(s) {
-		if !('0' <= c && c <= '9' || 'a' <= c && c <= 'f') {
-			return false
-		}
-	}
-	return true
 }
 
 func (s *server) upload(w http.ResponseWriter, req *http.Request) {

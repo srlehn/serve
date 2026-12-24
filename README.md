@@ -21,17 +21,17 @@ the server. Both enable high-color JAB encoding and decoding, as do
 browser if `SERVE_TEST_BROWSER` has the command of a Chromium, such as
 `chromium`.
 
-`make serve` runs the binary last built with all diagnostics on. Set
-`SERVE_RUN_DIR` to the directory that takes the runs, in the environment or in
-a `.env` file in the checkout, which git ignores. A relative path counts from
-the checkout. Each run gets a new directory there, named by its start time, with
-the session log in `log/`. `diag/` and `frames/` appear with the first record or
-frame. `SERVE_RUN_SCRIPT`, set in the same places, is the script for
-`--run-script`. The target expects a TLS key and certificate at
-`~/.config/serve/tls/key.pem` and `~/.config/serve/tls/cert.pem`.
+`make serve` builds and runs serve with all its [debug
+features](#debug-features) on. Set `SERVE_RUN_DIR` to the directory that takes
+the runs, in the environment or in a `.env` file in the checkout, which git
+ignores. A relative path counts from the checkout. Each run gets a new directory
+there, named by its start time, with the session log in `log/`. `diag/` and
+`frames/` appear with the first record or frame. `SERVE_RUN_SCRIPT`, set in the
+same places, is the script for `--run-script`. The target expects a TLS key and
+certificate at `~/.config/serve/tls/key.pem` and `~/.config/serve/tls/cert.pem`.
 
 Pass server flags after `webui`, for example
-`serve webui --browser-log --upload-limit 2GiB`.
+`serve webui --upload-limit 2GiB`.
 
 - `--tls-cert` and `--tls-key` load a PEM certificate and matching private key
   for HTTPS; both are required together. Without them, Serve generates a
@@ -39,6 +39,14 @@ Pass server flags after `webui`, for example
   the directory being served, and make sure the certificate covers the
   hostname or IP address clients use.
 - `--upload-limit` maximum upload size, e.g. `500MB`, `2GiB` (`0` = unlimited)
+
+## Debug features
+
+Only a build with the `serve_debug` tag has these flags, and their addresses and
+parts of the page. Each stores or shows what a transfer does, and is off until
+its flag is set. `make serve` builds such a binary, `serve-debug`; elsewhere add
+`serve_debug` to the tags of the build.
+
 - `--browser-log` log browser scanner diagnostics
 - `--store-frames` store scanned camera frames as lossless PNGs plus a
   `frames.jsonl` metadata log; the value is a filename prefix (trailing `/` for

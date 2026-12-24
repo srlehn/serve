@@ -28,16 +28,15 @@ type assets struct {
 	Modules map[string]module `json:"modules"`
 }
 type pageData struct {
-	Offline                 bool
-	OfflineCSS              template.CSS
-	OfflineJS               template.JS
-	OfflineAssets           template.JS
-	Scanner                 webui.ScannerBackend
-	Scanners                []webui.ScannerBackend
-	JABColors               []int
-	JABDefaultECC           map[int]int
-	HTTPSURL, FrameStoreURL string
-	DecoderDiag             bool
+	Offline       bool
+	OfflineCSS    template.CSS
+	OfflineJS     template.JS
+	OfflineAssets template.JS
+	Scanner       webui.ScannerBackend
+	Scanners      []webui.ScannerBackend
+	JABColors     []int
+	JABDefaultECC map[int]int
+	HTTPSURL      string
 }
 
 func main() {
@@ -145,11 +144,11 @@ func build() error {
 	if err != nil {
 		return err
 	}
-	t, err := template.ParseFS(os.DirFS("."), "index.html.template", "page/*")
+	t, err := template.ParseFS(os.DirFS("."), "index.html.template", "page/*.js", "page/*.svg")
 	if err != nil {
 		return err
 	}
-	scanners := []webui.ScannerBackend{webui.QRScannerBackend(false), webui.JABScannerBackend(false)}
+	scanners := []webui.ScannerBackend{webui.QRScannerBackend(), webui.JABScannerBackend()}
 	data := pageData{Offline: true, OfflineCSS: template.CSS(string(css) + "\n" + string(extra)), OfflineJS: template.JS(script), OfflineAssets: template.JS(encoded), Scanner: scanners[0], Scanners: scanners, JABColors: jabstream.SupportedColors(), JABDefaultECC: jabstream.DefaultECC()}
 	// Render completely before replacing the output. A failed build never
 	// leaves a partially written HTML file.

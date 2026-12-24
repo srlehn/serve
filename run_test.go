@@ -1,3 +1,5 @@
+//go:build serve_debug
+
 package main
 
 import (
@@ -90,23 +92,17 @@ type runTest struct {
 
 func newRunTest(t *testing.T, frameStore bool, limits runLimits) *runTest {
 	t.Helper()
-	root, err := os.OpenRoot(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { root.Close() })
-	diag, frames := t.TempDir(), ``
+	diag := t.TempDir()
+	args := []string{`--decoder-diag`, diag + `/`}
 	if frameStore {
-		frames = t.TempDir() + `/`
+		args = append(args, `--store-frames`, t.TempDir()+`/`)
 	}
-	srv, err := newServer(root.FS(), root, log.New(io.Discard, ``, 0), false, 0, frames, diag+`/`)
-	if err != nil {
-		t.Fatal(err)
-	}
+	srv, _ := testServerWithDebug(t, log.New(io.Discard, ``, 0), args...)
 	script := filepath.Join(t.TempDir(), `script.json`)
 	if err := os.WriteFile(script, []byte(testRunScript), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	var err error
 	if srv.runs, err = newConductor(srv, script); err != nil {
 		t.Fatal(err)
 	}

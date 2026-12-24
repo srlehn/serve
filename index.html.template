@@ -38,8 +38,7 @@
                 {{if .UploadURL}}<button type="button" data-open="uploadDialog" aria-label="Upload files" title="Upload files"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><use href="#action-icon-upload"/></svg><span>Upload</span></button>{{end}}{{end}}
                 <button class="camera-open" type="button" data-https-url="{{.HTTPSURL}}"
                     data-scanner-id="{{.Scanner.ID}}" data-worker-url="{{.Scanner.WorkerURL}}"
-                    data-idle-prompt="{{.Scanner.IdlePrompt}}" data-transfer-label="{{.Scanner.TransferLabel}}"{{if .FrameStoreURL}}
-                    data-frame-store-url="{{.FrameStoreURL}}"{{end}}
+                    data-idle-prompt="{{.Scanner.IdlePrompt}}" data-transfer-label="{{.Scanner.TransferLabel}}"
                     title="Receive a file by camera" aria-label="Receive a file by camera"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><use href="#action-icon-camera"/></svg><span>Receive</span></button>
                 {{if not .Offline}}{{if .ShowQR}}<button type="button" data-open="connectDialog" aria-label="Open on another device" title="Open on another device"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><use href="#action-icon-connect"/></svg><span class="connect-label">Connect</span></button>{{end}}{{end}}
                 <button type="button" data-open="settingsDialog" aria-label="Settings" title="Settings"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><use href="#action-icon-settings"/></svg></button>
@@ -172,10 +171,11 @@
     {{end}}
     {{if .Offline}}
     function qlog(message) { if (developerMode) console.debug('[serve]', String(message)); }
-    {{else if .BrowserLogging}}
-    {{template "log.js"}}
     {{else}}
+    {{block "debug-log" .Debug}}
     function qlog() {}
+    function workerScript(url) { return url; }
+    {{end}}
     {{end}}
 
     {{if not .Offline}}
@@ -193,15 +193,16 @@
     {{.OfflineJS}}
     {{else}}
     {{template "stream.js"}}
-    {{if .DecoderDiag}}
-    {{template "rate.js"}}
-    {{else}}
+    {{block "debug-rate" .Debug}}
     function watchDefaultRate() {}
     {{end}}
     {{end}}
     {{template "scanner.js"}}
     {{if not .Offline}}
     {{template "scanner-served.js"}}
+    {{block "debug-frames" .Debug}}
+    function storeFrame() {}
+    {{end}}
     {{template "direct.js"}}
     {{end}}
     if (document.documentElement.classList.contains('receive-start')) showChooser();

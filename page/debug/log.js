@@ -21,3 +21,8 @@ window.addEventListener('unhandledrejection', e => {
     qlog('unhandled rejection ' + reason);
 });
 qlog('page ready secure=' + window.isSecureContext + ' scheme=' + location.protocol.slice(0, -1));
+// workerScript lets a scanner's worker log too.
+function workerScript(url) {
+    if (developerMode) url.searchParams.set('log', '1');
+    return url;
+}

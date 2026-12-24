@@ -36,7 +36,7 @@ func TestStandalone(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	parts, err := filepath.Glob(filepath.Join(root, "page", "*"))
+	parts, err := filepath.Glob(filepath.Join(root, "page", "*.*"))
 	if err != nil || len(parts) == 0 {
 		t.Fatalf("the parts of the page: %d, %v", len(parts), err)
 	}

@@ -12,30 +12,22 @@ type ScannerBackend struct {
 	TransferLabel string
 }
 
-func QRScannerBackend(browserLogging bool) ScannerBackend {
-	workerURL := `/qrworker.js`
-	if browserLogging {
-		workerURL += `?log=1`
-	}
+func QRScannerBackend() ScannerBackend {
 	return ScannerBackend{
 		ID:            `qr`,
 		IconID:        `action-icon-qr`,
-		WorkerURL:     workerURL,
+		WorkerURL:     `/qrworker.js`,
 		DialogTitle:   `receive QR stream`,
 		IdlePrompt:    `point the camera at the QR codes`,
 		TransferLabel: `QR`,
 	}
 }
 
-func JABScannerBackend(browserLogging bool) ScannerBackend {
-	workerURL := `/jabworker.js`
-	if browserLogging {
-		workerURL += `?log=1`
-	}
+func JABScannerBackend() ScannerBackend {
 	return ScannerBackend{
 		ID:            `jab`,
 		IconID:        `action-icon-jab`,
-		WorkerURL:     workerURL,
+		WorkerURL:     `/jabworker.js`,
 		DialogTitle:   `receive JAB Code stream`,
 		IdlePrompt:    `point the camera at the JAB Code stream`,
 		TransferLabel: `JAB Code`,

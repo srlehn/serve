@@ -1,3 +1,5 @@
+//go:build serve_debug
+
 package main
 
 import (

@@ -1,0 +1,12 @@
+{{define "debug-log"}}{{if .BrowserLogging}}{{template "log.js"}}{{else}}
+    function qlog() {}
+    function workerScript(url) { return url; }
+{{end}}{{end}}
+{{define "debug-rate"}}{{if .DecoderDiag}}{{template "rate.js"}}{{else}}
+    function watchDefaultRate() {}
+{{end}}{{end}}
+{{define "debug-frames"}}{{if .FrameStoreURL}}
+    const frameStoreURL = {{.FrameStoreURL}};
+    {{template "frames.js"}}{{else}}
+    function storeFrame() {}
+{{end}}{{end}}

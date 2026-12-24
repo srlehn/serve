@@ -47,25 +47,29 @@ build-compressed: build
 run: wasm
 	$(GO) run -tags=$(JAB_TAGS) . webui
 
-# A session with all diagnostics on, by the binary as it was last built.
-# Each run gets a directory of its own under $SERVE_RUN_DIR, and with
+# A session with all diagnostics on. Only a build with the serve_debug tag
+# has them, so it is a binary of its own beside the one of build. Each run
+# gets a directory of its own under $SERVE_RUN_DIR, and with
 # $SERVE_RUN_SCRIPT it leads hands-free runs. .env may set both, and the
-# environment wins. The run's mkdir goes without -p so that it fails on a directory that
-# exists, and no run writes into the files of another.
-serve:
+# environment wins. The run's mkdir goes without -p so that it fails on a
+# directory that exists, and no run writes into the files of another.
+serve: wasm
+	CGO_ENABLED=0 $(GO) build $(GOFLAGS_RELEASE) -tags=$(JAB_TAGS),serve_debug -o serve-debug .
 	@dir=$$SERVE_RUN_DIR; script=$$SERVE_RUN_SCRIPT; [ ! -f .env ] || . ./.env; \
 	SERVE_RUN_DIR=$${dir:-$$SERVE_RUN_DIR}; script=$${script:-$$SERVE_RUN_SCRIPT}; \
 	mkdir -p "$${SERVE_RUN_DIR:?must name the directory that takes the runs}" && \
 	time=$$(date +%Y.%m.%d_%T) && run="$$SERVE_RUN_DIR/$$time" && mkdir "$$run" && mkdir "$$run/log" && \
-	./serve webui --browser-log --tls-key ~/.config/serve/tls/key.pem --tls-cert ~/.config/serve/tls/cert.pem --decoder-diag "$$run/diag/" --store-frames "$$run/frames/" $${script:+--run-script "$$script"} 2>&1 | tee "$$run/log/serve_session_$$time.log"
+	./serve-debug webui --browser-log --tls-key ~/.config/serve/tls/key.pem --tls-cert ~/.config/serve/tls/cert.pem --decoder-diag "$$run/diag/" --store-frames "$$run/frames/" $${script:+--run-script "$$script"} 2>&1 | tee "$$run/log/serve_session_$$time.log"
 
 test: wasm
 	$(GO) vet -tags=$(JAB_TAGS) ./...
 	$(GO) test -tags=$(JAB_TAGS) ./...
+	$(GO) vet -tags=$(JAB_TAGS),serve_debug .
+	$(GO) test -tags=$(JAB_TAGS),serve_debug .
 
 static-html: wasm
 	GOOS=js GOARCH=wasm CGO_ENABLED=0 $(GO) build $(GOFLAGS_RELEASE) -tags=$(JAB_TAGS) -o wasm/send.wasm ./wasm/sendshim
 	$(GO) run -tags=$(JAB_TAGS) ./internal/standalone
 
 clean:
-	rm -f -- serve serve.upx serve.[0-9][0-9][0-9] $(WASM) wasm/send.wasm serve.html
+	rm -f -- serve serve-debug serve.upx serve.[0-9][0-9][0-9] $(WASM) wasm/send.wasm serve.html
