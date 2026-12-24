@@ -37,6 +37,7 @@ import (
 
 	qrcode "github.com/skip2/go-qrcode"
 	"github.com/srlehn/serve/filebrowser"
+	"github.com/srlehn/serve/internal/icon"
 	"github.com/srlehn/serve/internal/modulestream"
 	"github.com/srlehn/serve/internal/payload"
 	"github.com/srlehn/serve/internal/webui"
@@ -171,6 +172,8 @@ type server struct {
 	template    *template.Template
 	logger      *log.Logger
 	uploadLimit int64
+	iconICO     []byte
+	iconPNG     []byte
 	debugFeatures
 	archiveStatuses archiveStatusStore
 	parts           partMemory
@@ -198,6 +201,13 @@ func newServer(files fs.FS, uploadRoot *os.Root, logger *log.Logger, uploadLimit
 	if uploadRoot != nil && sameFileSystem(files, uploadRoot.FS()) {
 		s.archiveRoot = uploadRoot
 	}
+	if s.iconICO, err = icon.ICO(); err != nil {
+		return nil, err
+	}
+	// the size that iOS takes for its home screen
+	if s.iconPNG, err = icon.PNG(180); err != nil {
+		return nil, err
+	}
 	s.browser, err = filebrowser.NewHandler(
 		files,
 		filebrowser.WithRenderer(s.renderDirectory),
@@ -214,6 +224,10 @@ func (s *server) mux() *http.ServeMux {
 	mux.HandleFunc("/", s.page)
 	mux.HandleFunc("/.serve/archive", s.archive)
 	mux.HandleFunc("/.serve/archive-status", s.archiveStatus)
+	// The page links these. At /favicon.ico they would hide a served file.
+	mux.HandleFunc("/.serve/icon.svg", serveStatic(`image/svg+xml`, []byte(icon.SVG())))
+	mux.HandleFunc("/.serve/icon.ico", serveStatic(`image/x-icon`, s.iconICO))
+	mux.HandleFunc("/.serve/icon.png", serveStatic(`image/png`, s.iconPNG))
 	mux.HandleFunc("/.serve/", http.NotFound)
 	if s.uploadRoot != nil {
 		mux.HandleFunc("/upload", s.upload)

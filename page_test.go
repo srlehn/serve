@@ -21,7 +21,7 @@ import (
 func TestPageAssetsAreServed(t *testing.T) {
 	srv, _ := testServer(t)
 	mux := srv.mux()
-	asset := regexp.MustCompile(`["'](/[\w.]+\.(?:css|js|wasm))["'?]`)
+	asset := regexp.MustCompile(`["'](/(?:\.serve/)?[\w.]+\.(?:css|js|wasm|svg|ico|png))["'?]`)
 	seen := map[string]bool{`/`: true}
 	for paths := []string{`/`}; len(paths) > 0; paths = paths[1:] {
 		rec := httptest.NewRecorder()
@@ -39,7 +39,7 @@ func TestPageAssetsAreServed(t *testing.T) {
 			}
 		}
 	}
-	for _, path := range []string{`/style.css`, `/qrworker.js`, `/jabworker.js`, `/wasm_exec.js`, `/qrstream.wasm`, `/jabstream.wasm`} {
+	for _, path := range []string{`/style.css`, `/.serve/icon.svg`, `/.serve/icon.ico`, `/.serve/icon.png`, `/qrworker.js`, `/jabworker.js`, `/wasm_exec.js`, `/qrstream.wasm`, `/jabstream.wasm`} {
 		if !seen[path] {
 			t.Errorf("nothing asks for %s", path)
 		}

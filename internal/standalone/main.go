@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 
+	"github.com/srlehn/serve/internal/icon"
 	"github.com/srlehn/serve/internal/webui"
 	"github.com/srlehn/serve/jabstream"
 )
@@ -29,6 +30,7 @@ type assets struct {
 }
 type pageData struct {
 	Offline       bool
+	OfflineIcon   template.URL
 	OfflineCSS    template.CSS
 	OfflineJS     template.JS
 	OfflineAssets template.JS
@@ -149,7 +151,7 @@ func build() error {
 		return err
 	}
 	scanners := []webui.ScannerBackend{webui.QRScannerBackend(), webui.JABScannerBackend()}
-	data := pageData{Offline: true, OfflineCSS: template.CSS(string(css) + "\n" + string(extra)), OfflineJS: template.JS(script), OfflineAssets: template.JS(encoded), Scanner: scanners[0], Scanners: scanners, JABColors: jabstream.SupportedColors(), JABDefaultECC: jabstream.DefaultECC()}
+	data := pageData{Offline: true, OfflineIcon: template.URL("data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString([]byte(icon.SVG()))), OfflineCSS: template.CSS(string(css) + "\n" + string(extra)), OfflineJS: template.JS(script), OfflineAssets: template.JS(encoded), Scanner: scanners[0], Scanners: scanners, JABColors: jabstream.SupportedColors(), JABDefaultECC: jabstream.DefaultECC()}
 	// Render completely before replacing the output. A failed build never
 	// leaves a partially written HTML file.
 	var html bytes.Buffer

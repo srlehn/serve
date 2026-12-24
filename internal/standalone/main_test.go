@@ -109,6 +109,7 @@ func TestStandalone(t *testing.T) {
 		`id="closeSenderButton"`, `class="qr-stage"`, `id="senderFullscreen"`,
 		`id="developerMode"`, `id="jabOptions" hidden`, `class="camera-open"`,
 		`id="optionPicker"`,
+		`<link rel="icon" type="image/svg+xml" href="data:image/svg`,
 		`function fitFrame()`, `return offlineWorker(backend.id);`,
 		`function stopSending()`, `drawCode(`,
 	} {
