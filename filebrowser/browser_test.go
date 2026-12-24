@@ -101,6 +101,13 @@ func TestHandlerRedirectsDirectoriesAndValidatesMethods(t *testing.T) {
 		t.Fatalf("directory redirect = %d %q", rec.Code, rec.Header().Get(`Location`))
 	}
 
+	handler = testHandler(t, fstest.MapFS{`a?b#c %/file`: {Data: []byte(`x`)}})
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, `/a%3Fb%23c%20%25?value=1`, nil))
+	if want := `/a%3Fb%23c%20%25/?value=1`; rec.Header().Get(`Location`) != want {
+		t.Errorf("directory redirect to %q, want %q", rec.Header().Get(`Location`), want)
+	}
+
 	rec = httptest.NewRecorder()
 	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, `/`, nil))
 	if rec.Code != http.StatusMethodNotAllowed || rec.Header().Get(`Allow`) != `GET, HEAD` {

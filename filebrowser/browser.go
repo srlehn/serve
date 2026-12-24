@@ -193,11 +193,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	if name != `.` && !strings.HasSuffix(req.URL.Path, `/`) {
-		target := req.URL.Path + `/`
-		if req.URL.RawQuery != `` {
-			target += `?` + req.URL.RawQuery
-		}
-		http.Redirect(w, req, target, http.StatusMovedPermanently)
+		target := url.URL{Path: req.URL.Path + `/`, RawQuery: req.URL.RawQuery}
+		http.Redirect(w, req, target.String(), http.StatusMovedPermanently)
 		return
 	}
 	entries, err := ReadDir(h.files, name)
