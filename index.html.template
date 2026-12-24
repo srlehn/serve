@@ -108,7 +108,7 @@
                     <select id="qrECC"><option value="">default (Q)</option><option>H</option><option>Q</option><option>M</option><option>L</option></select></div>
                 <div><label for="qrFPS">Symbols/s</label>
                     <input id="qrFPS" type="number" min="1" max="60" step="1" placeholder="default (2)" inputmode="decimal"></div>
-                <div title="Sends the file's name and size along from the start, so that a receiver shows them before it has the file. Takes 0.2 % of the data rate."><label for="qrName">Early name</label>
+                <div title="Lets receivers show the file name and size from the start."><label for="qrName">Early name</label>
                     <input id="qrName" type="checkbox" checked></div>
             </div>
             {{if .JABColors}}<div class="qr-options" id="jabOptions" hidden>
@@ -124,7 +124,7 @@
                     <input id="jabQuiet" type="checkbox" checked></div>
                 <div><label for="jabFPS">Symbols/s</label>
                     <input id="jabFPS" type="number" min="1" max="60" step="1" placeholder="default" inputmode="decimal"></div>
-                <div title="Sends the file's name and size along from the start, so that a receiver shows them before it has the file. Takes 0.2 % of the data rate."><label for="jabName">Early name</label>
+                <div title="Lets receivers show the file name and size from the start."><label for="jabName">Early name</label>
                     <input id="jabName" type="checkbox" checked></div>
             </div>{{end}}
         </div>
