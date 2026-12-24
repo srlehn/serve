@@ -73,6 +73,7 @@ func TestFramesCarryAStreamOver(t *testing.T) {
 				}
 				parts += FrameParts(frame)
 			}
+			after.New, before.New = 0, 0
 			if after != before {
 				t.Fatalf("restored %+v, want %+v", after, before)
 			}

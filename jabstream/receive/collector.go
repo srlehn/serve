@@ -6,7 +6,8 @@ import (
 
 // Progress reports collection state after a frame was added: Have of
 // the message's Total parts are held, or in fountain mode as many coded
-// parts, counted up to each source block's size.
+// parts, counted up to each source block's size. New counts the parts of
+// the code that were not held and still help.
 type Progress = barcodestream.Progress
 
 // Limits bounds what a Collector holds: frame bytes across all streams
@@ -35,16 +36,19 @@ func NewCollector(limits Limits) *Collector {
 // code of docked symbols, whose contents it takes joined: those after
 // the first do not name their stream. A frame that fails the envelope
 // check is rejected before any header field is read or collector state
-// is touched; it is an error if none passes.
+// is touched; it is an error if none passes. With any other error the
+// progress still tells the stream and its Total.
 func (c *Collector) AddBytes(sealed []byte) (Progress, error) {
 	if _, err := OpenFrame(sealed); err != nil {
 		return Progress{}, err
 	}
 	var progress Progress
 	for frame := range frames(sealed) {
-		var err error
-		if progress, err = c.core.AddBytes(frame); err != nil {
-			return Progress{}, err
+		p, err := c.core.AddBytes(frame)
+		p.New += progress.New
+		progress = p
+		if err != nil {
+			return progress, err
 		}
 	}
 	return progress, nil

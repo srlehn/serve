@@ -70,13 +70,19 @@ func (l Limits) withDefaults() Limits {
 	return l
 }
 
+// ErrNoRoom is the error for a frame that a collector has no room for beside
+// the other streams it holds, but would have without them.
+var ErrNoRoom = errors.New("qrstream: no room beside the other streams")
+
 // Progress reports collection state after a frame was added: Have of
 // the message's Total parts are held, or in fountain mode as many
-// coded parts, counted up to each source block's size.
+// coded parts, counted up to each source block's size. New counts the
+// parts of the frame that were not held and still help.
 type Progress struct {
 	FileID uint32
 	Have   int
 	Total  int
+	New    int
 	Done   bool
 
 	// Name and Size are the file's, empty and 0 until the stream has given
@@ -117,8 +123,19 @@ type partial struct {
 	info   fileInfo
 }
 
-func (p *partial) progress(fileID uint32, have int, done bool) Progress {
-	return Progress{FileID: fileID, Have: have, Total: p.k, Done: done, Name: p.info.name, Size: p.info.size}
+func (p *partial) progress(fileID uint32, added int) Progress {
+	have, done := p.have, p.have == p.k
+	if p.flags&flagFountain != 0 {
+		have, done = 0, p.solved == len(p.blocks)
+		for _, b := range p.blocks {
+			if b.out != nil {
+				have += b.k
+			} else {
+				have += min(len(b.index), b.k)
+			}
+		}
+	}
+	return Progress{FileID: fileID, Have: have, Total: p.k, New: added, Done: done, Name: p.info.name, Size: p.info.size}
 }
 
 // frameSpan names a frame by its parts: a sender of any symbol plan
@@ -145,7 +162,8 @@ func NewCollector(limits Limits) *Collector {
 	}
 }
 
-// AddBytes registers a frame from its raw symbol content.
+// AddBytes registers a frame from its raw symbol content. With an error for
+// a frame that parses, the progress tells at least its stream and Total.
 func (c *Collector) AddBytes(raw []byte) (Progress, error) {
 	h, parts, err := parseFrame(raw)
 	if err != nil {
@@ -156,12 +174,12 @@ func (c *Collector) AddBytes(raw []byte) (Progress, error) {
 	p := c.streams[h.fileID]
 	if p == nil {
 		if p, err = c.open(h); err != nil {
-			return Progress{}, err
+			return Progress{FileID: h.fileID, Total: h.k}, err
 		}
 	} else if p.k != h.k || (p.flags^h.flags)&^flagInfo != 0 {
-		return Progress{}, fmt.Errorf("qrstream: frame of %d parts inconsistent with stream %08x", h.k, h.fileID)
+		return p.progress(h.fileID, 0), fmt.Errorf("qrstream: frame of %d parts inconsistent with stream %08x", h.k, h.fileID)
 	}
-	n := len(parts) / PartLen
+	n, added := len(parts)/PartLen, 0
 	if p.flags&flagFountain == 0 {
 		for i := range n {
 			j := int(h.part) + i
@@ -171,8 +189,9 @@ func (c *Collector) AddBytes(raw []byte) (Progress, error) {
 			p.held[j/64] |= 1 << (j % 64)
 			copy(p.msg[j*PartLen:], parts[i*PartLen:(i+1)*PartLen])
 			p.have++
+			added++
 		}
-		return p.progress(h.fileID, p.have, p.have == p.k), nil
+		return p.progress(h.fileID, added), nil
 	}
 	// a camera reads each symbol several times in a row, which recent
 	// skips without going through the parts held
@@ -193,8 +212,11 @@ func (c *Collector) AddBytes(raw []byte) (Progress, error) {
 				continue
 			}
 			if err := c.hold(p, codedPartCost); err != nil {
-				return Progress{}, err
+				// the rest of the frame may be given again
+				p.recent = [len(p.recent)]frameSpan{}
+				return p.progress(h.fileID, added), err
 			}
+			added++
 			b.index = append(b.index, e)
 			b.parts = append(b.parts, parts[i*PartLen:(i+1)*PartLen]...)
 			if len(b.index) >= b.next {
@@ -202,31 +224,24 @@ func (c *Collector) AddBytes(raw []byte) (Progress, error) {
 			}
 		}
 	}
-	have := 0
-	for _, b := range p.blocks {
-		if b.out != nil {
-			have += b.k
-		} else {
-			have += min(len(b.index), b.k)
-		}
-	}
-	return p.progress(h.fileID, have, p.solved == len(p.blocks)), nil
+	return p.progress(h.fileID, added), nil
 }
 
 // open starts collecting the stream of a first frame, if the limits
 // leave room for what it will hold at the least.
 func (c *Collector) open(h header) (*partial, error) {
-	if len(c.streams) >= c.limits.Streams {
-		return nil, fmt.Errorf("qrstream: active stream limit of %d reached", c.limits.Streams)
-	}
 	if int64(h.k)*PartLen > c.limits.PayloadBytes {
 		return nil, fmt.Errorf("qrstream: stream %08x of %d parts exceeds the %d-byte payload limit", h.fileID, h.k, c.limits.PayloadBytes)
 	}
 	p := &partial{flags: h.flags &^ flagInfo, k: h.k}
+	cost := collectCost(h.k, h.flags&flagFountain != 0)
+	if len(c.streams) >= c.limits.Streams && cost <= c.limits.CollectedBytes {
+		return nil, fmt.Errorf("%w: %d are the limit", ErrNoRoom, c.limits.Streams)
+	}
 	// reserving the whole stream up front keeps a later stream from
 	// taking the room this one still needs
-	if c.reserve(p, collectCost(h.k, h.flags&flagFountain != 0)) != nil {
-		return nil, fmt.Errorf("qrstream: stream %08x of %d parts exceeds the %d-byte collection limit", h.fileID, h.k, c.limits.CollectedBytes)
+	if err := c.reserve(p, cost); err != nil {
+		return nil, fmt.Errorf("stream %08x of %d parts: %w", h.fileID, h.k, err)
 	}
 	if h.flags&flagFountain != 0 {
 		z := blocks(h.k)
@@ -315,8 +330,11 @@ func (b *collectBlock) sort() {
 }
 
 func (c *Collector) reserve(p *partial, n int64) error {
-	if n > c.limits.CollectedBytes-c.collectedBytes {
+	if n > c.limits.CollectedBytes-p.bytes {
 		return fmt.Errorf("qrstream: collected parts exceed the %d-byte limit", c.limits.CollectedBytes)
+	}
+	if n > c.limits.CollectedBytes-c.collectedBytes {
+		return fmt.Errorf("%w: %d bytes are the limit", ErrNoRoom, c.limits.CollectedBytes)
 	}
 	p.bytes += n
 	c.collectedBytes += n

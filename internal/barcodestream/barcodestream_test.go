@@ -484,8 +484,10 @@ func TestDuplicateFramesAreFree(t *testing.T) {
 				t.Fatal(err)
 			}
 			again, err := collector.AddBytes(frame)
-			if err != nil || again != once {
-				t.Fatalf("fountain %v: a frame again gave %+v, %v, want %+v", options != nil, again, err, once)
+			want := once
+			want.New = 0
+			if err != nil || again != want {
+				t.Fatalf("fountain %v: a frame again gave %+v, %v, want %+v", options != nil, again, err, want)
 			}
 			if once.Done {
 				break

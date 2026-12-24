@@ -5,6 +5,9 @@
 // so a native app can embed it beside its own jabcode build without
 // serve's encoder, HTTP or image code.
 //
+// A Receiver is for an app that receives files for as long as it runs. It is
+// built on a Collector, which only puts together the frames it is given.
+//
 // Every raw qS frame travels sealed as frame || CRC-32C(frame), four
 // big-endian checksum bytes. OpenFrame verifies the seal before any
 // header field is read, because JAB Code's soft-decision correction can
