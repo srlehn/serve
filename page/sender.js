@@ -252,6 +252,18 @@ qrDialog.addEventListener('cancel', e => {
     if (codeOnly()) setFullscreen(false);
     else closeSender();
 });
+// A phone would turn its screen off in the middle of a file. The browser
+// drops the lock whenever the page is hidden, and has none for a page that
+// came without HTTPS.
+let screenLock;
+async function keepScreenOn() {
+    if (!qrDialog.open || document.hidden) return;
+    try {
+        screenLock = await navigator.wakeLock.request('screen');
+        if (!qrDialog.open) screenLock.release();
+    } catch {}
+}
+document.addEventListener('visibilitychange', keepScreenOn);
 let activeBarcodeLink;
 let qrPrepareTimer;
 // The canvas has one pixel for each module of the code, and a single
@@ -451,5 +463,6 @@ function closeSender() {
     qrOptions.hidden = true;
     if (jabOptions) jabOptions.hidden = true;
     qrDialog.close();
+    screenLock?.release();
     if (directSender) location.assign('/');
 }

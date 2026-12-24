@@ -40,6 +40,7 @@ function openSender(link) {
         }
     }, 150);
     qrDialog.showModal();
+    keepScreenOn();
     startStream(link);
 }
 for (const link of document.querySelectorAll('.barcode-transfer')) {
