@@ -5,10 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"image/gif"
 	"image/png"
 	"io"
-	"math"
 	"net/url"
 	"os"
 	"os/exec"
@@ -174,40 +172,12 @@ func writeExport(ctx context.Context, stream *jabstream.Stream, target, format s
 		}
 	}()
 	if format == ".gif" {
-		return errors.Join(writeJABGIF(ctx, file, stream), file.Close())
+		return errors.Join(stream.WriteGIF(ctx, file, jabstream.PictureOptions{}), file.Close())
 	}
 	if err := file.Close(); err != nil {
 		return err
 	}
 	return writeJABMedia(ctx, target, format, stream, output)
-}
-
-func writeJABGIF(ctx context.Context, dst io.Writer, stream *jabstream.Stream) error {
-	if stream.FPS() > 50 {
-		return errors.New("GIF supports up to 50 symbols/s in browsers; use APNG or MKV for higher rates")
-	}
-	// EncodeAll holds every indexed frame until the GIF is written.
-	const maxIndexedBytes = 256 << 20
-	dim := stream.ImageDimensions()
-	if stream.NumFrames() > maxIndexedBytes/dim.X/dim.Y {
-		return errors.New("GIF would exceed 256 MiB of indexed frames; use APNG or MKV")
-	}
-	g := &gif.GIF{LoopCount: 0}
-	interval := 100 / stream.FPS()
-	lastTick := 0
-	for frame, err := range stream.Frames() {
-		if err != nil {
-			return err
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		g.Image = append(g.Image, frame)
-		tick := int(math.Round(float64(len(g.Image)) * interval))
-		g.Delay = append(g.Delay, tick-lastTick)
-		lastTick = tick
-	}
-	return gif.EncodeAll(dst, g)
 }
 
 func writeJABMedia(ctx context.Context, target, format string, stream *jabstream.Stream, output io.Writer) error {

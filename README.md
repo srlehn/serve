@@ -76,8 +76,8 @@ serve encode -o photos.mkv --fps 10 photos/
 By default, the output is `INPUT.jab.gif` beside the input. `-o` selects
 the output format by extension. GIF and APNG loop automatically. Set your
 video player to loop for continuous playback of an MKV. APNG and lossless
-FFV1/MKV need `ffmpeg` on PATH. Use either for exports too large for GIF or
-faster than 50 symbols/s.
+FFV1/MKV need `ffmpeg` on PATH. Use either for more than 50 symbols/s, which
+no GIF shows.
 
 Play at native size, or scale by an integer factor with smoothing off to keep
 the module edges sharp. Point the JAB Code scanner at the playback. Serve
