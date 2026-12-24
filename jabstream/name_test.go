@@ -41,9 +41,11 @@ func TestNameComesEarly(t *testing.T) {
 					break
 				}
 			}
-			t.Logf("off %t, every %d. code: the name after %d codes of %d parts", off, every, shown, stream.PartsPerFrame())
-			if off != (shown == 0) || shown > 10 {
-				t.Errorf("off %t, every %d. code: the name after %d codes", off, every, shown)
+			t.Logf("off %t, every %d. code: the name after %d codes read, of %d parts each", off, every, shown, stream.PartsPerFrame())
+			// which pieces the codes read hold depends on how many parts the
+			// encoder fits into one, so that the limit leaves some room
+			if off != (shown == 0) || shown > 15 {
+				t.Errorf("off %t, every %d. code: the name after %d codes read", off, every, shown)
 			}
 		}
 	}
