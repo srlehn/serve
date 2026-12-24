@@ -11,6 +11,7 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -388,5 +389,68 @@ func TestRunEndsWithoutPhoneOrPage(t *testing.T) {
 	time.Sleep(600 * time.Millisecond)
 	if answer := rt.next(joined[`run`].(string), 0); answer[`end`] != `the display's page is gone` {
 		t.Errorf("a run without its page: %v", answer)
+	}
+}
+
+// Whoever holds the phone learns from the page how many runs are left and
+// what kept one from measuring.
+func TestRunPageSaysWhatIsLeft(t *testing.T) {
+	rt := newRunTest(t, false, testRunLimits)
+	script := `{"seconds": 6, "sender": {"colors": 8, "module": 2, "version": 6, "fps": 10}, "runs": [
+		{"name": "one", "vary": {"sender.fps": [5, 10]}}, {"name": "two"}]}`
+	if err := os.WriteFile(rt.script, []byte(script), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if status, answer := rt.post(`/run/display`, `{"page": "a", "width": 1920, "height": 1080}`); status != http.StatusOK {
+		t.Fatalf("display: %d %v", status, answer)
+	}
+	play := func(refused int, heat string) (end, note string) {
+		t.Helper()
+		status, joined := rt.post(`/run/join`, testPhone)
+		if status != http.StatusOK {
+			t.Fatalf("join: %d %v", status, joined)
+		}
+		run, steps := joined[`run`].(string), int(joined[`steps`].(float64))
+		for n := 1; n <= steps; n++ {
+			rt.next(run, n-1)
+			if n <= refused {
+				rt.post(`/run/ready`, fmt.Sprintf(`{"run": %q, "step": %d, "heat": %q, "refused": {"focus": "no"}}`, run, n, heat))
+			}
+		}
+		end = rt.next(run, steps)[`end`].(string)
+		resp, err := http.Get(rt.url + `/run/codes?after=0&page=a`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		note, err = url.PathUnescape(resp.Header.Get(`Run-Note`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return end, note
+	}
+	for _, tt := range []struct {
+		refused int
+		heat    string
+		end     string
+		notes   []string
+	}{
+		{2, `nominal`, `the phone refused every step: focus`, []string{`Next run, 1 of 2: one`}},
+		{1, `serious`, runDone, []string{`refused 1 of 2 steps: focus`, `phone is hot`, `Next run, 2 of 2: two`}},
+		{0, `nominal`, runDone, []string{`All runs are finished, 2 of 2. Another start repeats them from one.`}},
+		{0, `nominal`, runDone, []string{`Next run, 2 of 2: two`}},
+	} {
+		end, note := play(tt.refused, tt.heat)
+		if end != tt.end {
+			t.Errorf("the run ended with %q, want %q", end, tt.end)
+		}
+		for _, want := range tt.notes {
+			if !strings.Contains(note, want) {
+				t.Errorf("the page says %q, want %q in it", note, want)
+			}
+		}
+		if hot := strings.Contains(note, `hot`); hot != (tt.heat == `serious`) {
+			t.Errorf("heat %s: %q", tt.heat, note)
+		}
 	}
 }

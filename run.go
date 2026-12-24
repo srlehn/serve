@@ -349,8 +349,13 @@ type activeRun struct {
 	steps []*runStep
 	// leftOut says what the run lacks, for the page.
 	leftOut string
-	asked   int // the step the phone was last sent
-	quiet   *time.Timer
+	// refused counts the steps for which the phone did not take the settings
+	// named in refusals.
+	refused  int
+	refusals map[string]json.RawMessage
+	hot      bool // by the phone's last word
+	asked    int  // the step the phone was last sent
+	quiet    *time.Timer
 }
 
 func (r *activeRun) step(n int) *runStep {
@@ -358,6 +363,10 @@ func (r *activeRun) step(n int) *runStep {
 		return nil
 	}
 	return r.steps[n-1]
+}
+
+func (r *activeRun) refusedSettings() string {
+	return strings.Join(slices.Sorted(maps.Keys(r.refusals)), `, `)
 }
 
 // runShow is what the page is to show: the codes of a step, the one still
@@ -427,11 +436,12 @@ func (c *conductor) readScript() error {
 	return nil
 }
 
-// nextPlan returns the run after the last finished one, the first again
-// after the last. c.mu is held, or c not yet shared.
-func (c *conductor) nextPlan() runPlan {
+// nextPlan returns the place in the script of the run after the last
+// finished one, the first again after the last. c.mu is held, or c not yet
+// shared.
+func (c *conductor) nextPlan() int {
 	last := slices.IndexFunc(c.plans, func(p runPlan) bool { return p.name == c.finished })
-	return c.plans[(last+1)%len(c.plans)]
+	return (last + 1) % len(c.plans)
 }
 
 func (c *conductor) register(mux *http.ServeMux) {
@@ -489,8 +499,15 @@ func (c *conductor) note(event string, fields map[string]any) {
 	}
 }
 
+// invitation names the next run and its place, so that whoever holds the
+// phone knows how many are left and when to stop. c.mu is held, or c not
+// yet shared.
 func (c *conductor) invitation() string {
-	return fmt.Sprintf(`Next run: %s`, c.nextPlan().name)
+	next := c.nextPlan()
+	if next == 0 && c.finished == c.plans[len(c.plans)-1].name {
+		return fmt.Sprintf(`All runs are finished, %d of %d. Another start repeats them from %s.`, len(c.plans), len(c.plans), c.plans[0].name)
+	}
+	return fmt.Sprintf(`Next run, %d of %d: %s`, next+1, len(c.plans), c.plans[next].name)
 }
 
 // setShow changes what the page shows. c.mu is held, or c not yet shared.
@@ -538,7 +555,14 @@ func (c *conductor) endRun(how string) {
 	}
 	c.note(`end`, map[string]any{`run`: c.run.id, `end`: how})
 	c.srv.logger.Printf(`run %s end: %s`, c.run.id, how)
-	c.setShow(&runShow{note: fmt.Sprintf(`%s: %s. %s%s`, c.run.id, how, c.run.leftOut, c.invitation())})
+	note := fmt.Sprintf(`%s: %s. %s`, c.run.id, how, c.run.leftOut)
+	if how == runDone && c.run.refused > 0 {
+		note += fmt.Sprintf(`The phone refused %d of %d steps: %s. `, c.run.refused, len(c.run.steps), c.run.refusedSettings())
+	}
+	if c.run.hot {
+		note += `The phone is hot: let it cool down before the next run. `
+	}
+	c.setShow(&runShow{note: note + c.invitation()})
 	c.run = nil
 }
 
@@ -569,7 +593,7 @@ func (c *conductor) join(body json.RawMessage) (int, any) {
 		c.srv.logger.Printf(`run script: %v`, err)
 		return http.StatusConflict, runReason(`serve cannot read the script: %v`, err)
 	}
-	plan := c.nextPlan()
+	plan := c.plans[c.nextPlan()]
 	id := plan.name + `-` + time.Now().Format(`150405.000`)
 	seed := rand.Uint64()
 	reasons := make([]string, len(plan.cases))
@@ -579,7 +603,7 @@ func (c *conductor) join(body json.RawMessage) (int, any) {
 			skipped = append(skipped, map[string]any{`sender`: plan.cases[i].Shown, `phone`: plan.cases[i].Phone, `reason`: reasons[i]})
 		}
 	}
-	run := &activeRun{id: id, name: plan.name}
+	run := &activeRun{id: id, name: plan.name, refusals: make(map[string]json.RawMessage)}
 	seconds, frames := 0., 0
 	for _, i := range plan.order(seed) {
 		if reasons[i] != `` {
@@ -625,7 +649,12 @@ func (c *conductor) nextStep(w http.ResponseWriter, req *http.Request) {
 	id := query.Get(`run`)
 	if c.run != nil && c.run.id == id {
 		if after >= len(c.run.steps) {
-			c.endRun(runDone)
+			how := runDone
+			if c.run.refused == len(c.run.steps) {
+				// nothing was measured, so the run is offered again
+				how = `the phone refused every step: ` + c.run.refusedSettings()
+			}
+			c.endRun(how)
 		} else if !c.displayOpen() {
 			c.endRun(`the display's page is gone`)
 		}
@@ -656,6 +685,7 @@ type runReport struct {
 	Run     string                     `json:"run"`
 	Step    int                        `json:"step"`
 	Refused map[string]json.RawMessage `json:"refused"`
+	Heat    string                     `json:"heat"` // the phone's thermal state, as iOS names it
 }
 
 // report returns the step a phone reports on. c.mu is held.
@@ -692,8 +722,11 @@ func (c *conductor) ready(body json.RawMessage) (int, any) {
 	}
 	if step.begun == nil {
 		c.note(`ready`, map[string]any{`run`: run.id, `step`: step.Step, `phone`: body})
+		run.hot = report.Heat == `serious` || report.Heat == `critical`
 		if len(report.Refused) > 0 {
 			step.over = true
+			run.refused++
+			maps.Copy(run.refusals, report.Refused)
 			c.srv.logger.Printf(`run %s step=%d refused by the phone: %s`, run.id, step.Step, slices.Sorted(maps.Keys(report.Refused)))
 			c.prepare(step.Step + 1)
 			c.mu.Unlock()
