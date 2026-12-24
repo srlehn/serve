@@ -135,9 +135,9 @@ resizes. Use fullscreen if the code needs more room. For example,
   does not require (default `1`)
 - `module` pixels per module on the screen, from `1` to `20` or more where the
   default is larger; the default depends on the colors and the screen
-- `fps` symbols per second, `0.1` to `60` (default `5`); symbols are encoded
-  on up to a quarter of the CPU cores, and a rate beyond what those keep up with
-  sends each symbol as soon as it is ready
+- `fps` symbols per second, `0.1` to `60` (default `15`, and `10` from 64
+  colors on); symbols are encoded on up to a quarter of the CPU cores, and a rate
+  beyond what those keep up with sends each symbol as soon as it is ready
 - `name` `0` sends the file's name and size only with the file itself. By
   default a stream also gives them from the start, in 0.2 % of its data, and a
   receiver shows them while it collects the file (default `1`)
@@ -187,12 +187,13 @@ minus send time: the receiver's clock against serve's, plus the delay to the
 screen.
 
 A JAB stream whose request sets no `fps` is steered: it starts at the default
-rate and rises while the new parts read a second rise, then settles on the
-best rate and logs it as its limit. A window in which the receiver stopped
-capturing for a while does not set the limit. In the page's developer settings
-an empty Symbols/s field leaves the rate to serve and shows the rate on screen
-beside `default`. The page reads it once a second from `/diag/rate?path=<path>`,
-with the stream's escaped path, as `{"fps":6.25}`.
+rate and rises while the new parts read a second rise, or falls if already the
+first rise brings fewer, then settles on the best rate and logs it as its limit.
+A window in which the receiver stopped capturing for a while does not set the
+limit. In the page's developer settings an empty Symbols/s field leaves the rate
+to serve and shows the rate on screen beside `default`. The page reads it once a
+second from `/diag/rate?path=<path>`, with the stream's escaped path, as
+`{"fps":6.25}`.
 
 ## Hands-free runs
 

@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -152,12 +153,12 @@ func TestDecoderRecordsIntake(t *testing.T) {
 }
 
 // The simulated receiver reads every symbol up to 8 a second and none
-// above, so steering climbs from the default rate in steps of
+// above, so steering climbs from the stream's rate in steps of
 // steerStep and settles on the last rate below 8.
 func TestSteeringSettlesOnTheBestRate(t *testing.T) {
 	var logged bytes.Buffer
 	d := newDecoderDiag(t.TempDir()+`/`, log.New(&logged, ``, 0))
-	st, err := jabstream.Encode(`f.bin`, []byte(`payload`), &jabstream.Options{Fountain: true, Redundancy: everyCode})
+	st, err := jabstream.Encode(`f.bin`, []byte(`payload`), &jabstream.Options{Fountain: true, Redundancy: everyCode, FPS: 5})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,6 +210,49 @@ func TestSteeringSettlesOnTheBestRate(t *testing.T) {
 	}
 }
 
+// A receiver that the stream's own rate is too fast for gets a slower one,
+// though the search begins with a faster one.
+func TestSteeringGoesBelowTheFirstRate(t *testing.T) {
+	var logged bytes.Buffer
+	d := newDecoderDiag(t.TempDir()+`/`, log.New(&logged, ``, 0))
+	st, err := jabstream.Encode(`f.bin`, []byte(`payload`), &jabstream.Options{Fountain: true, Redundancy: everyCode, FPS: 15})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fileID := fmt.Sprintf(`%08x`, st.FileID())
+	sender := &jabstream.Sender{Stream: st}
+	now := time.UnixMilli(1_800_000_000_000)
+	ls := d.open(1, `/jab/f.bin`, st, sender, true, now)
+	rates := []float64{sender.FPS()}
+	end := now.Add(6 * (steerSettle + steerWindow + steerLag))
+	for seq := int64(0); now.Before(end); seq++ {
+		if fps := sender.FPS(); fps != rates[len(rates)-1] {
+			rates = append(rates, fps)
+		}
+		d.sent(ls, seq, []int{1}, now)
+		// reads all codes up to 13 a second, then every second one, and
+		// every fourth one over 15
+		every := int64(1)
+		if fps := sender.FPS(); fps > 15 {
+			every = 4
+		} else if fps > 13 {
+			every = 2
+		}
+		record := decoderRecord{CaptureMS: now.Add(40 * time.Millisecond).UnixMilli()}
+		if seq%every == 0 {
+			record.FileID, record.Seq = fileID, new(seq)
+		}
+		d.records([]decoderRecord{record})
+		now = now.Add(time.Duration(float64(time.Second) / sender.FPS()))
+	}
+	if want := []float64{15, 18.75, 12, 9.6, 12}; !slices.Equal(rates, want) {
+		t.Errorf("rates %v, want %v\n%s", rates, want, logged.String())
+	}
+	if n := strings.Count(logged.String(), `jab steer stream=1 limit fps=12 `); n != 1 {
+		t.Errorf("logged the limit of 12 %d times, want once\n%s", n, logged.String())
+	}
+}
+
 // A receiver that stops looking within a window says nothing about the
 // rate: steering keeps it, and goes on once the receiver is back.
 func TestSteeringIgnoresAReceiverThatLooksAway(t *testing.T) {
@@ -222,7 +266,7 @@ func TestSteeringIgnoresAReceiverThatLooksAway(t *testing.T) {
 	} {
 		var logged bytes.Buffer
 		d := newDecoderDiag(t.TempDir()+`/`, log.New(&logged, ``, 0))
-		st, err := jabstream.Encode(`f.bin`, []byte(`payload`), &jabstream.Options{Fountain: true, Redundancy: everyCode})
+		st, err := jabstream.Encode(`f.bin`, []byte(`payload`), &jabstream.Options{Fountain: true, Redundancy: everyCode, FPS: 5})
 		if err != nil {
 			t.Fatal(err)
 		}

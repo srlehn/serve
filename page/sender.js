@@ -121,8 +121,12 @@ if (jabModule) {
     jabModule.addEventListener('change', () => { if (jabModule.value) jabModule.value = jabModulePx(); });
 }
 const defaultQRRate = 2;
-const defaultJABRate = 5;
-let defaultRate = defaultJABRate;
+// The rate that serve steers a stream to, where it does and tells.
+let steeredRate = 0;
+const defaultJABRate = () => steeredRate || defaultFPS[jabColorCount()];
+function nameDefaultRate() {
+    jabFPS.placeholder = 'default (' + defaultJABRate() + ')';
+}
 function steppedRate(field, current) {
     steppedField(field, current, direction => {
         const rate = senderRate(field) || current();
@@ -133,7 +137,7 @@ function steppedRate(field, current) {
     });
 }
 steppedRate(qrFPS, () => defaultQRRate);
-if (jabFPS) steppedRate(jabFPS, () => defaultRate);
+if (jabFPS) steppedRate(jabFPS, defaultJABRate);
 // A browser keeps the wheel to itself in the list of a dropdown, so a
 // mouse opens this one instead. As a separate top-layer modal it owns
 // the entire gesture that dismisses it. Touch and the keyboard open the
@@ -403,6 +407,7 @@ function nameDefaults() {
     jabModule.placeholder = 'default (' + defaultModulePx() + ')';
     [jabModule.min, jabModule.max] = moduleRange();
     jabECC.options[0].textContent = 'default (' + defaultECC[jabColorCount()] + ')';
+    nameDefaultRate();
 }
 function takeGeometry() {
     nameDefaults();

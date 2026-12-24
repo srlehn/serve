@@ -84,7 +84,7 @@ async function startOfflineSender(file, button) {
         // frame; the worker's encoding comes on top. No reception assumed.
         const frameAfterDisplay = () => {
             const rate = backend === 'qr' ? developerMode && senderRate(qrFPS) || defaultQRRate
-                : developerMode && senderRate(jabFPS) || defaultJABRate;
+                : developerMode && senderRate(jabFPS) || defaultJABRate();
             senderTimer = setTimeout(() => {
                 if (generation === sendGeneration) worker.postMessage({type: 'frame'});
             }, 1000 / rate);

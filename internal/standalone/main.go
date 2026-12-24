@@ -38,6 +38,7 @@ type pageData struct {
 	Scanners      []webui.ScannerBackend
 	JABColors     []int
 	JABDefaultECC map[int]int
+	JABDefaultFPS map[int]float64
 	HTTPSURL      string
 }
 
@@ -151,7 +152,7 @@ func build() error {
 		return err
 	}
 	scanners := []webui.ScannerBackend{webui.QRScannerBackend(), webui.JABScannerBackend()}
-	data := pageData{Offline: true, OfflineIcon: template.URL("data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString([]byte(icon.SVG()))), OfflineCSS: template.CSS(string(css) + "\n" + string(extra)), OfflineJS: template.JS(script), OfflineAssets: template.JS(encoded), Scanner: scanners[0], Scanners: scanners, JABColors: jabstream.SupportedColors(), JABDefaultECC: jabstream.DefaultECC()}
+	data := pageData{Offline: true, OfflineIcon: template.URL("data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString([]byte(icon.SVG()))), OfflineCSS: template.CSS(string(css) + "\n" + string(extra)), OfflineJS: template.JS(script), OfflineAssets: template.JS(encoded), Scanner: scanners[0], Scanners: scanners, JABColors: jabstream.SupportedColors(), JABDefaultECC: jabstream.DefaultECC(), JABDefaultFPS: jabstream.DefaultFPS()}
 	// Render completely before replacing the output. A failed build never
 	// leaves a partially written HTML file.
 	var html bytes.Buffer

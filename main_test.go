@@ -1655,14 +1655,14 @@ func TestJABSenderSettings(t *testing.T) {
 		size     int // side in modules, with the quiet zone's 2 per side
 		settings string
 	}{
-		{``, 97 + 4, `colors=8 ecc=3 version=20 module=8 fps=5`},
-		{`?ecc=&version=&module=&fps=`, 97 + 4, `colors=8 ecc=3 version=20 module=8 fps=5`},
-		{`?ecc=10`, 97 + 4, `colors=8 ecc=10 version=20 module=8 fps=5`},
-		{`?version=8`, 49 + 4, `colors=8 ecc=3 version=8 module=8 fps=5`},
-		{`?module=3`, 97 + 4, `colors=8 ecc=3 version=20 module=3 fps=5`},
-		{`?quiet=1`, 97 + 4, `colors=8 ecc=3 version=20 module=8 fps=5`},
-		{`?quiet=0`, 97, `colors=8 ecc=3 version=20 quiet=0 module=8 fps=5`},
-		{`?name=0`, 97 + 4, `colors=8 ecc=3 version=20 name=0 module=8 fps=5`},
+		{``, 97 + 4, `colors=8 ecc=3 version=20 module=8 fps=15`},
+		{`?ecc=&version=&module=&fps=`, 97 + 4, `colors=8 ecc=3 version=20 module=8 fps=15`},
+		{`?ecc=10`, 97 + 4, `colors=8 ecc=10 version=20 module=8 fps=15`},
+		{`?version=8`, 49 + 4, `colors=8 ecc=3 version=8 module=8 fps=15`},
+		{`?module=3`, 97 + 4, `colors=8 ecc=3 version=20 module=3 fps=15`},
+		{`?quiet=1`, 97 + 4, `colors=8 ecc=3 version=20 module=8 fps=15`},
+		{`?quiet=0`, 97, `colors=8 ecc=3 version=20 quiet=0 module=8 fps=15`},
+		{`?name=0`, 97 + 4, `colors=8 ecc=3 version=20 name=0 module=8 fps=15`},
 		{`?fps=0.5`, 97 + 4, `colors=8 ecc=3 version=20 module=8 fps=0.5`},
 		{`?colors=4&ecc=6&version=12&module=16&fps=10`, 65 + 4, `colors=4 ecc=6 version=12 module=16 fps=10`},
 	} {
@@ -1714,7 +1714,7 @@ func TestJABSenderFillsAnArea(t *testing.T) {
 		if want := tt.modules.Add(image.Pt(4, 4)); size != want {
 			t.Errorf("%s: frame = %v, want %v", tt.query, size, want)
 		}
-		if want := fmt.Sprintf(` colors=8 ecc=3 %s module=%d fps=5`, tt.settings, tt.module); !strings.Contains(logged.String(), want) {
+		if want := fmt.Sprintf(` colors=8 ecc=3 %s module=%d fps=15`, tt.settings, tt.module); !strings.Contains(logged.String(), want) {
 			t.Errorf("%s: logged %q, want %q", tt.query, logged.String(), want)
 		}
 	}
@@ -1789,10 +1789,14 @@ func TestPageNamesTheDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	rates, err := json.Marshal(jabstream.DefaultFPS())
+	if err != nil {
+		t.Fatal(err)
+	}
 	srv, _ := testServer(t)
 	rec := httptest.NewRecorder()
 	srv.mux().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, `/`, nil))
-	for _, want := range []string{`placeholder="default (2)"`, `placeholder="default (5)"`, `const defaultECC = ` + string(levels) + `;`} {
+	for _, want := range []string{`placeholder="default (2)"`, `const defaultECC = ` + string(levels) + `;`, `const defaultFPS = ` + string(rates) + `;`} {
 		if !strings.Contains(rec.Body.String(), want) {
 			t.Errorf("page lacks %s", want)
 		}

@@ -29,6 +29,17 @@
         closeSender();
     }
 
+    // The empty rate field names the rate that serve then sends at.
+    async function defaultRates() {
+        openSender(document.querySelector('.barcode-transfer[data-transport-id="jab"][href*="file.txt"]'));
+        for (const {value} of senderOptions() ? [...jabColors.options].reverse() : [{value: ''}]) {
+            jabColors.value = value;
+            jabColors.dispatchEvent(new Event('change'));
+            await until('the default rate of ' + jabColorCount() + ' colors', () => jabFPS.placeholder === 'default (' + (jabColorCount() < 64 ? 15 : 10) + ')');
+        }
+        closeSender();
+    }
+
     async function openCamera(id) {
         cameraButton.click();
         scannerButton(id).click();
@@ -153,7 +164,7 @@
         check('the file is as it was', await (await fetch('/new.txt')).text() === 'new');
     }
 
-    for (const part of [transfers, scanner, earlyName, recovery, uploads]) {
+    for (const part of [transfers, defaultRates, scanner, earlyName, recovery, uploads]) {
         try { await part(); } catch (err) { check(part.name + ': ' + err.stack, false); }
     }
     await fetch('/page_check/result', {method: 'POST', body: lines.join('\n')});

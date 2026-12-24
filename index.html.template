@@ -123,7 +123,7 @@
                 <div title="JAB Code does not require a quiet zone. This setting adds a white margin."><label for="jabQuiet">Quiet zone</label>
                     <input id="jabQuiet" type="checkbox" checked></div>
                 <div><label for="jabFPS">Symbols/s</label>
-                    <input id="jabFPS" type="number" min="1" max="60" step="1" placeholder="default (5)" inputmode="decimal"></div>
+                    <input id="jabFPS" type="number" min="1" max="60" step="1" placeholder="default" inputmode="decimal"></div>
                 <div title="Sends the file's name and size along from the start, so that a receiver shows them before it has the file. Takes 0.2 % of the data rate."><label for="jabName">Early name</label>
                     <input id="jabName" type="checkbox" checked></div>
             </div>{{end}}
@@ -194,6 +194,7 @@
     {{end}}
 
     const defaultECC = {{.JABDefaultECC}};
+    const defaultFPS = {{.JABDefaultFPS}};
     {{template "sender.js"}}
     {{if .Offline}}
     const offlineAssets = {{.OfflineAssets}};

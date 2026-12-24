@@ -83,6 +83,29 @@ func streamECC(colors int) int {
 	return 3
 }
 
+// DefaultFPS returns the frames per second of a fountain stream whose
+// Options set none, by color count for each of SupportedColors, so that a
+// user interface can name them.
+func DefaultFPS() map[int]float64 {
+	out := make(map[int]float64)
+	for _, colors := range supportedColors() {
+		out[colors] = fountainFPS(colors)
+	}
+	return out
+}
+
+// fountainFPS may be more than a receiver decodes: it skips the frames that
+// come while it is busy, and the parts of any others replace theirs. At 15 a
+// second a camera that takes 30 still sees each frame twice, once of them
+// away from the change to the next. Many colors take longer to decode, so
+// that a faster stream gains less.
+func fountainFPS(colors int) float64 {
+	if colors >= 64 {
+		return 10
+	}
+	return 15
+}
+
 // The zero value selects the measured default: 8 colors at version
 // 20x20 carry 1890 raw bytes per symbol in a 97-module square, which
 // still leaves over 10 camera pixels per module on a 1024-pixel
@@ -152,7 +175,10 @@ type Options struct {
 	// MarginModules is the white quiet zone around the symbol, in
 	// modules per side; default 2.
 	MarginModules int
-	// FPS is frames per second for the motion stream; default 5.
+	// FPS is frames per second for the motion stream. In fountain mode the
+	// default depends on the color count, see DefaultFPS. Otherwise it is
+	// 5, as a receiver that skips a frame of a sequential stream has to
+	// wait for the next loop.
 	FPS float64
 
 	// Fountain selects fountain coding exactly as in qrstream: frames
@@ -187,6 +213,9 @@ func (o Options) withDefaults() (Options, error) {
 	}
 	if o.FPS == 0 {
 		o.FPS = 5
+		if o.Fountain {
+			o.FPS = fountainFPS(o.Plan.Colors)
+		}
 	}
 	if o.Redundancy == 0 {
 		o.Redundancy = 2

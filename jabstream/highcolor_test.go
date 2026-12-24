@@ -22,6 +22,34 @@ func TestHighColorStreamDecode(t *testing.T) {
 	}
 }
 
+// Only a fountain stream goes faster than a receiver may read: the
+// others need every frame.
+func TestDefaultFPSByColors(t *testing.T) {
+	want := map[int]float64{4: 15, 8: 15, 16: 15, 32: 15, 64: 10, 128: 10, 256: 10}
+	if got := DefaultFPS(); !maps.Equal(got, want) {
+		t.Errorf("DefaultFPS = %v, want %v", got, want)
+	}
+	for colors, fps := range want {
+		for _, tt := range []struct {
+			opt  Options
+			want float64
+		}{
+			{Options{Fountain: true}, fps},
+			{Options{Fountain: true, FPS: 12}, 12},
+			{Options{}, 5},
+		} {
+			tt.opt.Plan.Colors = colors
+			st, err := Encode(`f.bin`, []byte(`payload`), &tt.opt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := st.FPS(); got != tt.want {
+				t.Errorf("%d colors, fountain %t, FPS %g set: %g a second, want %g", colors, tt.opt.Fountain, tt.opt.FPS, got, tt.want)
+			}
+		}
+	}
+}
+
 func TestDefaultECCByColors(t *testing.T) {
 	want := map[int]int{4: 3, 8: 3, 16: 3, 32: 3, 64: 3, 128: 4, 256: 4}
 	if got := DefaultECC(); !maps.Equal(got, want) {

@@ -41,7 +41,7 @@ const (
 	steerSettle = time.Second
 	steerWindow = 3 * time.Second
 	steerLag    = 2 * time.Second
-	// steerStep is the factor by which a steered rate rises.
+	// steerStep is the factor by which a steered rate rises or falls.
 	steerStep = 1.25
 	// writtenKept is how many recent codes of a stream are kept to
 	// match reads to: a minute at the highest rate.
@@ -270,7 +270,9 @@ func (d *decoderDiag) sent(ls *liveStream, seq int64, parts []int, at time.Time)
 // endLevel reports the level that ends at at and starts the next. For
 // a steered stream it returns the next rate, or 0 to keep the rate:
 // the rate rises while the new parts read a second rise, and settles on
-// the best one once they fall. Until a read arrives there is nothing to
+// the best one once they fall. If already the first rise brings fewer, the
+// receiver may be too slow for the stream's own rate, and the rate falls
+// from there in the same way. Until a read arrives there is nothing to
 // judge, and the rate stays. It also stays if they fall while the receiver
 // was not looking for part of the window. New parts are counted in codes'
 // worth, so a docked code of which some symbols read counts as a
@@ -299,16 +301,21 @@ func (ls *liveStream) endLevel(at time.Time) (report string, next float64) {
 		report = b.String()
 	}
 	if ls.steered && !ls.done && (len(ls.read) > 0 || ls.best > 0) {
-		if rate > ls.best {
+		start := ls.sender.Stream.FPS()
+		better := rate > ls.best
+		if better {
 			ls.best, ls.bestFPS = rate, fps
-			if fps >= maxJABFPS {
-				ls.done = true
-			} else {
+		}
+		if better || !slices.Contains(ls.watched[:], false) {
+			switch {
+			case better && fps >= start:
 				next = min(fps*steerStep, maxJABFPS)
+			case better, fps > start && ls.bestFPS == start:
+				next = max(ls.bestFPS/steerStep, minJABFPS)
+			default:
+				next = ls.bestFPS
 			}
-		} else if !slices.Contains(ls.watched[:], false) {
-			ls.done = true
-			next = ls.bestFPS
+			ls.done = next == ls.bestFPS
 		}
 		if ls.done {
 			limit := fmt.Sprintf(`jab steer stream=%d limit fps=%g symbols/s=%.2f KiB/s=%.2f`,

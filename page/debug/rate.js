@@ -5,8 +5,7 @@ let defaultRateTimer;
 function watchDefaultRate(link) {
     clearInterval(defaultRateTimer);
     if (!jabFPS) return;
-    defaultRate = defaultJABRate;
-    jabFPS.placeholder = 'default (' + defaultRate + ')';
+    steeredRate = 0;
     if (!senderOptions() || link.dataset.transportId !== 'jab' || senderRate(jabFPS)) return;
     const target = new URL('/diag/rate', location.href);
     target.searchParams.set('path', new URL(link.href, location.href).pathname);
@@ -17,15 +16,15 @@ function watchDefaultRate(link) {
             if (!response.ok) return;
             const {fps} = await response.json();
             if (timer !== defaultRateTimer || activeBarcodeLink !== link) return;
-            defaultRate = Number(fps.toFixed(1));
-            jabFPS.placeholder = 'default (' + defaultRate + ')';
+            steeredRate = Number(fps.toFixed(1));
+            nameDefaultRate();
         } catch {
             // The server is gone, and the stream with it. One started
             // again has a new certificate, which the browser refuses.
             clearInterval(timer);
             if (timer === defaultRateTimer) {
-                defaultRate = defaultJABRate;
-                jabFPS.placeholder = 'default (' + defaultRate + ')';
+                steeredRate = 0;
+                nameDefaultRate();
             }
         }
     };
