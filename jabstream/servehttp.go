@@ -6,9 +6,7 @@
 package jabstream
 
 import (
-	"context"
 	"errors"
-	"image"
 	"math"
 	"net/http"
 	"runtime"
@@ -63,35 +61,26 @@ func (s *Sender) FPS() float64 {
 }
 
 // ServeHTTP streams frames until the client disconnects. Frames are
-// encoded ahead on several goroutines, see encodeAhead, and sent in
+// encoded ahead on several goroutines, see Stream.Codes, and sent in
 // loop order at the current rate; when encoding cannot keep up, each
 // frame goes out as soon as it is ready. A still code is all there is to
 // send, and the request stays open while the client shows it.
 func (s *Sender) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	ctx, cancel := context.WithCancel(r.Context())
-	defer cancel()
+	ctx := r.Context()
 	out := modulestream.NewWriter(w, s.Stream.still)
 	wait := time.NewTimer(0)
 	defer wait.Stop()
 	var next time.Time
-	for pending := range s.Stream.encodeAhead(ctx, s.First, encoders()) {
-		var frame encodedFrame
-		select {
-		case frame = <-pending:
-		case <-ctx.Done():
+	for code, err := range s.Stream.Codes(ctx, s.First, encoders()) {
+		if err != nil {
 			return
 		}
-		// a select picks at random among ready cases, so a frame can be
-		// ready after the client is gone
-		if frame.err != nil || ctx.Err() != nil {
-			return
-		}
-		if err := out.Write(frame.code); err != nil {
+		if err := out.Write(code.Modules); err != nil {
 			return
 		}
 		now := time.Now()
 		if s.Sent != nil {
-			s.Sent(frame.part, frame.parts, now)
+			s.Sent(code.Part, code.Parts, now)
 		}
 		if s.Stream.still {
 			<-ctx.Done()
@@ -121,64 +110,4 @@ func (s *Sender) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // a quarter of the cores leaves the computer to its user, whatever the rate.
 func encoders() int {
 	return max(1, runtime.GOMAXPROCS(0)/4)
-}
-
-type encodedFrame struct {
-	part  uint64
-	parts []int
-	code  *image.Paletted
-	err   error
-}
-
-type encodeJob struct {
-	codeFrame
-	done chan<- encodedFrame
-}
-
-// encodeAhead encodes the frame loop from the part first, repeated
-// until ctx ends, on parallel goroutines. It yields one channel per
-// frame in loop order, each receiving that frame once it is encoded,
-// and keeps a frame for each goroutine ready for the reader.
-func (s *Stream) encodeAhead(ctx context.Context, first uint64, parallel int) <-chan chan encodedFrame {
-	order := make(chan chan encodedFrame, parallel)
-	jobs := make(chan encodeJob)
-	for range parallel {
-		go func() {
-			for job := range jobs {
-				frame := encodedFrame{part: job.part, parts: job.parts, err: ctx.Err()}
-				if frame.err == nil {
-					frame.code, frame.err = s.Modules(job.sealed)
-				}
-				job.done <- frame
-			}
-		}()
-	}
-	go func() {
-		defer close(order)
-		defer close(jobs)
-		if s.NumFrames() == 0 {
-			return
-		}
-		for {
-			for frame := range s.frames(first) {
-				done := make(chan encodedFrame, 1)
-				// queue the result slot first: it bounds the lookahead
-				// before the frame is handed to a goroutine
-				select {
-				case order <- done:
-				case <-ctx.Done():
-					return
-				}
-				select {
-				case jobs <- encodeJob{frame, done}:
-				case <-ctx.Done():
-					return
-				}
-			}
-			if s.still {
-				return
-			}
-		}
-	}()
-	return order
 }
