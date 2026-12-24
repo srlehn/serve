@@ -6,11 +6,13 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
 	"image/png"
 	"io"
+	"io/fs"
 	"log"
 	"math/rand/v2"
 	"mime/multipart"
@@ -537,6 +539,44 @@ func TestStoreFrameRejectsBadFrames(t *testing.T) {
 	}
 	if pngs, _ := filepath.Glob(prefix + `*.png`); len(pngs) != 0 {
 		t.Fatalf("rejected frames were stored: %v", pngs)
+	}
+}
+
+// A session that stores nothing leaves no directory behind that looks as if
+// it did.
+func TestDataDirectoriesComeWithTheData(t *testing.T) {
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { root.Close() })
+	run := filepath.Join(t.TempDir(), `run`)
+	frames, diag := filepath.Join(run, `frames`), filepath.Join(run, `diag`)
+	srv, err := newServer(root.FS(), root, log.New(io.Discard, ``, 0), false, 0, frames+`/`, diag+`/`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := srv.mux()
+	if _, err := os.Stat(run); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("before any data the directory gives %v, want it not to exist", err)
+	}
+	for _, tt := range []struct {
+		target, body, dir string
+	}{
+		{frameStorePath + `?w=1&h=1`, "\x00\x00\x00\x00", frames},
+		{decoderDiagPath, `{"outcome":"no_finders"}`, diag},
+	} {
+		if _, err := os.Stat(tt.dir); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s before its data: %v, want it not to exist", tt.dir, err)
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, tt.target, strings.NewReader(tt.body)))
+		if rec.Code != http.StatusNoContent {
+			t.Fatalf("%s: status %d, body %q", tt.target, rec.Code, rec.Body.String())
+		}
+		if entries, err := os.ReadDir(tt.dir); err != nil || len(entries) == 0 {
+			t.Errorf("%s after its data: %d files, %v", tt.dir, len(entries), err)
+		}
 	}
 }
 

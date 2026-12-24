@@ -23,7 +23,8 @@ the server. Both enable high-color JAB encoding and decoding, as do
 `SERVE_RUN_DIR` to the directory that takes the runs, in the environment or in
 a `.env` file in the checkout, which git ignores. A relative path counts from
 the checkout. Each run gets a new directory there, named by its start time, with
-`log/`, `diag/` and `frames/`. The target expects a TLS key and certificate at
+the session log in `log/`. `diag/` and `frames/` appear with the first record or
+frame. The target expects a TLS key and certificate at
 `~/.config/serve/tls/key.pem` and `~/.config/serve/tls/cert.pem`.
 
 Pass server flags after `webui`, for example

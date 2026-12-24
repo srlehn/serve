@@ -203,16 +203,10 @@ func newServer(files fs.FS, uploadRoot *os.Root, logger *log.Logger, browserLogg
 		s.archiveRoot = uploadRoot
 	}
 	if frameStorePrefix != `` {
-		s.frameStore, err = newFrameStore(frameStorePrefix)
-		if err != nil {
-			return nil, err
-		}
+		s.frameStore = newFrameStore(frameStorePrefix)
 	}
 	if decoderDiagPrefix != `` {
-		s.diag, err = newDecoderDiag(decoderDiagPrefix, logger)
-		if err != nil {
-			return nil, err
-		}
+		s.diag = newDecoderDiag(decoderDiagPrefix, logger)
 	}
 	s.browser, err = filebrowser.NewHandler(
 		files,
@@ -1558,13 +1552,8 @@ type frameStore struct {
 	n      int
 }
 
-func newFrameStore(prefix string) (*frameStore, error) {
-	if dir := filepath.Dir(prefix); dir != `.` {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return nil, fmt.Errorf(`frame store: %w`, err)
-		}
-	}
-	return &frameStore{prefix: prefix, start: time.Now().Format(`20060102-150405`)}, nil
+func newFrameStore(prefix string) *frameStore {
+	return &frameStore{prefix: prefix, start: time.Now().Format(`20060102-150405`)}
 }
 
 // frameMeta is the metadata stored with each frame: the page reports
@@ -1603,6 +1592,10 @@ func (st *frameStore) store(img *image.NRGBA, meta frameMeta) (string, error) {
 	}
 	st.mu.Lock()
 	defer st.mu.Unlock()
+	// only now, so that a session without frames leaves no empty directory
+	if err := os.MkdirAll(filepath.Dir(st.prefix+`frames.jsonl`), 0o755); err != nil {
+		return ``, err
+	}
 	st.n++
 	name := fmt.Sprintf(`%s%s-%04d.png`, st.prefix, st.start, st.n)
 	if err := os.WriteFile(name, buf.Bytes(), 0o644); err != nil {

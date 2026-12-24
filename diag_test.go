@@ -215,10 +215,7 @@ func TestDecoderRecordsIntake(t *testing.T) {
 // steerStep and settles on the last rate below 8.
 func TestSteeringSettlesOnTheBestRate(t *testing.T) {
 	var logged bytes.Buffer
-	d, err := newDecoderDiag(t.TempDir()+`/`, log.New(&logged, ``, 0))
-	if err != nil {
-		t.Fatal(err)
-	}
+	d := newDecoderDiag(t.TempDir()+`/`, log.New(&logged, ``, 0))
 	st, err := jabstream.Encode(`f.bin`, []byte(`payload`), &jabstream.Options{Fountain: true, Redundancy: everyCode})
 	if err != nil {
 		t.Fatal(err)
@@ -283,10 +280,7 @@ func TestSteeringIgnoresAReceiverThatLooksAway(t *testing.T) {
 		},
 	} {
 		var logged bytes.Buffer
-		d, err := newDecoderDiag(t.TempDir()+`/`, log.New(&logged, ``, 0))
-		if err != nil {
-			t.Fatal(err)
-		}
+		d := newDecoderDiag(t.TempDir()+`/`, log.New(&logged, ``, 0))
 		st, err := jabstream.Encode(`f.bin`, []byte(`payload`), &jabstream.Options{Fountain: true, Redundancy: everyCode})
 		if err != nil {
 			t.Fatal(err)
@@ -369,10 +363,7 @@ func TestDiagnosticsCountDockedSymbols(t *testing.T) {
 		}, per},
 	} {
 		var logged bytes.Buffer
-		d, err := newDecoderDiag(t.TempDir()+`/`, log.New(&logged, ``, 0))
-		if err != nil {
-			t.Fatal(err)
-		}
+		d := newDecoderDiag(t.TempDir()+`/`, log.New(&logged, ``, 0))
 		now := time.UnixMilli(1_800_000_000_000)
 		ls := d.open(1, `/jab/f.bin`, st, &jabstream.Sender{Stream: st}, false, now)
 		end := now.Add(steerSettle + steerWindow + steerLag)

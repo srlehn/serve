@@ -89,19 +89,14 @@ type decoderDiag struct {
 	lastRead *liveStream
 }
 
-func newDecoderDiag(prefix string, logger *log.Logger) (*decoderDiag, error) {
-	if dir := filepath.Dir(prefix); dir != `.` {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return nil, fmt.Errorf(`decoder diagnostics: %w`, err)
-		}
-	}
+func newDecoderDiag(prefix string, logger *log.Logger) *decoderDiag {
 	start := time.Now().Format(`20060102-150405`)
 	return &decoderDiag{
 		displayPath: prefix + start + `-display.jsonl`,
 		decoderPath: prefix + start + `-decoder.jsonl`,
 		logger:      logger,
 		streams:     make(map[uint32][]*liveStream),
-	}, nil
+	}
 }
 
 // decoderRecord holds the keys serve reads from a decoder record; a
@@ -475,6 +470,10 @@ func (d *decoderDiag) display(line []byte) {
 func (d *decoderDiag) appendFile(path string, data []byte) error {
 	d.fileMu.Lock()
 	defer d.fileMu.Unlock()
+	// only now, so that a session without records leaves no empty directory
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		return err
