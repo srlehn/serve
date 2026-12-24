@@ -298,3 +298,11 @@ func partBlock(n uint64, z int) (block uint64, e uint32) {
 	state := r
 	return (n%zz + splitMix64(&state)%zz) % zz, uint32(r)
 }
+
+// streamPart is the inverse of partBlock: the stream part that is part e
+// of a block among z.
+func streamPart(block uint64, e uint32, z int) uint64 {
+	zz, r := uint64(z), uint64(e)
+	state := r
+	return r*zz + (block+zz-splitMix64(&state)%zz)%zz
+}

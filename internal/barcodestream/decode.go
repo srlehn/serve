@@ -21,7 +21,8 @@ const (
 
 	// codedPartCost is what a held coded part costs: its bytes and its
 	// index in its block.
-	codedPartCost = PartLen + 4
+	codedPartCost = PartLen + partIndexCost
+	partIndexCost = 4
 )
 
 // collectCost returns what the collector reserves for a stream of k
@@ -117,7 +118,7 @@ type frameSpan struct{ part, parts uint32 }
 type collectBlock struct {
 	z     uint64 // the block's index
 	k     int
-	index []uint32 // in-block index of each part held
+	index []uint32 // in-block index of each part held, or that solved it
 	parts []byte
 	out   []byte // the block's message parts once solved
 	next  int    // parts held at which to try solving next
@@ -228,7 +229,7 @@ func (c *Collector) open(h header) (*partial, error) {
 // enough independent parts it waits for a few more before the next try,
 // so that the tries stay a small multiple of one decode.
 func (c *Collector) solve(p *partial, b *collectBlock) {
-	p.used -= int64(b.dropRepeats()) * codedPartCost
+	p.dropRepeats(b)
 	if len(b.index) < b.k {
 		b.next = b.k
 		return
@@ -242,17 +243,22 @@ func (c *Collector) solve(p *partial, b *collectBlock) {
 		b.next = len(b.index) + b.k/1024 + 1
 		return
 	}
-	p.used += int64(len(out)) - int64(len(b.index))*codedPartCost
-	b.out, b.index, b.parts = out, nil, nil
+	p.used += int64(len(out)) - int64(len(b.parts))
+	b.out, b.parts = out, nil
 	if p.solved++; p.solved == len(p.blocks) {
+		// only Frames of an unfinished stream needs the indices
+		for _, b := range p.blocks {
+			p.used -= int64(len(b.index)) * partIndexCost
+			b.index = nil
+		}
 		c.collectedBytes -= p.bytes - p.used
 		p.bytes = p.used
 	}
 }
 
 // dropRepeats sorts the parts b holds by index and drops those held
-// twice, returning how many it dropped.
-func (b *collectBlock) dropRepeats() int {
+// twice.
+func (p *partial) dropRepeats(b *collectBlock) {
 	order := make([]int, len(b.index))
 	for i := range order {
 		order[i] = i
@@ -267,9 +273,8 @@ func (b *collectBlock) dropRepeats() int {
 		index = append(index, b.index[i])
 		parts = append(parts, b.parts[i*PartLen:(i+1)*PartLen]...)
 	}
-	dropped := len(b.index) - len(index)
+	p.used -= int64(len(b.index)-len(index)) * codedPartCost
 	b.index, b.parts = index, parts
-	return dropped
 }
 
 func (c *Collector) reserve(p *partial, n int64) error {

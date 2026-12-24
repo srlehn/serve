@@ -50,6 +50,19 @@ func (c *Collector) AddBytes(sealed []byte) (Progress, error) {
 	return progress, nil
 }
 
+// Frames returns what is held of an unfinished stream as sealed frames,
+// for AddBytes of a collector made later, so that a receiver can store
+// them and go on after a restart. Each has to be passed on its own, and
+// one that was damaged in storage is an error there and costs only its
+// own parts. It returns nil for a stream that is not held or is complete.
+func (c *Collector) Frames(fileID uint32) [][]byte {
+	frames := c.core.Frames(fileID)
+	for i, frame := range frames {
+		frames[i] = Seal(frame)
+	}
+	return frames
+}
+
 // Missing lists the part indices still needed for a sequential stream.
 // A fountain stream needs no particular part, so it returns nil.
 func (c *Collector) Missing(fileID uint32) []int {

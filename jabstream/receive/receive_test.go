@@ -360,3 +360,45 @@ func TestCallerLimits(t *testing.T) {
 		}
 	}
 }
+
+// Stored frames are sealed: one that was damaged is refused without a
+// trace, and the others and the rest of the stream still give the file.
+func TestStoredFramesSurviveDamage(t *testing.T) {
+	data := noise(200 << 10)
+	id, sealed := sealedStream(t, `f.bin`, data, barcodestream.WithFountain(3))
+	c := NewCollector(Limits{})
+	half := len(sealed) / 6 // of the four loops' worth of frames
+	for _, frame := range sealed[:half] {
+		if _, err := c.AddBytes(frame); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stored := c.Frames(id)
+	if len(stored) < 3 {
+		t.Fatalf("%d frames, too few to damage one", len(stored))
+	}
+	stored[1][len(stored[1])/2] ^= 1
+	stored[2] = stored[2][:len(stored[2])-3]
+	restored := NewCollector(Limits{})
+	refused := 0
+	for _, frame := range stored {
+		if _, err := restored.AddBytes(frame); err != nil {
+			refused++
+		}
+	}
+	if refused != 2 {
+		t.Fatalf("%d frames refused, want the 2 damaged ones", refused)
+	}
+	for _, frame := range sealed[half:] {
+		progress, err := restored.AddBytes(frame)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if progress.Done {
+			break
+		}
+	}
+	if name, got, err := restored.FileByID(id); err != nil || name != `f.bin` || !bytes.Equal(got, data) {
+		t.Fatalf("name %q, %d bytes, %v", name, len(got), err)
+	}
+}
