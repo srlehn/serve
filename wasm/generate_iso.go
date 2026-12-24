@@ -2,4 +2,4 @@
 
 package main
 
-func jabWasmFlags() []string { return nil }
+const jabTags = ``

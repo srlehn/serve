@@ -17,9 +17,8 @@ package main
 import (
 	"fmt"
 	"os"
-	"os/exec"
-	"path/filepath"
-	"strings"
+
+	"github.com/srlehn/serve/internal/gowasm"
 )
 
 func main() {
@@ -34,80 +33,36 @@ func run() error {
 	if len(os.Args) > 1 {
 		mode = os.Args[1]
 	}
-	goBin := goTool()
-	var modules []string
 	switch mode {
-	case `all`:
-		if err := buildWasm(goBin, `wasm/qrstream.wasm`, `./wasm/qrshim`); err != nil {
-			return err
-		}
-		if err := buildWasm(goBin, `wasm/jabstream.wasm`, `./wasm/jabshim`, jabWasmFlags()...); err != nil {
-			return err
-		}
-		modules = []string{`wasm/qrstream.wasm`, `wasm/jabstream.wasm`}
-	case `qr`:
-		if err := buildWasm(goBin, `wasm/qrstream.wasm`, `./wasm/qrshim`); err != nil {
-			return err
-		}
-		modules = []string{`wasm/qrstream.wasm`}
-	case `jab`:
-		if err := buildWasm(goBin, `wasm/jabstream.wasm`, `./wasm/jabshim`,
-			jabWasmFlags()...); err != nil {
-			return err
-		}
-		modules = []string{`wasm/jabstream.wasm`}
-	case `loader`:
+	case `all`, `qr`, `jab`, `loader`:
 	default:
 		return fmt.Errorf(`unknown wasm generation target %q`, mode)
 	}
-	root, err := output(goBin, `env`, `GOROOT`)
-	if err != nil {
-		return err
-	}
-	js := filepath.Join(root, `lib`, `wasm`, `wasm_exec.js`)
-	if _, err := os.Stat(js); err != nil {
-		js = filepath.Join(root, `misc`, `wasm`, `wasm_exec.js`)
-	}
-	return done(goBin, js, modules...)
-}
-
-// goTool picks the Go toolchain the same way the Makefile does: an
-// explicit $GO wins, then plain go.
-func goTool() string {
-	if g := os.Getenv(`GO`); g != `` {
-		return g
-	}
-	return `go`
-}
-
-func buildWasm(goBin, out, pkg string, extraFlags ...string) error {
-	args := append([]string{`build`, `-trimpath`, `-ldflags=-s -w`}, extraFlags...)
-	args = append(args, `-o`, out, pkg)
-	c := exec.Command(goBin, args...)
-	c.Env = append(os.Environ(), `GOOS=js`, `GOARCH=wasm`)
-	c.Stdout, c.Stderr = os.Stdout, os.Stderr
-	return c.Run()
-}
-
-func output(name string, args ...string) (string, error) {
-	out, err := exec.Command(name, args...).Output()
-	return strings.TrimSpace(string(out)), err
-}
-
-func done(toolchain, loaderJS string, modules ...string) error {
-	src, err := os.ReadFile(loaderJS)
-	if err != nil {
-		return err
-	}
-	if err := os.WriteFile(`wasm/wasm_exec.js`, src, 0o644); err != nil {
-		return err
-	}
-	for _, module := range modules {
-		fi, err := os.Stat(module)
-		if err != nil {
+	if mode == `all` || mode == `qr` {
+		if err := build(`wasm/qrstream.wasm`, `./wasm/qrshim`, ``); err != nil {
 			return err
 		}
-		fmt.Printf("built %s with %s: %d bytes\n", module, toolchain, fi.Size())
 	}
+	if mode == `all` || mode == `jab` {
+		if err := build(`wasm/jabstream.wasm`, `./wasm/jabshim`, jabTags); err != nil {
+			return err
+		}
+	}
+	loader, err := gowasm.Loader()
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(`wasm/wasm_exec.js`, loader, 0o644)
+}
+
+func build(out, pkg, tags string) error {
+	if err := gowasm.Build(out, pkg, tags); err != nil {
+		return err
+	}
+	fi, err := os.Stat(out)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("built %s with %s: %d bytes\n", out, gowasm.Go(), fi.Size())
 	return nil
 }

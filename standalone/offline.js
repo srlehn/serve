@@ -29,7 +29,11 @@ let sender, senderTimer, sendGeneration = 0;
 function updateSendButtons() {
     for (const button of sendButtons) button.disabled = !localFile.files.length;
 }
-localFile.addEventListener('change', updateSendButtons);
+localFile.addEventListener('change', () => {
+    updateSendButtons();
+    // with one way to send a file there is nothing left to choose
+    if (sendButtons.length === 1 && localFile.files.length) sendButtons[0].click();
+});
 updateSendButtons();
 
 function stopSending() {
@@ -58,6 +62,7 @@ async function startOfflineSender(file, button) {
     if (!qrDialog.open) {
         button.focus();
         qrDialog.showModal();
+        keepScreenOn();
     }
     qrPrepareTimer = setTimeout(() => {
         if (!qrFrameShown()) {
@@ -79,26 +84,29 @@ async function startOfflineSender(file, button) {
         const worker = sender = offlineWorker('send');
         worker.onerror = e => fail(e.message || 'sender worker failed');
         worker.onmessageerror = () => fail('sender returned an unreadable frame');
-        // The server's nominal rates, 2 fps for QR and its default for JAB
-        // unless developer mode sets one, as display time per generated
-        // frame; the worker's encoding comes on top. No reception assumed.
-        const frameAfterDisplay = () => {
-            const rate = backend === 'qr' ? developerMode && senderRate(qrFPS) || defaultQRRate
-                : developerMode && senderRate(jabFPS) || defaultJABRate();
-            senderTimer = setTimeout(() => {
-                if (generation === sendGeneration) worker.postMessage({type: 'frame'});
-            }, 1000 / rate);
+        // The rates of the served page, as time on screen. No reception assumed.
+        const displayTime = () => 1000 / (backend === 'qr' ? developerMode && senderRate(qrFPS) || defaultQRRate
+            : developerMode && senderRate(jabFPS) || defaultJABRate());
+        const after = (ms, then) => {
+            senderTimer = setTimeout(() => { if (generation === sendGeneration) then(); }, ms);
         };
+        // The worker makes each code while the one before it is on screen, so
+        // that its work does not slow the stream down. due is when the time of
+        // the code on screen is over.
+        let due = 0;
         worker.onmessage = e => {
             if (generation !== sendGeneration) return;
             if (e.data.error) { fail(e.data.error); return; }
             if (e.data.ready) { worker.postMessage({type: 'frame'}); return; }
             // A still code stays until a setting changes it.
-            if (e.data.frame === null) { frameAfterDisplay(); return; }
+            if (e.data.frame === null) { after(displayTime(), () => worker.postMessage({type: 'frame'})); return; }
             if (!e.data.frame) { fail('sender returned no frame'); return; }
             const {width, height, still, code} = e.data.frame;
-            drawCode(width, height, still, code);
-            frameAfterDisplay();
+            after(due - performance.now(), () => {
+                drawCode(width, height, still, code);
+                due = Math.max(due + displayTime(), performance.now());
+                worker.postMessage({type: 'frame'});
+            });
         };
         const settings = backend === 'jab' ? jabSettings() : {ecc: developerMode && qrECC.value || 'Q'};
         settings.noEarlyName = developerMode && !(backend === 'jab' ? jabName : qrName).checked;

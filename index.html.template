@@ -30,7 +30,7 @@
         <header class="toolbar">
             <input id="localFile" type="file" aria-label="Choose a local file">
             <div class="toolbar-actions">
-                <button class="offline-send" type="button" data-transport-id="qr" disabled title="Send via QR codes" aria-label="Send via QR codes"><svg viewBox="0 0 16 16" aria-hidden="true"><use href="#action-icon-qr"/></svg></button>
+                {{if not .OnlyJABSender}}<button class="offline-send" type="button" data-transport-id="qr" disabled title="Send via QR codes" aria-label="Send via QR codes"><svg viewBox="0 0 16 16" aria-hidden="true"><use href="#action-icon-qr"/></svg></button>{{end}}
                 <button class="offline-send" type="button" data-transport-id="jab" disabled title="Send via JAB Code" aria-label="Send via JAB Code"><svg viewBox="0 0 16 16" aria-hidden="true"><use href="#action-icon-jab"/></svg></button>
             {{else}}<main class="browser" style="--action-count: {{len .DirActions}};">
         <header class="toolbar">
@@ -39,10 +39,10 @@
             </nav>{{end}}
             <div class="toolbar-actions">
                 {{if .UploadURL}}<button type="button" data-open="uploadDialog" aria-label="Upload files" title="Upload files"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><use href="#action-icon-upload"/></svg><span>Upload</span></button>{{end}}{{end}}
-                <button class="camera-open" type="button" data-https-url="{{.HTTPSURL}}"
+                {{if .Scanners}}<button class="camera-open" type="button" data-https-url="{{.HTTPSURL}}"
                     data-scanner-id="{{.Scanner.ID}}" data-worker-url="{{.Scanner.WorkerURL}}"
                     data-idle-prompt="{{.Scanner.IdlePrompt}}" data-transfer-label="{{.Scanner.TransferLabel}}"
-                    title="Receive a file by camera" aria-label="Receive a file by camera"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><use href="#action-icon-camera"/></svg><span>Receive</span></button>
+                    title="Receive a file by camera" aria-label="Receive a file by camera"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><use href="#action-icon-camera"/></svg><span>Receive</span></button>{{end}}
                 {{if not .Offline}}{{if .ShowQR}}<button type="button" data-open="connectDialog" aria-label="Open on another device" title="Open on another device"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><use href="#action-icon-connect"/></svg><span class="connect-label">Connect</span></button>{{end}}{{end}}
                 <button type="button" data-open="settingsDialog" aria-label="Settings" title="Settings"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><use href="#action-icon-settings"/></svg></button>
             </div>
@@ -130,7 +130,7 @@
         </div>
     </dialog>
     <dialog id="optionPicker" class="option-picker"></dialog>
-    <dialog class="camera-dialog" aria-labelledby="camera-title">
+    {{if .Scanners}}<dialog class="camera-dialog" aria-labelledby="camera-title">
         <div class="camera-shell">
             <header class="camera-header">
                 <strong id="camera-title">{{.Scanner.DialogTitle}}</strong>
@@ -170,7 +170,7 @@
                 <button class="restart" type="button" hidden>restart decoder</button>
             </div>
         </div>
-    </dialog>
+    </dialog>{{end}}
     <script>
     {{template "dialogs.js"}}
     {{if not .Offline}}
@@ -205,7 +205,7 @@
     function watchDefaultRate() {}
     {{end}}
     {{end}}
-    {{template "scanner.js"}}
+    {{if .Scanners}}{{template "scanner.js"}}{{end}}
     {{if not .Offline}}
     {{template "scanner-served.js"}}
     {{block "debug-frames" .Debug}}

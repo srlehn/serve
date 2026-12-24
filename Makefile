@@ -67,9 +67,8 @@ test: wasm
 	$(GO) vet -tags=$(JAB_TAGS),serve_debug .
 	$(GO) test -tags=$(JAB_TAGS),serve_debug .
 
-static-html: wasm
-	GOOS=js GOARCH=wasm CGO_ENABLED=0 $(GO) build $(GOFLAGS_RELEASE) -tags=$(JAB_TAGS) -o wasm/send.wasm ./wasm/sendshim
-	$(GO) run -tags=$(JAB_TAGS) ./internal/standalone
+static-html:
+	$(GO) run -tags=$(JAB_TAGS) ./standalone
 
 clean:
 	rm -f -- serve serve-debug serve.upx serve.[0-9][0-9][0-9] $(WASM) wasm/send.wasm serve.html
