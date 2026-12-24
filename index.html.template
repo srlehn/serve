@@ -229,7 +229,7 @@
                 <div title="JAB Code does not require a quiet zone. This setting adds a white margin."><label for="jabQuiet">Quiet zone</label>
                     <input id="jabQuiet" type="checkbox" checked></div>
                 <div><label for="jabFPS">Symbols/s</label>
-                    <input id="jabFPS" type="number" min="1" max="60" step="1" placeholder="{{if .DecoderDiag}}auto{{else}}default{{end}} (5)" inputmode="decimal"></div>
+                    <input id="jabFPS" type="number" min="1" max="60" step="1" placeholder="default (5)" inputmode="decimal"></div>
             </div>{{end}}
         </div>
     </dialog>
@@ -719,7 +719,7 @@
     }
     const defaultQRRate = 2;
     const defaultJABRate = 5;
-    let autoRate = defaultJABRate;
+    let defaultRate = defaultJABRate;
     function steppedRate(field, current) {
         steppedField(field, current, direction => {
             const rate = senderRate(field) || current();
@@ -730,7 +730,7 @@
         });
     }
     steppedRate(qrFPS, () => defaultQRRate);
-    if (jabFPS) steppedRate(jabFPS, () => autoRate);
+    if (jabFPS) steppedRate(jabFPS, () => defaultRate);
     // A browser keeps the wheel to itself in the list of a dropdown, so a
     // mouse opens this one instead. As a separate top-layer modal it owns
     // the entire gesture that dismisses it. Touch and the keyboard open the
@@ -1108,14 +1108,14 @@
     }
     {{if .DecoderDiag}}
     // serve steers a stream that sets no rate while it runs, and each
-    // new stream starts again at the default, so "auto" alone says
+    // new stream starts again at the same rate, so "default" alone says
     // nothing; the rate on screen is asked for while the stream shows.
-    let autoRateTimer;
-    function watchAutoRate(link) {
-        clearInterval(autoRateTimer);
+    let defaultRateTimer;
+    function watchDefaultRate(link) {
+        clearInterval(defaultRateTimer);
         if (!jabFPS) return;
-        autoRate = defaultJABRate;
-        jabFPS.placeholder = 'auto (' + autoRate + ')';
+        defaultRate = defaultJABRate;
+        jabFPS.placeholder = 'default (' + defaultRate + ')';
         if (!senderOptions() || link.dataset.transportId !== 'jab' || senderRate(jabFPS)) return;
         const target = new URL('/diag/rate', location.href);
         target.searchParams.set('path', new URL(link.href, location.href).pathname);
@@ -1125,20 +1125,20 @@
                 const response = await fetch(target, {cache: 'no-store'});
                 if (!response.ok) return;
                 const {fps} = await response.json();
-                if (timer !== autoRateTimer || activeBarcodeLink !== link) return;
-                autoRate = Number(fps.toFixed(1));
-                jabFPS.placeholder = 'auto (' + autoRate + ')';
+                if (timer !== defaultRateTimer || activeBarcodeLink !== link) return;
+                defaultRate = Number(fps.toFixed(1));
+                jabFPS.placeholder = 'default (' + defaultRate + ')';
             } catch {
                 // The server is gone, and the stream with it. One started
                 // again has a new certificate, which the browser refuses.
                 clearInterval(timer);
-                if (timer === autoRateTimer) {
-                    autoRate = defaultJABRate;
-                    jabFPS.placeholder = 'auto (' + autoRate + ')';
+                if (timer === defaultRateTimer) {
+                    defaultRate = defaultJABRate;
+                    jabFPS.placeholder = 'default (' + defaultRate + ')';
                 }
             }
         };
-        const timer = autoRateTimer = setInterval(update, 1000);
+        const timer = defaultRateTimer = setInterval(update, 1000);
         update();
     }
     {{end}}
@@ -1148,7 +1148,7 @@
     async function startStream(link) {
         streamRequest?.abort();
         const {signal} = streamRequest = new AbortController();
-        {{if .DecoderDiag}}watchAutoRate(link);{{end}}
+        {{if .DecoderDiag}}watchDefaultRate(link);{{end}}
         try {
             const response = await fetch(barcodeURL(link), {cache: 'no-store', signal});
             if (!response.ok) throw new Error(response.statusText);
