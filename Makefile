@@ -30,7 +30,7 @@ GOFLAGS_RELEASE := -trimpath -ldflags='-s -w'
 JAB_TAGS := jabcode_non_iso_encode,jabcode_high_color
 WASM     := wasm/qrstream.wasm wasm/jabstream.wasm wasm/wasm_exec.js
 
-.PHONY: all wasm build build-compressed run test static-html clean
+.PHONY: all wasm build build-compressed run serve test static-html clean
 
 all: build-compressed
 
@@ -46,6 +46,16 @@ build-compressed: build
 
 run: wasm
 	$(GO) run -tags=$(JAB_TAGS) . webui
+
+# A session with all diagnostics on, by the binary as it was last built.
+# Each run gets a directory of its own under $SERVE_RUN_DIR, which .env may
+# set. The run's mkdir goes without -p so that it fails on a directory that
+# exists, and no run writes into the files of another.
+serve:
+	@[ -n "$$SERVE_RUN_DIR" ] || [ ! -f .env ] || . ./.env; \
+	mkdir -p "$${SERVE_RUN_DIR:?must name the directory that takes the runs}" && \
+	time=$$(date +%Y.%m.%d_%T) && run="$$SERVE_RUN_DIR/$$time" && mkdir "$$run" && mkdir "$$run/log" && \
+	./serve webui -browser-log -tls-key ~/.config/serve/tls/key.pem -tls-cert ~/.config/serve/tls/cert.pem -decoder-diag "$$run/diag/" -store-frames "$$run/frames/" 2>&1 | tee "$$run/log/serve_session_$$time.log"
 
 test: wasm
 	$(GO) vet -tags=$(JAB_TAGS) ./...
