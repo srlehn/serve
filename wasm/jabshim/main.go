@@ -3,9 +3,11 @@
 // The browser-side jabstream receiver, the JAB Code peer of the
 // qrstream shim. Exposes
 //
-//	jabstreamScanFrame(imageData) -> {fileID, have, total, done, sameAsLast, name?, data?} | {error, recoverable} | {miss, reason}
+//	jabstreamScanFrame(imageData, done), done taking {fileID, have, total, done, sameAsLast, name?, data?} | {error, recoverable} | {miss, reason}
 //
-// on the JS global with the same result protocol as the QR shim.
+// on the JS global with the same result protocol as the QR shim. A
+// callback takes the result because the decoder may wait for WebGPU,
+// whose promises resolve only once the call from JS has returned.
 // Camera frames flow through one persistent jabcode Stream decoder
 // (frames of a live camera are one coherent sequence), the per-frame
 // CRC-32C envelope is verified before any header field is read, and
@@ -25,6 +27,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"sync"
 	"syscall/js"
 
 	"github.com/srlehn/jabcode"
@@ -71,11 +74,7 @@ func main() {
 		return result
 	}
 
-	js.Global().Set(`jabstreamScanFrame`, js.FuncOf(func(this js.Value, args []js.Value) any {
-		if len(args) < 1 {
-			return miss(`no image argument`)
-		}
-		imageData := args[0]
+	scan := func(imageData js.Value) js.Value {
 		w := imageData.Get(`width`).Int()
 		h := imageData.Get(`height`).Int()
 		if w <= 0 || h <= 0 || w > maxFramePixels/h {
@@ -151,6 +150,18 @@ func main() {
 			setFile(result, name, data)
 		}
 		return result
+	}
+
+	// one frame at a time, since they share the decoder and its buffers
+	var scanning sync.Mutex
+	js.Global().Set(`jabstreamScanFrame`, js.FuncOf(func(_ js.Value, args []js.Value) any {
+		imageData, done := args[0], args[1]
+		go func() {
+			scanning.Lock()
+			defer scanning.Unlock()
+			done.Invoke(scan(imageData))
+		}()
+		return nil
 	}))
 	select {} // keep the Go runtime alive for callbacks
 }

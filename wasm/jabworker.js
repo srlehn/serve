@@ -98,7 +98,8 @@ onmessage = async e => {
     let result;
     const started = performance.now();
     try {
-        result = jabstreamScanFrame({ width, height, data: new Uint8Array(buffer) });
+        const frame = { width, height, data: new Uint8Array(buffer) };
+        result = await new Promise(resolve => jabstreamScanFrame(frame, resolve));
     } catch (err) {
         fail('JAB decode failed: ' + String(err));
         return;
