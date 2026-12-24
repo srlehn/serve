@@ -295,6 +295,8 @@ html:not(.receive-start) .camera-dialog:has(.scanner-choice:not([hidden])) .came
 .zoom-controls { display: flex; align-items: center; gap: 4px; margin-left: auto; white-space: nowrap; }
 .zoom-controls button { padding: 0 8px; min-width: 32px; }
 .scanner-choice, .received-summary { grid-row: 2; align-self: center; justify-self: center; padding: 12px; max-width: 100%; text-align: center; overflow-wrap: anywhere; }
+.received-summary textarea { display: block; box-sizing: border-box; width: min(80vw, 60ch); max-width: 100%; margin: 8px 0; font: inherit; }
+.received-summary textarea[hidden] { display: none; }
 .scanner-choice-grid { display: flex; justify-content: center; gap: 8px; flex-wrap: wrap; }
 .scanner-choice-button { display: flex; flex-direction: column; align-items: center; gap: 6px; width: min(40vw, 128px); padding: 10px; }
 .scanner-choice-icon { display: block; width: 56px; padding: 4px; background: #fff; color: #000; }

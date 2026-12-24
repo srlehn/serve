@@ -267,20 +267,12 @@ func (s *Stream) orStill() (*Stream, error) {
 	if !s.opt.Still {
 		return s, nil
 	}
-	whole := s.opt.Plan.Area
-	if whole == (image.Point{}) {
-		whole = image.Pt(side(s.opt.Plan.Version), side(s.opt.Plan.Version))
-	}
-	long := max(whole.X, whole.Y)
-	scaled := func(length int) (*Stream, error) {
+	single := func(p Plan) (*Stream, error) {
 		options := s.opt
-		options.Plan.Version, options.Plan.Single = 0, true
-		options.Plan.Area = image.Pt(
-			max(whole.X*length/long, side(minVersion)),
-			max(whole.Y*length/long, side(minVersion)))
+		options.Plan = p
 		return newStream(options)
 	}
-	largest, err := scaled(long)
+	largest, err := single(s.opt.Plan.smallest(func(Plan) bool { return false }))
 	if err != nil {
 		return nil, err
 	}
@@ -288,18 +280,34 @@ func (s *Stream) orStill() (*Stream, error) {
 	if !ok {
 		return s, nil
 	}
-	smallest := side(minVersion)
-	length := smallest + sort.Search(long-smallest, func(i int) bool {
+	still, err := single(s.opt.Plan.smallest(func(p Plan) bool {
 		// a symbol too small for a frame is an error
-		still, err := scaled(smallest + i)
+		still, err := single(p)
 		return err == nil && still.per >= need
-	})
-	still, err := scaled(length)
+	}))
 	if err != nil {
 		return nil, err
 	}
 	still.core, still.still = s.core, true
 	return still, nil
+}
+
+// smallest returns the plan of the smallest single symbol for which fits
+// holds, in p's proportions and at most of its size, or of the largest
+// if it holds for none.
+func (p Plan) smallest(fits func(Plan) bool) Plan {
+	whole := p.Area
+	if whole == (image.Point{}) {
+		whole = image.Pt(side(p.Version), side(p.Version))
+	}
+	long, least := max(whole.X, whole.Y), side(minVersion)
+	scaled := func(length int) Plan {
+		single := p
+		single.Version, single.Single = 0, true
+		single.Area = image.Pt(max(whole.X*length/long, least), max(whole.Y*length/long, least))
+		return single
+	}
+	return scaled(least + sort.Search(long-least, func(i int) bool { return fits(scaled(least + i)) }))
 }
 
 // newStream resolves the options and their symbol plan; the caller

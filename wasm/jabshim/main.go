@@ -3,7 +3,7 @@
 // The browser-side jabstream receiver, the JAB Code peer of the
 // qrstream shim. Exposes
 //
-//	jabstreamScanFrame(imageData, done), done taking {fileID, have, total, done, sameAsLast, name?, data?} | {error, recoverable} | {miss, reason}
+//	jabstreamScanFrame(imageData, done), done taking {fileID, have, total, done, sameAsLast, name?, data?} | {text} | {error, recoverable} | {miss, reason}
 //
 // on the JS global with the same result protocol as the QR shim. A
 // callback takes the result because the decoder may wait for WebGPU,
@@ -14,6 +14,11 @@
 // collection state stays bounded: only the stream currently being
 // assembled is held, only the most recently completed stream is
 // remembered for sameAsLast suppression.
+//
+// The content of an ordinary JAB Code, one that is no frame of a stream,
+// is returned as text. Only a code that was read whole counts as one,
+// since parts of it would look complete, and none does while a stream is
+// being assembled, so that a code beside the sender does not end it.
 //
 // A frame that holds no decodable JAB symbol or fails the envelope
 // check is an unusable frame, not an error; the miss result names
@@ -102,10 +107,16 @@ func main() {
 			if len(content) == 0 {
 				return miss(fmt.Sprintf(`decode %dx%d: %v`, w, h, err))
 			}
+		} else if len(content) > 0 && !receive.Framed(content) {
+			if collecting {
+				return miss(`ordinary code during a transfer`)
+			}
+			result := js.Global().Get(`Object`).New()
+			result.Set(`text`, string(content))
+			return result
 		}
 		if _, err = receive.OpenFrame(content); err != nil {
-			// decoded symbol, but not an intact sealed qS frame:
-			// corrupt envelope or foreign JAB content
+			// decoded symbol, but not an intact sealed qS frame
 			return miss(fmt.Sprintf(`envelope (%d bytes): %v`, len(content), err))
 		}
 		id, ok := receive.FrameID(content)

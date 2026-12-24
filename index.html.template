@@ -266,7 +266,8 @@
                         aria-label="received {{.Scanner.TransferLabel}} stream frames"></progress>
                 </div>
             </div>
-            <div class="received-summary" hidden><strong>File received</strong><p id="receivedName"></p><small>Save before closing or reloading this page.</small></div>
+            <div class="received-summary" hidden><strong>File received</strong><p id="receivedName"></p>
+                <textarea id="receivedText" readonly hidden rows="8" dir="auto" aria-label="received text"></textarea><small>Save before closing or reloading this page.</small></div>
             <div class="camera-actions" hidden>
                 <button class="save" type="button" hidden>Save / share</button>
                 <button class="scan-another" type="button" hidden>Scan another</button>
@@ -1466,13 +1467,19 @@
         /* the just-completed stream is still in view - ignore it (the
            receiver compares only against the last stream id) */
         if (result.sameAsLast) return;
+        /* an ordinary code, not part of a stream */
+        if (result.text !== undefined) {
+            qlog('scanner read an ordinary code, characters=' + result.text.length);
+            setReceived({ text: result.text });
+            return;
+        }
         if (result.done) {
             qlog('scanner complete file=' + result.fileID + ' bytes=' + result.data.byteLength);
             frameProgress.hidden = false;
             frameProgress.max = Math.max(1, Number(result.total) || 1);
             frameProgress.value = frameProgress.max;
             camProgress.textContent = 'received ' + result.name;
-            setReceived(result.name, result.data);
+            setReceived({ name: result.name, data: result.data });
         } else {
             const total = Math.max(1, Number(result.total) || 1);
             const have = Math.min(total, Math.max(0, Number(result.have) || 0));
@@ -1483,19 +1490,21 @@
         }
     }
 
-    /* Keep a single completed file until the user deliberately starts another. */
+    /* Keep a single completed file, or the text of an ordinary code,
+       until the user deliberately starts another. */
     let received, saving = false, saveRequested = false;
     window.addEventListener('beforeunload', e => {
         if (received && !saveRequested) { e.preventDefault(); e.returnValue = true; }
     });
-    function setReceived(name, data) {
-        received = { name, data };
+    function setReceived(content) {
+        received = content;
         saveRequested = false;
         stopScanning();
         renderReceived();
     }
     async function saveReceived() {
         if (!received || saving) return;
+        if (received.text !== undefined) { copyReceived(); return; }
         saving = true;
         saveButton.disabled = true;
         anotherButton.disabled = true;
@@ -1523,23 +1532,45 @@
             anotherButton.disabled = false;
         }
     }
+    async function copyReceived() {
+        const field = document.querySelector('#receivedText');
+        const status = document.querySelector('#receivedName');
+        try {
+            await navigator.clipboard.writeText(received.text);
+            saveRequested = true;
+            status.textContent = 'copied';
+        } catch {
+            /* no clipboard without a secure page or the permission */
+            field.focus();
+            field.select();
+            status.textContent = 'could not copy; the text is selected';
+        }
+    }
     function renderReceived() {
         receivedSummary.hidden = !received;
         saveButton.hidden = !received;
         anotherButton.hidden = !received;
         if (received) {
-            document.querySelector('#receivedName').textContent = received.name + ' (' + received.data.byteLength + ' bytes)';
+            /* the text can come from any code in view: show it as it is
+               and offer no link to follow */
+            const isText = received.text !== undefined, field = document.querySelector('#receivedText');
+            field.hidden = !isText;
+            field.value = isText ? received.text : '';
+            document.querySelector('#receivedName').textContent = isText ? '' : received.name + ' (' + received.data.byteLength + ' bytes)';
+            receivedSummary.querySelector('strong').textContent = isText ? 'Text received' : 'File received';
+            receivedSummary.querySelector('small').hidden = isText;
+            saveButton.textContent = isText ? 'Copy' : 'Save / share';
             stage.hidden = true;
             zoomControls.hidden = true;
             if (scannerChoice) scannerChoice.hidden = true;
             if (scannerChange) scannerChange.hidden = true;
             restartButton.hidden = true;
-            cameraTitle.textContent = 'Received file';
+            cameraTitle.textContent = isText ? 'Received text' : 'Received file';
         }
         renderCameraActions();
     }
     anotherButton.addEventListener('click', () => {
-        if (saving || !confirm('Discard the received file from memory and scan another?')) return;
+        if (saving || !confirm('Discard what was received and scan another?')) return;
         received = null;
         saveRequested = false;
         renderReceived();

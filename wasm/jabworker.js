@@ -137,6 +137,10 @@ onmessage = async e => {
         postMessage({ sameAsLast: true });
         return;
     }
+    if (result.text !== undefined) {
+        postMessage({ text: result.text });
+        return;
+    }
     const out = {
         fileID: result.fileID, have: result.have, total: result.total, done: result.done,
     };

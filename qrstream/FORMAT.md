@@ -41,6 +41,13 @@ say how long it is: it ends at the first part after which its checksum
 stands. A receiver that reads a code in part joins the symbols it has,
 in the same order, and uses the frames that verify.
 
+A JAB Code symbol read whole whose content does not start with the magic
+below is no frame but an ordinary code, and a receiver shows its content
+as UTF-8 text. A sender may put a short typed text into one, so that any
+reader shows it, but not a text that starts with the magic. It uses 4 or
+8 colors, and no error correction level at which some symbol sizes cannot
+tell two of their bits apart: 1, 2 and 4.
+
 ## Frame
 
 ```text

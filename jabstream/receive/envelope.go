@@ -65,6 +65,13 @@ var (
 	ErrFrameChecksum = errors.New(`receive: frame checksum mismatch`)
 )
 
+// Framed reports whether the content of a code starts like a frame. Any
+// other content of a code that was read whole is that of an ordinary
+// JAB Code, which has nothing to do with a stream.
+func Framed(content []byte) bool {
+	return bytes.HasPrefix(content, magic)
+}
+
 // Seal appends CRC-32C(frame) to a raw qS frame as four big-endian
 // bytes; senders use it, and OpenFrame reverses it.
 func Seal(frame []byte) []byte {
