@@ -9,7 +9,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	_ "embed"
+	"embed"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -145,8 +145,11 @@ func parseByteSize(value string) (int64, error) {
 	return bytes.Int64(), nil
 }
 
-//go:embed index.html.template
-var pageTemplate string
+// index.html.template has the markup and decides which of the parts in page
+// a page gets, so that the scripts among them stay plain JavaScript.
+//
+//go:embed index.html.template page
+var pageParts embed.FS
 
 //go:embed style.css
 var styleCSS []byte
@@ -188,7 +191,7 @@ func newServer(files fs.FS, uploadRoot *os.Root, logger *log.Logger, browserLogg
 	if uploadLimit < 0 {
 		return nil, errors.New(`upload limit must not be negative`)
 	}
-	tp, err := template.New(`index`).Parse(pageTemplate)
+	tp, err := template.ParseFS(pageParts, `index.html.template`, `page/*`)
 	if err != nil {
 		return nil, err
 	}

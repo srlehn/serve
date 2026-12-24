@@ -17,7 +17,9 @@ archives, and QR and JAB Code transfers.
 
 From a checkout, `make build` builds the `serve` binary and `make run` starts
 the server. Both enable high-color JAB encoding and decoding, as do
-`make test` and `make static-html`.
+`make test` and `make static-html`. The tests also try the page in a real
+browser if `SERVE_TEST_BROWSER` has the command of a Chromium, such as
+`chromium`.
 
 `make serve` runs the binary last built with all diagnostics on. Set
 `SERVE_RUN_DIR` to the directory that takes the runs, in the environment or in

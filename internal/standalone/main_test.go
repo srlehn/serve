@@ -36,7 +36,15 @@ func TestStandalone(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	for _, path := range []string{"index.html.template", "style.css", "internal/standalone/offline.js", "internal/standalone/offline.css", "wasm/qrworker.js", "wasm/jabworker.js", "wasm/sendworker.js"} {
+	parts, err := filepath.Glob(filepath.Join(root, "page", "*"))
+	if err != nil || len(parts) == 0 {
+		t.Fatalf("the parts of the page: %d, %v", len(parts), err)
+	}
+	paths := []string{"index.html.template", "style.css", "internal/standalone/offline.js", "internal/standalone/offline.css", "wasm/qrworker.js", "wasm/jabworker.js", "wasm/sendworker.js"}
+	for _, part := range parts {
+		paths = append(paths, filepath.Join("page", filepath.Base(part)))
+	}
+	for _, path := range paths {
 		data, err := os.ReadFile(filepath.Join(root, path))
 		if err != nil {
 			t.Fatal(err)
@@ -101,8 +109,8 @@ func TestStandalone(t *testing.T) {
 		`id="closeSenderButton"`, `class="qr-stage"`, `id="senderFullscreen"`,
 		`id="developerMode"`, `id="jabOptions" hidden`, `class="camera-open"`,
 		`id="optionPicker"`,
-		`function fitFrame()`, `worker = offlineWorker(scannerBackend.id);`,
-		`stopOfflineSender();`, `drawCode(`,
+		`function fitFrame()`, `return offlineWorker(backend.id);`,
+		`function stopSending()`, `drawCode(`,
 	} {
 		if !strings.Contains(html, want) {
 			t.Errorf("standalone page missing %q", want)

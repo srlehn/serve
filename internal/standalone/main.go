@@ -145,7 +145,7 @@ func build() error {
 	if err != nil {
 		return err
 	}
-	t, err := template.ParseFiles("index.html.template")
+	t, err := template.ParseFS(os.DirFS("."), "index.html.template", "page/*")
 	if err != nil {
 		return err
 	}

@@ -1151,7 +1151,7 @@ func TestCameraScannerProvidesRecoveryUI(t *testing.T) {
 		`class="restart"`,
 		`location.assign(cameraButton.dataset.httpsUrl)`,
 		`let scannerBackend = Object.freeze({`,
-		`worker = new Worker(workerURL)`,
+		`return new Worker(workerURL)`,
 		`class="scanner-choice"`,
 		`class="scanner-choice-button"`,
 		`data-worker-url="/jabworker.js"`,

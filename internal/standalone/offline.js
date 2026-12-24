@@ -15,6 +15,12 @@ function offlineWorker(id) {
     }
 }
 
+// The page's scanner asks for these. A file needs no secure page for the
+// camera, and has no server that could store the frames.
+function decoderWorker(backend) { return offlineWorker(backend.id); }
+function offerSecurePage() { return false; }
+function storeFrame() {}
+
 // The sender dialog, frame geometry, fullscreen and close handling are
 // shared with the HTTP page. Only the frame source differs.
 const localFile = document.querySelector('#localFile');
@@ -26,7 +32,7 @@ function updateSendButtons() {
 localFile.addEventListener('change', updateSendButtons);
 updateSendButtons();
 
-function stopOfflineSender() {
+function stopSending() {
     sendGeneration++;
     clearTimeout(senderTimer);
     if (sender) sender.terminate();
@@ -39,7 +45,7 @@ function jabSettings() {
 }
 
 async function startOfflineSender(file, button) {
-    stopOfflineSender();
+    stopSending();
     stopQrPreparing();
     clearCode();
     const generation = sendGeneration;
@@ -62,7 +68,7 @@ async function startOfflineSender(file, button) {
 
     function fail(message) {
         if (generation !== sendGeneration) return;
-        stopOfflineSender();
+        stopSending();
         senderFailed(message);
     }
 
