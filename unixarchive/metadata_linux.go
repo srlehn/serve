@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -20,11 +21,14 @@ func platformMetadata(root *os.Root, name, filename string, info fs.FileInfo, he
 		return nil
 	}
 	var warnings []error
-	var stat unix.Statx_t
-	if err := unix.Statx(unix.AT_FDCWD, filename, unix.AT_SYMLINK_NOFOLLOW, unix.STATX_BTIME, &stat); err == nil && stat.Mask&unix.STATX_BTIME != 0 {
-		pax(header)[`LIBARCHIVE.creationtime`] = paxTime(stat.Btime.Sec, int64(stat.Btime.Nsec))
-	} else if err != nil && !unsupportedMetadata(err) {
-		warnings = append(warnings, fmt.Errorf("creation time read failed: %w", err))
+	// Android before version 11 kills an app that calls statx
+	if runtime.GOOS != `android` {
+		var stat unix.Statx_t
+		if err := unix.Statx(unix.AT_FDCWD, filename, unix.AT_SYMLINK_NOFOLLOW, unix.STATX_BTIME, &stat); err == nil && stat.Mask&unix.STATX_BTIME != 0 {
+			pax(header)[`LIBARCHIVE.creationtime`] = paxTime(stat.Btime.Sec, int64(stat.Btime.Nsec))
+		} else if err != nil && !unsupportedMetadata(err) {
+			warnings = append(warnings, fmt.Errorf("creation time read failed: %w", err))
+		}
 	}
 
 	if info.Mode().IsRegular() || info.IsDir() {
