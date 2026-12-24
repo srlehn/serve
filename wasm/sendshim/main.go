@@ -91,13 +91,13 @@ func prepare(_ js.Value, args []js.Value) any {
 		if err != nil {
 			return err.Error()
 		}
-		s, err := qrstream.Encode(args[1].String(), data, &qrstream.Options{Fountain: true, Redundancy: redundancy, Still: true, ModulePx: 1, Level: level})
+		s, err := qrstream.Encode(args[1].String(), data, &qrstream.Options{Fountain: true, Redundancy: redundancy, Still: true, ModulePx: 1, Level: level, NoEarlyName: args[3].Get("noEarlyName").Truthy()})
 		if err != nil {
 			return err.Error()
 		}
 		next, still = nextQR(s), s.Still
 	case "jab":
-		s, err := jabstream.Encode(args[1].String(), data, &jabstream.Options{Fountain: true, Redundancy: redundancy, Still: true, Plan: plan(args[3])})
+		s, err := jabstream.Encode(args[1].String(), data, &jabstream.Options{Fountain: true, Redundancy: redundancy, Still: true, Plan: plan(args[3]), NoEarlyName: args[3].Get("noEarlyName").Truthy()})
 		if err != nil {
 			return err.Error()
 		}

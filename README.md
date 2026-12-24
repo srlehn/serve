@@ -103,7 +103,8 @@ The QR sender sidebar offers error correction (default Q) and symbols per
 second (default 2). The settings are available in Developer mode and on
 direct sender links. A link such as `/qr/photo.jpg?ecc=H&fps=3` presets
 the controls. Valid ECC levels are L, M, Q and H. The rate range is
-0.1 to 60 symbols per second. QR always includes its quiet zone.
+0.1 to 60 symbols per second. QR always includes its quiet zone. `name` is as
+for JAB Code below.
 
 ## JAB Code streams
 
@@ -137,6 +138,9 @@ resizes. Use fullscreen if the code needs more room. For example,
 - `fps` symbols per second, `0.1` to `60` (default `5`); symbols are encoded
   on up to a quarter of the CPU cores, and a rate beyond what those keep up with
   sends each symbol as soon as it is ready
+- `name` `0` sends the file's name and size only with the file itself. By
+  default a stream also gives them from the start, in 0.2 % of its data, and a
+  receiver shows them while it collects the file (default `1`)
 
 A file that one symbol completes is shown as one still code instead of a
 stream, in the smallest symbol that holds it, so that its modules are as large

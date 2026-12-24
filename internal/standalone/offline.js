@@ -101,6 +101,7 @@ async function startOfflineSender(file, button) {
             frameAfterDisplay();
         };
         const settings = backend === 'jab' ? jabSettings() : {ecc: developerMode && qrECC.value || 'Q'};
+        settings.noEarlyName = developerMode && !(backend === 'jab' ? jabName : qrName).checked;
         worker.postMessage({type: 'prepare', backend, name: file.name, buffer, ...settings}, [buffer]);
     } catch (err) { fail(err.message); }
 }
@@ -116,8 +117,9 @@ relayoutJAB = () => {
     else if (localFile.files.length) startOfflineSender(localFile.files[0], activeBarcodeLink);
 };
 for (const control of [jabColors, jabECC, jabLayout, jabModule, jabQuiet]) control.addEventListener('change', () => relayoutJAB());
-qrECC.addEventListener('change', () => {
-    if (qrDialog.open && activeBarcodeLink?.dataset.transportId === 'qr' && localFile.files.length) {
+// These settings are not the symbol's, and the sender starts again with them.
+for (const [control, backend] of [[qrECC, 'qr'], [qrName, 'qr'], [jabName, 'jab']]) control.addEventListener('change', () => {
+    if (qrDialog.open && activeBarcodeLink?.dataset.transportId === backend && localFile.files.length) {
         startOfflineSender(localFile.files[0], activeBarcodeLink);
     }
 });

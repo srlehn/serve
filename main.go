@@ -965,7 +965,20 @@ func qrOptions(query url.Values) (qrstream.Options, error) {
 		}
 		options.FPS = fps
 	}
-	return options, nil
+	var err error
+	options.NoEarlyName, err = noEarlyName(query)
+	return options, err
+}
+
+// noEarlyName reads whether a stream keeps the file's name for its end.
+func noEarlyName(query url.Values) (bool, error) {
+	switch query.Get(`name`) {
+	case ``, `1`:
+		return false, nil
+	case `0`:
+		return true, nil
+	}
+	return false, errors.New(`name must be 1 to send the file's name early or 0 to send it with the file only`)
 }
 
 // jabOptions reads the stream settings of a /jab/ request. A setting
@@ -1034,6 +1047,10 @@ func jabOptions(query url.Values, maxModulePx int) (*jabstream.Options, error) {
 			return nil, fmt.Errorf(`fps must be a number from %g to %d`, minJABFPS, maxJABFPS)
 		}
 		options.FPS = fps
+	}
+	var err error
+	if options.NoEarlyName, err = noEarlyName(query); err != nil {
+		return nil, err
 	}
 	return &options, nil
 }
@@ -1140,6 +1157,9 @@ func (s *server) sendJAB(w http.ResponseWriter, req *http.Request, id int64, pat
 	}
 	if used.Plan.NoQuietZone {
 		geometry += ` quiet=0`
+	}
+	if used.NoEarlyName {
+		geometry += ` name=0`
 	}
 	stream := fmt.Sprintf("stream=%d first=%d path=%q file_id=%08x bytes=%d colors=%d ecc=%d %s module=%d fps=%g",
 		id, sender.First, path, st.FileID(), st.MessageBytes(), used.Plan.Colors, used.Plan.ECC, geometry, used.ModulePx, used.FPS)

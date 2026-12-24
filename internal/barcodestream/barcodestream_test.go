@@ -125,6 +125,15 @@ func TestWireFingerprint(t *testing.T) {
 			frames:     9601,
 			hash:       "bd8ece90450be477ecdd9413dc288a7d8c4b7e93ee2c3e7aa98d6251209d66d6",
 		},
+		{
+			name:       "early name",
+			storedName: "blocks.bin",
+			data:       large,
+			options:    []Option{WithFountain(2), WithEarlyName()},
+			fileID:     0x8289ee01,
+			frames:     9601,
+			hash:       "8b3ac89c908b0cf9eb7001538c3199d955a081f67729333063b548690c157361",
+		},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -353,7 +362,8 @@ func TestFiniteLoopRebuildsTheFile(t *testing.T) {
 	for _, size := range []int{0, 1, 100, 3000, 16 << 10} {
 		data := make([]byte, size)
 		r.Read(data)
-		stream, err := Encode("f.bin", data, WithFountain(1))
+		// the name takes some of the parts, so the loop must be longer
+		stream, err := Encode("f.bin", data, WithFountain(1), WithEarlyName())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -520,6 +530,7 @@ func TestRejectsMalformedFrames(t *testing.T) {
 		"magic":          append([]byte("xS"), frame(0, 0, 1, PartLen)[2:]...),
 		"version":        wrongVersion,
 		"reserved flags": frame(flagReserved, 0, 1, PartLen),
+		"early name":     frame(flagInfo, 0, 1, PartLen),
 		"no parts named": frame(0, 0, 0, PartLen),
 		"no part":        frame(0, 0, 1, 0),
 		"partial part":   frame(0, 0, 2, PartLen+3),

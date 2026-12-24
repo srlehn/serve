@@ -163,6 +163,10 @@ type Options struct {
 	// message's parts in fountain mode; default 2.
 	Redundancy float64
 
+	// NoEarlyName keeps the file's name and size for the end of the
+	// transfer, exactly as in qrstream.
+	NoEarlyName bool
+
 	// Still shows a file that one symbol completes as that one code,
 	// which does not change, rather than as a stream. It takes the
 	// smallest symbol that does, within the plan's size and in about
@@ -236,6 +240,9 @@ func Encode(name string, data []byte, options *Options) (*Stream, error) {
 	var streamOptions []barcodestream.Option
 	if s.opt.Fountain {
 		streamOptions = append(streamOptions, barcodestream.WithFountain(s.opt.Redundancy))
+	}
+	if !s.opt.NoEarlyName {
+		streamOptions = append(streamOptions, barcodestream.WithEarlyName())
 	}
 	s.core, err = barcodestream.Encode(name, data, streamOptions...)
 	if err != nil {

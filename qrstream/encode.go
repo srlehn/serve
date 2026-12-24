@@ -26,6 +26,11 @@ type Options struct {
 	// validated on real cameras).
 	Redundancy float64
 
+	// NoEarlyName keeps the file's name and size for the end of the
+	// transfer. Otherwise a fountain stream spends one part in 512 on them,
+	// so that a receiver shows them while it collects the file.
+	NoEarlyName bool
+
 	// Still shows a file that one symbol completes as that one code,
 	// which does not change, rather than as a stream. It takes the
 	// smallest version up to Version that does, so that its modules can
@@ -88,6 +93,9 @@ func Encode(name string, data []byte, options *Options) (*Stream, error) {
 	var streamOptions []barcodestream.Option
 	if configured.Fountain {
 		streamOptions = append(streamOptions, barcodestream.WithFountain(configured.Redundancy))
+	}
+	if !configured.NoEarlyName {
+		streamOptions = append(streamOptions, barcodestream.WithEarlyName())
 	}
 	per, err := barcodestream.PartsPerFrame(Capacity(configured.Version, configured.Level))
 	if err != nil {

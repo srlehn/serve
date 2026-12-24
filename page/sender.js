@@ -16,6 +16,8 @@ const jabECC = qrDialog.querySelector('#jabECC');
 const jabLayout = qrDialog.querySelector('#jabLayout');
 const jabModule = qrDialog.querySelector('#jabModule');
 const jabQuiet = qrDialog.querySelector('#jabQuiet');
+const qrName = qrDialog.querySelector('#qrName');
+const jabName = qrDialog.querySelector('#jabName');
 const defaultJABColors = 8;
 if (jabColors) {
     const [fallback, ...counts] = jabColors.options;

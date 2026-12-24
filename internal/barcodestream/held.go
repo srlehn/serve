@@ -23,7 +23,7 @@ func (c *Collector) Frames(fileID uint32) [][]byte {
 		return nil
 	}
 	held, part := p.heldParts()
-	var frames [][]byte
+	frames := p.info.frames(header{flags: p.flags, fileID: fileID, k: p.k})
 	for len(held) > 0 {
 		n := 1
 		for n < min(len(held), heldFrameParts) && held[n] == held[0]+uint32(n) {

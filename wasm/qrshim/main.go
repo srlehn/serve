@@ -94,6 +94,8 @@ func main() {
 		result.Set(`have`, prog.Have)
 		result.Set(`total`, prog.Total)
 		result.Set(`done`, prog.Done)
+		result.Set(`name`, prog.Name) // empty until known
+		result.Set(`size`, prog.Size)
 		if prog.Done {
 			name, data, err := c.FileByID(id)
 			if err != nil {

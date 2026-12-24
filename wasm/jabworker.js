@@ -133,10 +133,8 @@ onmessage = async e => {
     }
     const out = {
         fileID: result.fileID, have: result.have, total: result.total, done: result.done,
+        name: result.name, size: result.size,
     };
-    if (result.done) {
-        out.name = result.name;
-        out.data = result.data;
-    }
+    if (result.done) out.data = result.data;
     postMessage(out);
 };

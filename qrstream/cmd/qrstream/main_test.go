@@ -29,10 +29,11 @@ func TestBuildGIF(t *testing.T) {
 // recording that ends there never brings although it holds enough.
 func TestFinishUsesEveryPartOfARecording(t *testing.T) {
 	// 1024 parts, the first 1024 coded parts of which are not
-	// independent, while the first 1025 rebuild the file
+	// independent, while the first 1025 rebuild the file; the file's name
+	// would take the place of one
 	data := make([]byte, 8185)
 	rand.NewChaCha8([32]byte{3}).Read(data)
-	st, err := qrstream.Encode("f", data, &qrstream.Options{Version: 5, Level: qrstream.Q, Fountain: true})
+	st, err := qrstream.Encode("f", data, &qrstream.Options{Version: 5, Level: qrstream.Q, Fountain: true, NoEarlyName: true})
 	if err != nil {
 		t.Fatal(err)
 	}

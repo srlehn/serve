@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"io"
+	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -63,6 +64,12 @@ func checkPageInBrowser(t *testing.T, srv *server, dir, script string) {
 		t.Skip(`SERVE_TEST_BROWSER names no browser`)
 	}
 	if err := os.WriteFile(filepath.Join(dir, `file.txt`), []byte(`text`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// incompressible, so that its stream has many codes
+	large := make([]byte, 64<<10)
+	rand.NewChaCha8([32]byte{}).Read(large)
+	if err := os.WriteFile(filepath.Join(dir, `large.bin`), large, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	check, err := os.ReadFile(`testdata/page_check.js`)

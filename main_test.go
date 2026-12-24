@@ -1630,6 +1630,7 @@ func TestJABSenderRejectsBadSettings(t *testing.T) {
 		`area=239x135&version=4`,
 		`single=1`, `single=1&version=4`, `area=239x135&single=2`,
 		`quiet=2`, `quiet=no`, `quiet=-1`,
+		`name=2`, `name=f.bin`,
 	} {
 		rec := httptest.NewRecorder()
 		srv.jab(rec, httptest.NewRequest(http.MethodGet, `/jab/f.bin?`+query, nil))
@@ -1661,6 +1662,7 @@ func TestJABSenderSettings(t *testing.T) {
 		{`?module=3`, 97 + 4, `colors=8 ecc=3 version=20 module=3 fps=5`},
 		{`?quiet=1`, 97 + 4, `colors=8 ecc=3 version=20 module=8 fps=5`},
 		{`?quiet=0`, 97, `colors=8 ecc=3 version=20 quiet=0 module=8 fps=5`},
+		{`?name=0`, 97 + 4, `colors=8 ecc=3 version=20 name=0 module=8 fps=5`},
 		{`?fps=0.5`, 97 + 4, `colors=8 ecc=3 version=20 module=8 fps=0.5`},
 		{`?colors=4&ecc=6&version=12&module=16&fps=10`, 65 + 4, `colors=4 ecc=6 version=12 module=16 fps=10`},
 	} {

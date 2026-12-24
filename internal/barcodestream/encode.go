@@ -14,6 +14,7 @@ import (
 type encodeOptions struct {
 	fountain   bool
 	redundancy float64
+	earlyName  bool
 }
 
 // Option configures stream framing.
@@ -33,6 +34,18 @@ func WithFountain(redundancy float64) Option {
 	}
 }
 
+// WithEarlyName lets a receiver show the file's name and size before it
+// holds the file, for one part in 512. It does nothing in sequential mode,
+// where a receiver needs every part, nor for a name over 255 bytes. The
+// other parts stay what they are without it, so a sender may change it
+// within a transfer.
+func WithEarlyName() Option {
+	return func(options *encodeOptions) error {
+		options.earlyName = true
+		return nil
+	}
+}
+
 // Stream is an encoded file: its message split into parts, and in
 // fountain mode the source blocks to code parts from. Framing for a
 // symbol of a given capacity comes after, so streams for different
@@ -46,6 +59,7 @@ type Stream struct {
 
 	// fountain mode
 	blocks []sourceBlock
+	info   [][PartLen]byte // the pieces of the name, with flagInfo
 }
 
 type sourceBlock struct {
@@ -100,6 +114,11 @@ func Encode(name string, data []byte, options ...Option) (*Stream, error) {
 		return s, nil
 	}
 	s.flags |= flagFountain
+	if config.earlyName {
+		if s.info = infoPieces(name, len(data)); s.info != nil {
+			s.flags |= flagInfo
+		}
+	}
 	s.loop = uint64(min(math.Ceil(float64(k)*config.redundancy), 1<<32))
 	z := blocks(k)
 	s.blocks = make([]sourceBlock, z)
@@ -168,6 +187,9 @@ func (s *Stream) solves(n uint64) bool {
 	zero := make([]byte, PartLen)
 	index := make([][]uint32, len(s.blocks))
 	for part := range n {
+		if s.info != nil && isInfoPart(part) {
+			continue
+		}
 		b, e := partBlock(part, len(s.blocks))
 		index[b] = append(index[b], e)
 	}
@@ -266,9 +288,16 @@ func (s *Stream) Frame(first uint64, n int) []byte {
 		return raw
 	}
 	for i := range n {
-		z, e := partBlock(first+uint64(i), len(s.blocks))
+		part, dst := first+uint64(i), parts[i*PartLen:(i+1)*PartLen]
+		if s.info != nil && isInfoPart(part) {
+			// in the rotated order of the blocks, for the same reason
+			piece, _ := partBlock(part/infoStride, len(s.info))
+			copy(dst, s.info[piece][:])
+			continue
+		}
+		z, e := partBlock(part, len(s.blocks))
 		b := s.blocks[z]
-		b.code.part(b.inter, PartLen, z, e, parts[i*PartLen:(i+1)*PartLen])
+		b.code.part(b.inter, PartLen, z, e, dst)
 	}
 	return raw
 }

@@ -30,7 +30,8 @@ const (
 
 	flagFountain = 1 << 0 // fountain mode: parts are coded parts
 	flagStore    = 1 << 1 // container stored uncompressed
-	flagReserved = 0b1100
+	flagInfo     = 1 << 2 // some parts give the file's name and size
+	flagReserved = 0b1000
 
 	// maxZstdWindow is the largest zstd window the encoder writes and
 	// the collector accepts, so a receiver's decompression memory does
@@ -116,6 +117,8 @@ func parseFrame(raw []byte) (header, []byte, error) {
 	switch {
 	case h.flags&flagReserved != 0:
 		return h, nil, fmt.Errorf("qrstream: reserved flags %#x set", h.flags&flagReserved)
+	case h.flags&(flagInfo|flagFountain) == flagInfo:
+		return h, nil, errors.New("qrstream: a sequential stream has no parts to spare for the file's name")
 	case h.k == 0:
 		return h, nil, errors.New("qrstream: frame names no parts")
 	case n == 0 || len(parts)%PartLen != 0:

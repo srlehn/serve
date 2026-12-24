@@ -5,6 +5,7 @@ function barcodeURL(link) {
         if (senderOptions()) {
             if (qrECC.value) target.searchParams.set('ecc', qrECC.value);
             if (senderRate(qrFPS)) target.searchParams.set('fps', String(senderRate(qrFPS)));
+            if (!qrName.checked) target.searchParams.set('name', '0');
         }
         return target.href;
     }
@@ -14,6 +15,7 @@ function barcodeURL(link) {
         if (jabECC.value) target.searchParams.set('ecc', jabECC.value);
         if (!quietZone()) target.searchParams.set('quiet', '0');
         if (senderRate(jabFPS)) target.searchParams.set('fps', String(senderRate(jabFPS)));
+        if (!jabName.checked) target.searchParams.set('name', '0');
     }
     const {area, single, version} = takeGeometry();
     if (area) target.searchParams.set('area', area.join('x'));
@@ -55,9 +57,9 @@ function restartStream(backend) {
 }
 const restartJABStream = () => restartStream('jab');
 if (jabColors) jabColors.addEventListener('change', restartJABStream);
-for (const control of [jabECC, jabLayout, jabModule, jabQuiet]) if (control) control.addEventListener('change', restartJABStream);
+for (const control of [jabECC, jabLayout, jabModule, jabQuiet, jabName]) if (control) control.addEventListener('change', restartJABStream);
 relayoutJAB = restartJABStream;
-qrECC.addEventListener('change', () => restartStream('qr'));
+for (const control of [qrECC, qrName]) control.addEventListener('change', () => restartStream('qr'));
 for (const [field, backend] of [[qrFPS, 'qr'], [jabFPS, 'jab']]) {
     if (!field) continue;
     let rateTimer;

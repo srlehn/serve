@@ -7,12 +7,7 @@ import (
 )
 
 // Progress reports collection state after a frame was added.
-type Progress struct {
-	FileID uint32
-	Have   int
-	Total  int
-	Done   bool
-}
+type Progress = barcodestream.Progress
 
 // Collector reassembles a file from QR frames supplied in any order and
 // of any symbol version, with duplicates (as a repeating video loop
@@ -36,8 +31,7 @@ func (c *Collector) Add(img image.Image) (Progress, error) {
 	if err != nil {
 		return Progress{}, err
 	}
-	progress, err := c.core.AddBytes(raw)
-	return Progress(progress), err
+	return c.core.AddBytes(raw)
 }
 
 // DecodeImage extracts the raw symbol content of the QR code in img,
@@ -51,8 +45,7 @@ func DecodeImage(img image.Image) ([]byte, error) {
 
 // AddBytes registers a frame from its raw symbol content.
 func (c *Collector) AddBytes(raw []byte) (Progress, error) {
-	progress, err := c.core.AddBytes(raw)
-	return Progress(progress), err
+	return c.core.AddBytes(raw)
 }
 
 // Missing lists the part indices still needed for the given sequential

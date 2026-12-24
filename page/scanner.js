@@ -191,6 +191,12 @@ if (scannerChange) scannerChange.addEventListener('click', () => {
     stopScanning();
     showChooser();
 });
+/* as serve writes the sizes in its list */
+function fileSize(size) {
+    if (size < 1024) return size + ' B';
+    const unit = Math.min(3, Math.floor(Math.log2(size) / 10));
+    return (size / 1024 ** unit).toFixed(1) + ' ' + ['KiB', 'MiB', 'GiB'][unit - 1];
+}
 function scanResult(result) {
     if (!result) return;
     if (result.error) {
@@ -225,7 +231,8 @@ function scanResult(result) {
         frameProgress.hidden = false;
         frameProgress.max = total;
         frameProgress.value = have;
-        camProgress.textContent = 'receiving ' + have + ' of ' + total + ' frames';
+        const file = result.name ? result.name + ' (' + fileSize(result.size) + '), ' : '';
+        camProgress.textContent = 'receiving ' + file + have + ' of ' + total + ' frames';
     }
 }
 

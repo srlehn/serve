@@ -78,6 +78,13 @@ type Progress struct {
 	Have   int
 	Total  int
 	Done   bool
+
+	// Name and Size are the file's, empty and 0 until the stream has given
+	// them. A sender may leave them out, and then only the file itself
+	// brings its name. They are for showing: what the file is verified
+	// against covers the name that comes with it, not this one.
+	Name string
+	Size int64
 }
 
 // Collector reassembles a file from frames supplied in any order and of
@@ -107,6 +114,11 @@ type partial struct {
 	slot   int           // where recent takes the next frame
 	blocks []*collectBlock
 	solved int
+	info   fileInfo
+}
+
+func (p *partial) progress(fileID uint32, have int, done bool) Progress {
+	return Progress{FileID: fileID, Have: have, Total: p.k, Done: done, Name: p.info.name, Size: p.info.size}
 }
 
 // frameSpan names a frame by its parts: a sender of any symbol plan
@@ -146,7 +158,7 @@ func (c *Collector) AddBytes(raw []byte) (Progress, error) {
 		if p, err = c.open(h); err != nil {
 			return Progress{}, err
 		}
-	} else if p.k != h.k || p.flags != h.flags {
+	} else if p.k != h.k || (p.flags^h.flags)&^flagInfo != 0 {
 		return Progress{}, fmt.Errorf("qrstream: frame of %d parts inconsistent with stream %08x", h.k, h.fileID)
 	}
 	n := len(parts) / PartLen
@@ -160,7 +172,7 @@ func (c *Collector) AddBytes(raw []byte) (Progress, error) {
 			copy(p.msg[j*PartLen:], parts[i*PartLen:(i+1)*PartLen])
 			p.have++
 		}
-		return Progress{FileID: h.fileID, Have: p.have, Total: p.k, Done: p.have == p.k}, nil
+		return p.progress(h.fileID, p.have, p.have == p.k), nil
 	}
 	// a camera reads each symbol several times in a row, which recent
 	// skips without going through the parts held
@@ -170,7 +182,12 @@ func (c *Collector) AddBytes(raw []byte) (Progress, error) {
 		p.slot = (p.slot + 1) % len(p.recent)
 		repeated := p.repeated(uint64(h.part), n)
 		for i := range n {
-			z, e := partBlock(uint64(h.part)+uint64(i), len(p.blocks))
+			part := uint64(h.part) + uint64(i)
+			if h.flags&flagInfo != 0 && isInfoPart(part) {
+				p.info.add(parts[i*PartLen : (i+1)*PartLen])
+				continue
+			}
+			z, e := partBlock(part, len(p.blocks))
 			b := p.blocks[z]
 			if b.out != nil || repeated[i] {
 				continue
@@ -193,7 +210,7 @@ func (c *Collector) AddBytes(raw []byte) (Progress, error) {
 			have += min(len(b.index), b.k)
 		}
 	}
-	return Progress{FileID: h.fileID, Have: have, Total: p.k, Done: p.solved == len(p.blocks)}, nil
+	return p.progress(h.fileID, have, p.solved == len(p.blocks)), nil
 }
 
 // open starts collecting the stream of a first frame, if the limits
@@ -205,7 +222,7 @@ func (c *Collector) open(h header) (*partial, error) {
 	if int64(h.k)*PartLen > c.limits.PayloadBytes {
 		return nil, fmt.Errorf("qrstream: stream %08x of %d parts exceeds the %d-byte payload limit", h.fileID, h.k, c.limits.PayloadBytes)
 	}
-	p := &partial{flags: h.flags, k: h.k}
+	p := &partial{flags: h.flags &^ flagInfo, k: h.k}
 	// reserving the whole stream up front keeps a later stream from
 	// taking the room this one still needs
 	if c.reserve(p, collectCost(h.k, h.flags&flagFountain != 0)) != nil {

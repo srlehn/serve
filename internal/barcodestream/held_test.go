@@ -27,6 +27,9 @@ func TestFramesCarryAStreamOver(t *testing.T) {
 		{`blocks solved in part`, 5 * maxBlockParts / 2 * PartLen, 64, []Option{WithFountain(math.MaxFloat64)}, func(p *partial) bool {
 			return p.solved > 0
 		}},
+		{`early name`, 50 << 10, 1886, []Option{WithFountain(math.MaxFloat64), WithEarlyName()}, func(p *partial) bool {
+			return p.info.name != ""
+		}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			data := make([]byte, tt.size)

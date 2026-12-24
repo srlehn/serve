@@ -54,6 +54,10 @@
         check('a camera that comes too late is not kept', !camStream && !scanWorker && !video.srcObject);
 
         const track = await openCamera('jab');
+        scanResult({fileID: 1, have: 1, total: 3, done: false, name: '', size: 0});
+        check('a transfer without a name yet', camProgress.textContent === 'receiving 1 of 3 frames');
+        scanResult({fileID: 1, have: 2, total: 3, done: false, name: '<b>.bin', size: 1536});
+        check('a transfer shows its name and size', camProgress.textContent === 'receiving <b>.bin (1.5 KiB), 2 of 3 frames');
         scanResult({fileID: 1, have: 3, total: 3, done: true, name: 'a.bin', data: new Uint8Array(3)});
         check('a received file ends the scan', cameraIsOff(track) && !saveButton.hidden && received.name === 'a.bin');
         anotherButton.click();
@@ -62,6 +66,40 @@
         check('a received text ends the scan', cameraIsOff(next) && document.querySelector('#receivedText').value === '<b>text</b>');
         anotherButton.click();
         closeCamera();
+    }
+
+    // The codes that the sender draws go to the scanner's worker, as a
+    // camera that sees them well would bring them.
+    async function earlyName() {
+        for (const {dataset} of scannerButtons) {
+            const id = dataset.scannerId;
+            const link = document.querySelector('.barcode-transfer[data-transport-id="' + id + '"][href*="file.txt"]').cloneNode();
+            link.href = link.href.replace('file.txt', 'large.bin') + '?fps=10';
+            const worker = decoderWorker({workerURL: dataset.workerUrl});
+            const view = document.createElement('canvas').getContext('2d', {willReadFrequently: true});
+            const seen = [];
+            const look = () => {
+                const side = Math.max(stream.width, stream.height) * 6 + 60;
+                view.canvas.width = view.canvas.height = side;
+                view.fillStyle = '#fff';
+                view.fillRect(0, 0, side, side);
+                view.imageSmoothingEnabled = false;
+                if (qrFrameShown()) view.drawImage(stream, 30, 30, stream.width * 6, stream.height * 6);
+                const {buffer} = view.getImageData(0, 0, side, side).data;
+                worker.postMessage({width: side, height: side, buffer}, [buffer]);
+            };
+            worker.onmessage = e => {
+                if (e.data?.log) return;
+                if (e.data) seen.push(e.data);
+                look();
+            };
+            openSender(link);
+            look();
+            await until(id + ' scanner reads the name before the file is there', () => seen.some(r => r.name === 'large.bin' && r.size === 65536 && !r.done));
+            check(id + ' scanner starts without the name', seen[0]?.name === '' && seen[0]?.size === 0);
+            worker.terminate();
+            closeSender();
+        }
     }
 
     async function recovery() {
@@ -115,7 +153,7 @@
         check('the file is as it was', await (await fetch('/new.txt')).text() === 'new');
     }
 
-    for (const part of [transfers, scanner, recovery, uploads]) {
+    for (const part of [transfers, scanner, earlyName, recovery, uploads]) {
         try { await part(); } catch (err) { check(part.name + ': ' + err.stack, false); }
     }
     await fetch('/page_check/result', {method: 'POST', body: lines.join('\n')});

@@ -68,14 +68,17 @@ Flags:
 - Bit 0 enables fountain mode, where parts are coded parts. See
   "Fountain mode".
 - Bit 1 stores the container without compression.
-- Bits 2-3 are reserved and must be zero.
+- Bit 2 gives the file's name and size in some of the parts, and needs
+  bit 0. See "Early name".
+- Bit 3 is reserved and must be zero.
 
 A decoder must reject frames whose magic or format version differ,
-whose reserved flags are set, whose length after the header is not a
-positive multiple of 8, or whose parts pass index 2^32 - 1, and in
-sequential mode index K - 1. fileID is the stream key: frames with
-different fileIDs belong to different streams; frames with the same
-fileID but conflicting K or flags are corrupt.
+whose reserved flags are set, which have bit 2 without bit 0, whose
+length after the header is not a positive multiple of 8, or whose parts
+pass index 2^32 - 1, and in sequential mode index K - 1. fileID is the
+stream key: frames with different fileIDs belong to different streams;
+frames with the same fileID but conflicting K or flags are corrupt, but
+for bit 2, which a sender may change within a stream.
 
 Parts do not depend on the symbol: a frame of any version, level or
 JAB plan carries the same part under the same index. A sender may so
@@ -180,6 +183,30 @@ The columns are distinct. A receiver solves a block from its coded
 parts and the LDPC and half-weight relations, L unknowns over GF(2),
 with any method; inactivation decoding takes time close to linear in
 k. `internal/barcodestream/raptor.go` is the reference implementation.
+
+### Early name
+
+The container gives the file's name only with the whole message. Under
+flags bit 2 the stream also gives it in between, with the size of the
+file, for a receiver to show meanwhile: a part whose index n has
+`n mod 512 = 511` is not coded but holds one piece of this:
+
+```text
+info  = uvarint(len(name)) ‖ name ‖ uvarint(file size) ‖ zero padding
+piece = i, one byte ‖ info[7i : 7i+7]
+```
+
+`name` has 1 to 255 bytes, and the size is that of the file bytes in the
+container. There are M = ceil(len/7) pieces, and the part with index n
+holds piece `(q mod M + h(floor(q / M)) mod M) mod M` with
+`q = floor(n / 512)`, h as above: every piece comes once in M such
+parts, and a receiver at a steady interval still gets all of them. A
+receiver goes by the byte i alone and ignores pieces that give no valid
+name.
+
+Every other part is the same with and without the flag. The coded parts
+that are left out cost a receiver nothing, as it needs no particular
+one, but a finite loop has to be longer by them.
 
 ### Loops
 
