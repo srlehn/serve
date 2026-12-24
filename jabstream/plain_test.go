@@ -80,8 +80,8 @@ func TestPlainSymbol(t *testing.T) {
 		for capacity(version) < len(text) {
 			version++
 		}
-		if want := side(version) + 4; img.Rect.Dx() != want || img.Rect.Dy() != want {
-			t.Errorf("%+v: %v modules with the quiet zone, want %d a side", tt.plan, img.Rect.Size(), want)
+		if want := side(version); img.Rect.Dx() != want || img.Rect.Dy() != want {
+			t.Errorf("%+v: %v modules, want %d a side", tt.plan, img.Rect.Size(), want)
 		}
 	}
 }

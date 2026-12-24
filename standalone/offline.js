@@ -45,7 +45,7 @@ function stopSending() {
 }
 
 function jabSettings() {
-    return {colors: jabColorCount(), ecc: developerMode ? Number(jabECC.value) : 0, noQuietZone: !quietZone(), ...takeGeometry()};
+    return {colors: jabColorCount(), ecc: developerMode ? Number(jabECC.value) : 0, quietZone: quietZone() > 0, ...takeGeometry()};
 }
 
 async function startOfflineSender(file, button) {

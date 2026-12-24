@@ -205,8 +205,10 @@ func TestFrameSizesRespectCapacity(t *testing.T) {
 func TestRenderedGeometryIsStable(t *testing.T) {
 	data := make([]byte, 1200)
 	rand.NewChaCha8([32]byte{2}).Read(data)
+	plan := smallPlan
+	plan.QuietZone = true
 	st, err := Encode(`f.bin`, data,
-		&Options{Plan: smallPlan, ModulePx: 2, MarginModules: 3})
+		&Options{Plan: plan, ModulePx: 2, MarginModules: 3})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -237,16 +239,20 @@ func TestRenderedGeometryIsStable(t *testing.T) {
 	}
 }
 
-func TestNoQuietZone(t *testing.T) {
+func TestQuietZone(t *testing.T) {
 	data := make([]byte, 1200)
 	rand.NewChaCha8([32]byte{3}).Read(data)
-	framed, err := Encode(`f.bin`, data, &Options{Plan: smallPlan, ModulePx: 2})
+	bare, err := Encode(`f.bin`, data, &Options{Plan: smallPlan, ModulePx: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
+	// version 8 is a square of 49 modules, which JAB Code needs nothing around
+	if got := bare.ImageDimensions(); got != image.Pt(2*49, 2*49) {
+		t.Fatalf("a code of %v by default, want no quiet zone", got)
+	}
 	plan := smallPlan
-	plan.NoQuietZone = true
-	bare, err := framed.WithPlan(plan)
+	plan.QuietZone = true
+	framed, err := bare.WithPlan(plan)
 	if err != nil {
 		t.Fatal(err)
 	}

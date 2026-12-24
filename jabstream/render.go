@@ -13,8 +13,8 @@ import (
 // out of the loop stops rendering. Iteration stops after yielding the
 // first error. All frames of a stream share one fixed plan, so
 // geometry and finder positions stay static for a scanning camera.
-// The white margin around the symbol is the quiet zone, unless the plan
-// leaves it out.
+// The white margin around the symbol is the quiet zone, if the plan has
+// one.
 func (s *Stream) Frames() iter.Seq2[*image.Paletted, error] {
 	return func(yield func(*image.Paletted, error) bool) {
 		i := 0
@@ -73,7 +73,7 @@ func (s *Stream) FPS() float64 {
 
 // margin returns the width of the quiet zone in modules.
 func (s *Stream) margin() int {
-	if s.opt.Plan.NoQuietZone {
+	if !s.opt.Plan.QuietZone {
 		return 0
 	}
 	return s.opt.MarginModules

@@ -36,7 +36,7 @@ func runEncode(args []string, output io.Writer) error {
 		{"version", "", "square symbol version `N` from 1 to 32 (default 20)"},
 		{"area", "", "`WxH` in modules, e.g. 239x135 (replaces version)"},
 		{"single", "", "fill the area with docked symbols or with one symbol: `0|1` (default 0)"},
-		{"quiet", "", "leave out or include the quiet zone: `0|1` (default 1)"},
+		{"quiet", "", "leave out or include the quiet zone: `0|1` (default 0)"},
 		{"module", "", "`PIXELS` per module from 1 to 16 (default 8)"},
 	}
 	for _, setting := range settings {

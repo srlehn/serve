@@ -61,8 +61,8 @@ func TestServeHTTPSendsFramesInLoopOrder(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := resp.Header.Get(modulestream.SizeHeader); got != `53x53` {
-			t.Fatalf("size of the codes = %q, want version 8 and its quiet zone, 53x53", got)
+		if got := resp.Header.Get(modulestream.SizeHeader); got != `49x49` {
+			t.Fatalf("size of the codes = %q, want version 8, 49x49", got)
 		}
 		for i := range 2*n + 1 {
 			want := want[(frame+i)%n]
@@ -120,8 +120,8 @@ func TestSenderSetFPS(t *testing.T) {
 	}
 	defer resp.Body.Close()
 	start := time.Now()
-	// 8 colors and version 8 with its quiet zone
-	if _, err := io.CopyN(io.Discard, resp.Body, 5*(1+3*8+53*53)); err != nil {
+	// 8 colors and version 8
+	if _, err := io.CopyN(io.Discard, resp.Body, 5*(1+3*8+49*49)); err != nil {
 		t.Fatal(err)
 	}
 	if elapsed := time.Since(start); elapsed >= 2*time.Second {

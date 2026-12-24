@@ -71,7 +71,7 @@ func nextQR(s *qrstream.Stream) func() (*image.Paletted, error) {
 
 // plan reads the symbol plan out of the worker's message.
 func plan(settings js.Value) jabstream.Plan {
-	p := jabstream.Plan{Colors: settings.Get("colors").Int(), ECC: settings.Get("ecc").Int(), Single: settings.Get("single").Truthy(), NoQuietZone: settings.Get("noQuietZone").Truthy()}
+	p := jabstream.Plan{Colors: settings.Get("colors").Int(), ECC: settings.Get("ecc").Int(), Single: settings.Get("single").Truthy(), QuietZone: settings.Get("quietZone").Truthy()}
 	if area := settings.Get("area"); area.Truthy() {
 		p.Area = image.Pt(area.Index(0).Int(), area.Index(1).Int())
 	}

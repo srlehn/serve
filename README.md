@@ -147,8 +147,8 @@ resizes. Use fullscreen if the code needs more room. For example,
 - `single` `1` fills the `area` with one symbol of at most 145 modules a side;
   it spends less on color palettes than docked symbols, but is read whole or
   not at all (default `0`)
-- `quiet` `0` leaves out the white quiet zone around the code, which JAB Code
-  does not require (default `1`)
+- `quiet` `1` adds a white quiet zone around the code, which JAB Code does not
+  require (default `0`)
 - `module` pixels per module on the screen, from `1` to `20` or more where the
   default is larger; the default depends on the colors and the screen
 - `fps` symbols per second, `0.1` to `60` (default `15`, and `10` from 64

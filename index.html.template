@@ -121,7 +121,7 @@
                 <div><label for="jabModule">Module size (px)</label>
                     <input id="jabModule" type="number" min="5" max="20" step="1" placeholder="default" inputmode="numeric"></div>
                 <div title="JAB Code does not require a quiet zone. This setting adds a white margin."><label for="jabQuiet">Quiet zone</label>
-                    <input id="jabQuiet" type="checkbox" checked></div>
+                    <input id="jabQuiet" type="checkbox"></div>
                 <div><label for="jabFPS">Symbols/s</label>
                     <input id="jabFPS" type="number" min="1" max="60" step="1" placeholder="default" inputmode="decimal"></div>
                 <div title="Lets receivers show the file name and size from the start."><label for="jabName">Early name</label>

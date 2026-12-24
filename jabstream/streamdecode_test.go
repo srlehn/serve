@@ -77,7 +77,7 @@ func TestCoveredSymbolCostsOnlyItsParts(t *testing.T) {
 		frames++
 		covered := image.NewRGBA(img.Rect)
 		draw.Draw(covered, covered.Rect, img, image.Point{}, draw.Src)
-		corner := image.Rect(0, 0, (2+side(1))*6, (2+side(1))*6)
+		corner := image.Rect(0, 0, side(1)*6, side(1)*6)
 		draw.Draw(covered, corner.Add(covered.Rect.Max.Sub(corner.Max)), image.White, image.Point{}, draw.Src)
 		_, err := decoder.DecodeMessage(covered)
 		var partial *jabcode.PartialError
@@ -200,8 +200,8 @@ func TestJabcodeStreamDecode(t *testing.T) {
 		{`other module size and rate`, Options{Plan: Plan{Version: 4}, ModulePx: 7, FPS: 5}},
 		{`fountain`, Options{Plan: Plan{Version: 4, ECC: 6}, ModulePx: 4, Fountain: true}},
 		{`filled area`, Options{Plan: Plan{Area: image.Pt(86, 66)}, ModulePx: 6}},
-		{`no quiet zone`, Options{Plan: Plan{Version: 4, NoQuietZone: true}, ModulePx: 4}},
-		{`filled area, no quiet zone`, Options{Plan: Plan{Area: image.Pt(86, 66), NoQuietZone: true}, ModulePx: 6}},
+		{`quiet zone`, Options{Plan: Plan{Version: 4, QuietZone: true}, ModulePx: 4}},
+		{`filled area, quiet zone`, Options{Plan: Plan{Area: image.Pt(86, 66), QuietZone: true}, ModulePx: 6}},
 		{`area of one symbol`, Options{Plan: Plan{Area: image.Pt(86, 42), Single: true}, ModulePx: 6}},
 		{`filled upright area, own ECC`, Options{Plan: Plan{Area: image.Pt(66, 86), ECC: 5}, ModulePx: 6}},
 	} {

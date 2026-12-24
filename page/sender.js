@@ -343,7 +343,7 @@ const smallestSymbol = 21;
 // quietZone returns the modules the white margin takes of each side of
 // the stage, half of them at each edge.
 function quietZone() {
-    return senderOptions() && !jabQuiet.checked ? 0 : 4;
+    return senderOptions() && jabQuiet.checked ? 4 : 0;
 }
 function jabColorCount() {
     return (senderOptions() && Number(jabColors?.value)) || defaultJABColors;

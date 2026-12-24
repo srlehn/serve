@@ -41,9 +41,9 @@ type Plan struct {
 	// version each way. It spends fewer modules on palettes and
 	// patterns than docked symbols do, but is read whole or not at all.
 	Single bool
-	// NoQuietZone leaves out the white margin around the code, which
-	// JAB Code does not require, whatever Options.MarginModules says.
-	NoQuietZone bool
+	// QuietZone adds a white margin of Options.MarginModules around the
+	// code. JAB Code does not require one, and the code can use its space.
+	QuietZone bool
 }
 
 // SupportedColors lists the color modes this build accepts, in
@@ -172,8 +172,8 @@ type Options struct {
 	// ModulePx is the pixels per module of rendered frames; default 8.
 	// Modules and a Sender leave the size to the receiving side.
 	ModulePx int
-	// MarginModules is the white quiet zone around the symbol, in
-	// modules per side; default 2.
+	// MarginModules is the width of the quiet zone that Plan.QuietZone
+	// adds, in modules per side; default 2.
 	MarginModules int
 	// FPS is frames per second for the motion stream. In fountain mode the
 	// default depends on the color count, see DefaultFPS. Otherwise it is

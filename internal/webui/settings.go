@@ -121,9 +121,9 @@ func JABOptions(query url.Values, maxModulePx int) (*jabstream.Options, error) {
 		options.Plan.Area = area
 	}
 	switch query.Get(`quiet`) {
-	case ``, `1`:
-	case `0`:
-		options.Plan.NoQuietZone = true
+	case ``, `0`:
+	case `1`:
+		options.Plan.QuietZone = true
 	default:
 		return nil, errors.New(`quiet must be 1 for a quiet zone around the code or 0 for none`)
 	}

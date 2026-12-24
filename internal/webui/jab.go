@@ -68,8 +68,8 @@ func (s *JABStreams) Send(w http.ResponseWriter, req *http.Request, id int64, pa
 	if st.Still() {
 		geometry += ` still=1`
 	}
-	if used.Plan.NoQuietZone {
-		geometry += ` quiet=0`
+	if used.Plan.QuietZone {
+		geometry += ` quiet=1`
 	}
 	if used.NoEarlyName {
 		geometry += ` name=0`

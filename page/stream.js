@@ -13,7 +13,7 @@ function barcodeURL(link) {
     if (senderOptions()) {
         if (jabColors?.value) target.searchParams.set('colors', jabColors.value);
         if (jabECC.value) target.searchParams.set('ecc', jabECC.value);
-        if (!quietZone()) target.searchParams.set('quiet', '0');
+        if (quietZone()) target.searchParams.set('quiet', '1');
         if (senderRate(jabFPS)) target.searchParams.set('fps', String(senderRate(jabFPS)));
         if (!jabName.checked) target.searchParams.set('name', '0');
     }

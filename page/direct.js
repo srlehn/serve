@@ -9,7 +9,7 @@ if (directSender) {
         jabECC.value = Number(directQuery.get('ecc')) || '';
         jabModule.value = Number(directQuery.get('module')) || '';
         jabFPS.value = Number(directQuery.get('fps')) || '';
-        jabQuiet.checked = directQuery.get('quiet') !== '0';
+        jabQuiet.checked = directQuery.get('quiet') === '1';
         jabName.checked = directQuery.get('name') !== '0';
         if (directQuery.has('version') && directQuery.get('version')) {
             jabLayout.add(new Option('version ' + Number(directQuery.get('version')), 'version'));

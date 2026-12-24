@@ -1506,9 +1506,8 @@ func TestJABSenderStreamsFileAndDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// the default plan is fixed: version 20 is a 97-module square with a
-	// 2-module margin on each side
-	const wantSize = 97 + 2*2
+	// the default plan is fixed: version 20 is a 97-module square
+	const wantSize = 97
 	for _, target := range []string{`/jab/payload.bin`, `/jab/tree`} {
 		if size := barcodeStreamFirstFrame(t, srv.jab, target); size != image.Pt(wantSize, wantSize) {
 			t.Fatalf("%s frame = %v, want %d modules a side", target, size, wantSize)
@@ -1692,19 +1691,19 @@ func TestJABSenderSettings(t *testing.T) {
 	}
 	for _, tt := range []struct {
 		query    string
-		size     int // side in modules, with the quiet zone's 2 per side
+		size     int // side in modules
 		settings string
 	}{
-		{``, 97 + 4, `colors=8 ecc=3 version=20 module=8 fps=15`},
-		{`?ecc=&version=&module=&fps=`, 97 + 4, `colors=8 ecc=3 version=20 module=8 fps=15`},
-		{`?ecc=10`, 97 + 4, `colors=8 ecc=10 version=20 module=8 fps=15`},
-		{`?version=8`, 49 + 4, `colors=8 ecc=3 version=8 module=8 fps=15`},
-		{`?module=3`, 97 + 4, `colors=8 ecc=3 version=20 module=3 fps=15`},
-		{`?quiet=1`, 97 + 4, `colors=8 ecc=3 version=20 module=8 fps=15`},
-		{`?quiet=0`, 97, `colors=8 ecc=3 version=20 quiet=0 module=8 fps=15`},
-		{`?name=0`, 97 + 4, `colors=8 ecc=3 version=20 name=0 module=8 fps=15`},
-		{`?fps=0.5`, 97 + 4, `colors=8 ecc=3 version=20 module=8 fps=0.5`},
-		{`?colors=4&ecc=6&version=12&module=16&fps=10`, 65 + 4, `colors=4 ecc=6 version=12 module=16 fps=10`},
+		{``, 97, `colors=8 ecc=3 version=20 module=8 fps=15`},
+		{`?ecc=&version=&module=&fps=`, 97, `colors=8 ecc=3 version=20 module=8 fps=15`},
+		{`?ecc=10`, 97, `colors=8 ecc=10 version=20 module=8 fps=15`},
+		{`?version=8`, 49, `colors=8 ecc=3 version=8 module=8 fps=15`},
+		{`?module=3`, 97, `colors=8 ecc=3 version=20 module=3 fps=15`},
+		{`?quiet=1`, 97 + 4, `colors=8 ecc=3 version=20 quiet=1 module=8 fps=15`},
+		{`?quiet=0`, 97, `colors=8 ecc=3 version=20 module=8 fps=15`},
+		{`?name=0`, 97, `colors=8 ecc=3 version=20 name=0 module=8 fps=15`},
+		{`?fps=0.5`, 97, `colors=8 ecc=3 version=20 module=8 fps=0.5`},
+		{`?colors=4&ecc=6&version=12&module=16&fps=10`, 65, `colors=4 ecc=6 version=12 module=16 fps=10`},
 	} {
 		logged.Reset()
 		before := time.Now().UnixMilli()
@@ -1751,8 +1750,8 @@ func TestJABSenderFillsAnArea(t *testing.T) {
 	} {
 		logged.Reset()
 		size := barcodeStreamFirstFrame(t, srv.jab, fmt.Sprintf(`/jab/f.bin?module=%d&%s`, tt.module, tt.query))
-		if want := tt.modules.Add(image.Pt(4, 4)); size != want {
-			t.Errorf("%s: frame = %v, want %v", tt.query, size, want)
+		if size != tt.modules {
+			t.Errorf("%s: frame = %v, want %v", tt.query, size, tt.modules)
 		}
 		if want := fmt.Sprintf(` colors=8 ecc=3 %s module=%d fps=15`, tt.settings, tt.module); !strings.Contains(logged.String(), want) {
 			t.Errorf("%s: logged %q, want %q", tt.query, logged.String(), want)
@@ -1782,7 +1781,7 @@ func TestJABSenderColorSelection(t *testing.T) {
 	// one accepted value proves the parameter reaches the encoder;
 	// per-mode encode and decode behavior belongs to the libraries.
 	// 4 colors keeps the frame cheap and the geometry fixed.
-	const wantSize = 97 + 2*2
+	const wantSize = 97
 	if size := barcodeStreamFirstFrame(t, srv.jab, `/jab/f.bin?colors=4`); size != image.Pt(wantSize, wantSize) {
 		t.Errorf("4 colors frame = %v, want %d modules a side", size, wantSize)
 	}
