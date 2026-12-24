@@ -26,6 +26,11 @@ type Code struct {
 // ready, and end with the code they are at once the sequence is over. A code
 // that cannot be encoded comes with an error and without its modules, and the
 // sequence goes on.
+//
+// An app that calls from threads of its own, as through cgo, must not take the
+// codes one by one with iter.Pull2: Go ends the program when another thread
+// than the first one goes on. A goroutine that passes them on through a channel
+// is safe.
 func (s *Stream) Codes(ctx context.Context, first uint64, parallel int) iter.Seq2[Code, error] {
 	return func(yield func(Code, error) bool) {
 		ctx, cancel := context.WithCancel(ctx)
