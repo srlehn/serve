@@ -1,5 +1,5 @@
 // Package unixarchive streams a Unix directory as a PAX tar archive compressed
-// with zstd.
+// with zstd, and unpacks such an archive.
 package unixarchive
 
 import (

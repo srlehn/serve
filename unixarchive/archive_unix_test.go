@@ -101,4 +101,20 @@ func TestArchiveUnixEntries(t *testing.T) {
 	if header.Uid != int(stat.Uid) || header.Gid != int(stat.Gid) || !header.AccessTime.IsZero() || header.ChangeTime.IsZero() {
 		t.Fatalf("Unix metadata was not preserved: %+v", header)
 	}
+
+	var archive bytes.Buffer
+	if _, err := source.WriteTo(t.Context(), &archive); err != nil {
+		t.Fatal(err)
+	}
+	folder := t.TempDir()
+	report, err = extractTo(t, folder, archive.Bytes(), ExtractLimits{})
+	if err != nil || report.WarningCount() != 2 {
+		t.Fatalf("extracted with %+v, %v, want warnings for the symbolic link and the pipe", report, err)
+	}
+	if entries, _ := os.ReadDir(filepath.Join(folder, "bundle")); len(entries) != 2 {
+		t.Errorf("extracted %v, want the file and its hard link", entries)
+	}
+	if got, err := os.ReadFile(filepath.Join(folder, "bundle", "b-hardlink")); err != nil || string(got) != "linked" {
+		t.Errorf("the hard link holds %q, %v", got, err)
+	}
 }
