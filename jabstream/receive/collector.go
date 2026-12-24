@@ -7,7 +7,8 @@ import (
 // Progress reports collection state after a frame was added: Have of
 // the message's Total parts are held, or in fountain mode as many coded
 // parts, counted up to each source block's size. New counts the parts of
-// the code that were not held and still help.
+// the code that were not held and still help, without those that bring
+// Name and Size, so it can be less than the code has.
 type Progress = barcodestream.Progress
 
 // Limits bounds what a Collector holds: frame bytes across all streams

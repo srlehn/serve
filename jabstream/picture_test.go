@@ -119,4 +119,19 @@ func TestPicturesRefused(t *testing.T) {
 	if err := st.WritePNG(&out, PictureOptions{}); err != nil {
 		t.Errorf("a PNG at a rate that no GIF has: %v", err)
 	}
+	if err := st.WritePNG(&out, PictureOptions{ModulePx: -1}); err == nil {
+		t.Error("a PNG with less than no pixels")
+	}
+
+	plain, err := Plain(`a text`, &Options{Plan: smallPlan})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := WriteCodePNG(&out, plain, PictureOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if picture, err := png.Decode(&out); err != nil || !bytes.Equal(pixels(picture), pixels(plain)) {
+		t.Errorf("the PNG of a plain code has other pixels, %v", err)
+	}
 }

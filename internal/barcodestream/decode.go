@@ -77,7 +77,8 @@ var ErrNoRoom = errors.New("qrstream: no room beside the other streams")
 // Progress reports collection state after a frame was added: Have of
 // the message's Total parts are held, or in fountain mode as many
 // coded parts, counted up to each source block's size. New counts the
-// parts of the frame that were not held and still help.
+// parts of the frame that were not held and still help, without those
+// that bring Name and Size.
 type Progress struct {
 	FileID uint32
 	Have   int

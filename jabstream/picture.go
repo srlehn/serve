@@ -52,14 +52,19 @@ func (s *Stream) pictureOptions(options PictureOptions) (PictureOptions, error) 
 	if options.FPS > maxGIFFPS {
 		return options, fmt.Errorf("jabstream: a GIF shows at most %d codes a second", maxGIFFPS)
 	}
-	// neither format allows every control character
-	options.Note = strings.Map(func(c rune) rune {
+	options.Note = printable(options.Note)
+	return options, nil
+}
+
+// printable replaces the control characters, of which neither format allows
+// every one in a text.
+func printable(note string) string {
+	return strings.Map(func(c rune) rune {
 		if unicode.IsControl(c) {
 			return ' '
 		}
 		return c
-	}, options.Note)
-	return options, nil
+	}, note)
 }
 
 // EnoughCodes returns how many codes a receiver needs that sees each of them
@@ -171,17 +176,24 @@ func gifNote(out []byte, note string) []byte {
 	return append(out, 0)
 }
 
-// WritePNG writes the first code as a PNG in its exact colors, which for a
-// still stream is all there is.
+// WritePNG is WriteCodePNG for the first code, which for a still stream is all
+// there is.
 func (s *Stream) WritePNG(w io.Writer, options PictureOptions) error {
-	options.FPS = 1 // of no meaning here
-	options, err := s.pictureOptions(options)
-	if err != nil {
-		return err
-	}
 	code, err := s.firstCode()
 	if err != nil {
 		return err
+	}
+	options.ModulePx = cmp.Or(options.ModulePx, s.opt.ModulePx)
+	return WriteCodePNG(w, code, options)
+}
+
+// WriteCodePNG writes a code of one pixel a module, as Plain and
+// Stream.Modules return it, as a PNG in its exact colors. Of the options it
+// uses ModulePx, where 0 stands for 1, and Note.
+func WriteCodePNG(w io.Writer, code *image.Paletted, options PictureOptions) error {
+	options.ModulePx = cmp.Or(options.ModulePx, 1)
+	if options.ModulePx < 0 {
+		return fmt.Errorf("jabstream: no picture has %d pixels a module", options.ModulePx)
 	}
 	var out bytes.Buffer
 	if err := (&png.Encoder{CompressionLevel: png.BestCompression}).Encode(&out, enlarge(code, options.ModulePx)); err != nil {
@@ -193,9 +205,9 @@ func (s *Stream) WritePNG(w io.Writer, options PictureOptions) error {
 	// not have to guess.
 	picture := pngChunk(bytes.Clone(data[:header]), `sRGB`, "\x00")
 	if options.Note != `` {
-		picture = pngChunk(picture, `iTXt`, "Description\x00\x00\x00\x00\x00"+options.Note)
+		picture = pngChunk(picture, `iTXt`, "Description\x00\x00\x00\x00\x00"+printable(options.Note))
 	}
-	_, err = w.Write(append(picture, data[header:]...))
+	_, err := w.Write(append(picture, data[header:]...))
 	return err
 }
 
