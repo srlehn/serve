@@ -14,11 +14,9 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
-	"image"
 	"io"
 	"io/fs"
 	"log"
-	"math"
 	"math/big"
 	"mime"
 	"mime/multipart"
@@ -32,7 +30,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	qrcode "github.com/skip2/go-qrcode"
@@ -54,25 +51,6 @@ const (
 	// filesPath is the address of the served directory. Below it is nothing
 	// else, so that no file's name can be one of serve's own addresses.
 	filesPath = `/f/`
-
-	// Limits of the settings a /jab/ request may choose. Version and
-	// ECC span what JAB Code defines, and an area holds no more than
-	// nine of the largest symbols, so the rate bounds the work one LAN
-	// client can ask for.
-	maxJABVersion = 32
-	maxJABECC     = 10
-	minJABFPS     = 0.1
-	maxJABFPS     = 60
-	// The page draws the codes, so the module size of a request is only
-	// noted, up to more than any screen has room for.
-	maxShownModulePx = 1000
-
-	// everyCode is the redundancy that makes a stream send coded parts
-	// without end: the format's 2^32 part indices before it repeats
-	// one. A short loop brings back the symbols that a camera failed to
-	// read, and a receiver may need one of them to finish; new coded
-	// parts serve it as well, in another symbol.
-	everyCode = math.MaxFloat64
 )
 
 type byteSizeValue int64
@@ -180,8 +158,7 @@ type server struct {
 	iconPNG     []byte
 	debugFeatures
 	archiveStatuses archiveStatusStore
-	parts           partMemory
-	jabStreams      atomic.Int64 // numbers the /jab/ streams
+	jabStreams      webui.JABStreams
 }
 
 func newServer(files fs.FS, uploadRoot *os.Root, logger *log.Logger, uploadLimit int64) (*server, error) {
@@ -202,6 +179,7 @@ func newServer(files fs.FS, uploadRoot *os.Root, logger *log.Logger, uploadLimit
 		logger:      logger,
 		uploadLimit: uploadLimit,
 	}
+	s.jabStreams.Logger = logger
 	if uploadRoot != nil && sameFileSystem(files, uploadRoot.FS()) {
 		s.archiveRoot = uploadRoot
 	}
@@ -665,7 +643,7 @@ func serveStatic(contentType string, data []byte) http.HandlerFunc {
 	var gz []byte
 	return func(w http.ResponseWriter, req *http.Request) {
 		if req.Method != http.MethodGet && req.Method != http.MethodHead {
-			methodNotAllowed(w, http.MethodGet, http.MethodHead)
+			webui.MethodNotAllowed(w, http.MethodGet, http.MethodHead)
 			return
 		}
 		w.Header().Set(`Content-Type`, contentType)
@@ -690,11 +668,6 @@ func serveStatic(contentType string, data []byte) http.HandlerFunc {
 		}
 		w.Write(data)
 	}
-}
-
-func methodNotAllowed(w http.ResponseWriter, methods ...string) {
-	w.Header().Set(`Allow`, strings.Join(methods, `, `))
-	http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
 }
 
 // loopbackHost reports whether the request host is localhost or a
@@ -750,7 +723,7 @@ func connectionURL(req *http.Request, targetPath string) string {
 
 func (s *server) qrurl(w http.ResponseWriter, req *http.Request) {
 	if req.Method != http.MethodGet && req.Method != http.MethodHead {
-		methodNotAllowed(w, http.MethodGet, http.MethodHead)
+		webui.MethodNotAllowed(w, http.MethodGet, http.MethodHead)
 		return
 	}
 	target := connectionURL(req, req.URL.Query().Get(`path`))
@@ -828,10 +801,7 @@ func (s *server) openUploadPath(name string) (*os.File, os.FileInfo, error) {
 }
 
 func (s *server) requestError(w http.ResponseWriter, req *http.Request, status int, message string, err error) {
-	if err != nil {
-		s.logger.Printf("request method=%q path=%q status=%d error=%q", req.Method, req.URL.Path, status, err.Error())
-	}
-	http.Error(w, message, status)
+	webui.RequestError(s.logger, w, req, status, message, err)
 }
 
 // barcodeSource resolves the transfer target of a barcode sender: a
@@ -906,14 +876,14 @@ func (s *server) barcodePayload(w http.ResponseWriter, req *http.Request, source
 // network.
 func (s *server) qr(w http.ResponseWriter, req *http.Request) {
 	if req.Method != http.MethodGet {
-		methodNotAllowed(w, http.MethodGet)
+		webui.MethodNotAllowed(w, http.MethodGet)
 		return
 	}
 	source, ok := s.barcodeSource(w, req, `/qr/`)
 	if !ok {
 		return
 	}
-	options, err := qrOptions(req.URL.Query())
+	options, err := webui.QROptions(req.URL.Query())
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
@@ -955,139 +925,12 @@ func (s *server) qr(w http.ResponseWriter, req *http.Request) {
 	}
 }
 
-func qrOptions(query url.Values) (qrstream.Options, error) {
-	options := qrstream.Options{ModulePx: 1, Fountain: true, Redundancy: everyCode, Still: true}
-	if value := query.Get("ecc"); value != "" {
-		var err error
-		options.Level, err = qrstream.ParseLevel(value)
-		if err != nil {
-			return options, err
-		}
-	}
-	if value := query.Get("fps"); value != "" {
-		fps, err := strconv.ParseFloat(value, 64)
-		if err != nil || !(fps >= 0.1 && fps <= 60) {
-			return options, errors.New("fps must be a number from 0.1 to 60")
-		}
-		options.FPS = fps
-	}
-	var err error
-	options.NoEarlyName, err = noEarlyName(query)
-	return options, err
-}
-
-// noEarlyName reads whether a stream keeps the file's name for its end.
-func noEarlyName(query url.Values) (bool, error) {
-	switch query.Get(`name`) {
-	case ``, `1`:
-		return false, nil
-	case `0`:
-		return true, nil
-	}
-	return false, errors.New(`name must be 1 to send the file's name early or 0 to send it with the file only`)
-}
-
-// jabOptions reads the stream settings of a /jab/ request. A setting
-// the query leaves out keeps jabstream's default. The error text is
-// meant for the client.
-func jabOptions(query url.Values, maxModulePx int) (*jabstream.Options, error) {
-	options := jabstream.Options{Fountain: true, Redundancy: everyCode, Still: true}
-	if value := query.Get(`colors`); value != `` {
-		colors, err := strconv.Atoi(value)
-		if err != nil || !slices.Contains(jabstream.SupportedColors(), colors) {
-			return nil, fmt.Errorf(`unsupported color count; this build supports %v`, jabstream.SupportedColors())
-		}
-		options.Plan.Colors = colors
-	}
-	for _, setting := range []struct {
-		name   string
-		target *int
-		max    int
-	}{
-		{`ecc`, &options.Plan.ECC, maxJABECC},
-		{`version`, &options.Plan.Version, maxJABVersion},
-		{`module`, &options.ModulePx, maxModulePx},
-	} {
-		value := query.Get(setting.name)
-		if value == `` {
-			continue
-		}
-		n, err := strconv.Atoi(value)
-		if err != nil || n < 1 || n > setting.max {
-			return nil, fmt.Errorf(`%s must be a whole number from 1 to %d`, setting.name, setting.max)
-		}
-		*setting.target = n
-	}
-	switch query.Get(`single`) {
-	case ``, `0`:
-	case `1`:
-		if query.Get(`area`) == `` {
-			return nil, errors.New(`single needs an area`)
-		}
-		options.Plan.Single = true
-	default:
-		return nil, errors.New(`single must be 1 for an area of one symbol or 0 for docked ones`)
-	}
-	if value := query.Get(`area`); value != `` {
-		area, err := parseArea(value)
-		if err != nil {
-			return nil, err
-		}
-		if options.Plan.Version != 0 {
-			return nil, errors.New(`area and version exclude each other`)
-		}
-		options.Plan.Area = area
-	}
-	switch query.Get(`quiet`) {
-	case ``, `1`:
-	case `0`:
-		options.Plan.NoQuietZone = true
-	default:
-		return nil, errors.New(`quiet must be 1 for a quiet zone around the code or 0 for none`)
-	}
-	if value := query.Get(`fps`); value != `` {
-		fps, err := strconv.ParseFloat(value, 64)
-		// the accepted range is tested, not the rejected one, so that
-		// NaN, which ParseFloat reads, fails
-		if inRange := fps >= minJABFPS && fps <= maxJABFPS; err != nil || !inRange {
-			return nil, fmt.Errorf(`fps must be a number from %g to %d`, minJABFPS, maxJABFPS)
-		}
-		options.FPS = fps
-	}
-	var err error
-	if options.NoEarlyName, err = noEarlyName(query); err != nil {
-		return nil, err
-	}
-	return &options, nil
-}
-
-// parseArea reads a rectangle in modules such as 239x135.
-func parseArea(value string) (image.Point, error) {
-	errArea := errors.New(`area must be a width and height in modules such as 239x135`)
-	width, height, ok := strings.Cut(value, `x`)
-	if !ok {
-		return image.Point{}, errArea
-	}
-	var area image.Point
-	for _, side := range []struct {
-		text   string
-		target *int
-	}{{width, &area.X}, {height, &area.Y}} {
-		n, err := strconv.ParseUint(side.text, 10, 16)
-		if err != nil || n == 0 {
-			return image.Point{}, errArea
-		}
-		*side.target = int(n)
-	}
-	return area, nil
-}
-
 // jab serves the file or directory archive named after /jab/ as an
 // endless stream of JAB Code symbols, the higher-density color peer of
 // the QR sender with the same per-request guarantees. The query may
-// choose the stream's settings, see jabOptions. A stream goes on with
+// choose the stream's settings, see webui.JABOptions. A stream goes on with
 // the parts after the last one sent of the same file, whatever its
-// settings, see partMemory. A file that one symbol completes is shown as
+// settings. A file that one symbol completes is shown as
 // one still code instead. The start and the end of a stream are logged
 // with its number, its first part and all its settings, because the
 // fileID alone does not tell two streams of one file apart, and with
@@ -1100,10 +943,10 @@ func parseArea(value string) (image.Point, error) {
 // no fps is steered.
 func (s *server) jab(w http.ResponseWriter, req *http.Request) {
 	if req.Method != http.MethodGet {
-		methodNotAllowed(w, http.MethodGet)
+		webui.MethodNotAllowed(w, http.MethodGet)
 		return
 	}
-	options, err := jabOptions(req.URL.Query(), maxShownModulePx)
+	options, err := webui.JABOptions(req.URL.Query(), webui.MaxShownModulePx)
 	if err != nil {
 		s.requestError(w, req, http.StatusBadRequest, err.Error(), err)
 		return
@@ -1127,51 +970,7 @@ func (s *server) jab(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	steered := req.URL.Query().Get(`fps`) == `` && !st.Still()
-	s.sendJAB(w, req, s.jabStreams.Add(1), req.URL.Path, st, steered)
-}
-
-// sendJAB sends the stream number id, going on after the parts of its file
-// that went out before, and logs it under path.
-func (s *server) sendJAB(w http.ResponseWriter, req *http.Request, id int64, path string, st *jabstream.Stream, steered bool) {
-	used := st.Options()
-	sender := &jabstream.Sender{Stream: st}
-	if !st.Still() {
-		sender.First = s.parts.first(st.FileID())
-	}
-	watch := s.watch(id, path, st, sender, steered)
-	defer watch.close()
-	sender.Sent = func(part uint64, parts []int, at time.Time) {
-		next := part
-		for _, n := range parts {
-			next += uint64(n)
-		}
-		// a still code has the first parts, whatever went out before it
-		if !st.Still() {
-			s.parts.sent(st.FileID(), next)
-		}
-		watch.sent(part, parts, at)
-	}
-	geometry := fmt.Sprintf(`version=%d`, used.Plan.Version)
-	if area := used.Plan.Area; area != (image.Point{}) {
-		geometry = fmt.Sprintf(`area=%dx%d`, area.X, area.Y)
-	}
-	if used.Plan.Single {
-		geometry += ` single=1`
-	}
-	if st.Still() {
-		geometry += ` still=1`
-	}
-	if used.Plan.NoQuietZone {
-		geometry += ` quiet=0`
-	}
-	if used.NoEarlyName {
-		geometry += ` name=0`
-	}
-	stream := fmt.Sprintf("stream=%d first=%d path=%q file_id=%08x bytes=%d colors=%d ecc=%d %s module=%d fps=%g",
-		id, sender.First, path, st.FileID(), st.MessageBytes(), used.Plan.Colors, used.Plan.ECC, geometry, used.ModulePx, used.FPS)
-	s.logger.Printf(`jab stream start t=%d %s`, time.Now().UnixMilli(), stream)
-	sender.ServeHTTP(w, req)
-	s.logger.Printf(`jab stream end t=%d %s`, time.Now().UnixMilli(), stream)
+	s.jabStreams.Send(w, req, s.jabStreams.Number(), req.URL.Path, st, steered)
 }
 
 type listingIcon string
@@ -1511,32 +1310,16 @@ func listingFileIcon(name string) listingIcon {
 	}
 }
 
-func sameOrigin(req *http.Request) bool {
-	origin := req.Header.Get(`Origin`)
-	if origin == `` {
-		return true
-	}
-	u, err := url.Parse(origin)
-	if err != nil || u.Host == `` {
-		return false
-	}
-	scheme := `http`
-	if req.TLS != nil {
-		scheme = `https`
-	}
-	return u.Scheme == scheme && u.Host == req.Host
-}
-
 func (s *server) upload(w http.ResponseWriter, req *http.Request) {
 	if s.uploadRoot == nil {
 		http.NotFound(w, req)
 		return
 	}
 	if req.Method != http.MethodPost {
-		methodNotAllowed(w, http.MethodPost)
+		webui.MethodNotAllowed(w, http.MethodPost)
 		return
 	}
-	if !sameOrigin(req) {
+	if !webui.SameOrigin(req) {
 		http.Error(w, http.StatusText(http.StatusForbidden), http.StatusForbidden)
 		return
 	}

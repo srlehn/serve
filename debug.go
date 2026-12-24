@@ -7,18 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
-	"io"
 	"log"
 	"net/http"
+	"os"
 	"slices"
-	"strings"
-	"time"
 
 	"github.com/spf13/pflag"
-	"github.com/srlehn/serve/jabstream"
+	"github.com/srlehn/serve/internal/fieldtest"
 )
-
-const maxClientLog = 16 << 10
 
 // debugFeatures are what helps to develop serve and the receiving apps.
 // They take in, store and show what a transfer does, so only a build with
@@ -26,9 +22,9 @@ const maxClientLog = 16 << 10
 // set. nodebug.go stands in for them in every other build.
 type debugFeatures struct {
 	browserLogging bool
-	frameStore     *frameStore
-	diag           *decoderDiag // nil unless --decoder-diag is set
-	runs           *conductor   // nil unless --run-script is set
+	frameStore     *fieldtest.FrameStore // nil unless --store-frames is set
+	diag           *fieldtest.Diag       // nil unless --decoder-diag is set
+	runs           *fieldtest.Conductor  // nil unless --run-script is set
 }
 
 // debugParts redefine the blocks that index.html.template leaves empty.
@@ -44,15 +40,16 @@ var workerLog []byte
 func debugFlags(flags *pflag.FlagSet) func(*server) error {
 	browserLogging := flags.Bool(`browser-log`, false, `log browser scanner diagnostics`)
 	storeFrames := flags.String(`store-frames`, ``, "store scanned camera frames as PNGs with this filename `PREFIX`, plus a metadata log (trailing / stores into a directory)")
-	decoderDiag := flags.String(`decoder-diag`, ``, `take a receiving decoder's records at `+decoderDiagPath+", log each JAB symbol sent, and steer the rate of JAB streams that set none; the logs get this filename `PREFIX` (trailing / stores into a directory)")
-	runScript := flags.String(`run-script`, ``, `lead hands-free test runs of a receiver at `+runPath+" by this script `FILE` (requires --decoder-diag)")
+	decoderDiag := flags.String(`decoder-diag`, ``, `take a receiving decoder's records at `+fieldtest.RecordsPath+", log each JAB symbol sent, and steer the rate of JAB streams that set none; the logs get this filename `PREFIX` (trailing / stores into a directory)")
+	runScript := flags.String(`run-script`, ``, `lead hands-free test runs of a receiver at `+fieldtest.RunPath+" by this script `FILE` (requires --decoder-diag)")
 	return func(s *server) error {
 		s.browserLogging = *browserLogging
 		if *storeFrames != `` {
-			s.frameStore = newFrameStore(*storeFrames)
+			s.frameStore = fieldtest.NewFrameStore(*storeFrames, s.logger)
 		}
 		if *decoderDiag != `` {
-			s.diag = newDecoderDiag(*decoderDiag, s.logger)
+			s.diag = fieldtest.NewDiag(*decoderDiag, s.logger)
+			s.jabStreams.Watch = s.diag.Watch
 		}
 		if *runScript == `` {
 			return nil
@@ -60,12 +57,12 @@ func debugFlags(flags *pflag.FlagSet) func(*server) error {
 		if s.diag == nil {
 			return errors.New("--run-script needs --decoder-diag for the records")
 		}
-		runs, err := newConductor(s, *runScript)
+		runs, err := fieldtest.NewConductor(func() ([]byte, error) { return os.ReadFile(*runScript) }, s.diag, &s.jabStreams, s.frameStore != nil)
 		if err != nil {
 			return fmt.Errorf(`run script: %w`, err)
 		}
 		s.runs = runs
-		log.Printf(`hands-free runs: open http://localhost%s%s on this display`, httpPort, runPath)
+		log.Printf(`hands-free runs: open http://localhost%s%s on this display`, httpPort, fieldtest.RunPath)
 		return nil
 	}
 }
@@ -76,17 +73,16 @@ func debugTemplates(t *template.Template) (*template.Template, error) {
 
 func (s *server) debugRoutes(mux *http.ServeMux) {
 	if s.browserLogging {
-		mux.HandleFunc("/log", s.clientLog)
+		mux.HandleFunc(fieldtest.LogPath, fieldtest.ClientLog(s.logger))
 	}
 	if s.frameStore != nil {
-		mux.HandleFunc(frameStorePath, s.storeFrame)
+		s.frameStore.Register(mux)
 	}
 	if s.diag != nil {
-		mux.HandleFunc(decoderDiagPath, s.decoderRecords)
-		mux.HandleFunc(streamRatePath, s.streamRate)
+		s.diag.Register(mux)
 	}
 	if s.runs != nil {
-		s.runs.register(mux)
+		s.runs.Register(mux)
 	}
 }
 
@@ -100,7 +96,7 @@ type debugPageData struct {
 func (d *debugFeatures) debugPage() any {
 	page := debugPageData{BrowserLogging: d.browserLogging, DecoderDiag: d.diag != nil}
 	if d.frameStore != nil {
-		page.FrameStoreURL = frameStorePath
+		page.FrameStoreURL = fieldtest.FramesPath
 	}
 	return page
 }
@@ -120,57 +116,4 @@ func (d *debugFeatures) worker(script []byte) http.HandlerFunc {
 		}
 		plain(w, req)
 	}
-}
-
-// streamWatch shows one JAB stream to the decoder diagnostics, if they
-// are on.
-type streamWatch struct {
-	diag *decoderDiag
-	live *liveStream
-}
-
-func (d *debugFeatures) watch(id int64, path string, st *jabstream.Stream, sender *jabstream.Sender, steered bool) streamWatch {
-	if d.diag == nil {
-		return streamWatch{}
-	}
-	return streamWatch{d.diag, d.diag.open(id, path, st, sender, steered, time.Now())}
-}
-
-func (w streamWatch) sent(part uint64, parts []int, at time.Time) {
-	if w.diag != nil {
-		w.diag.sent(w.live, int64(part), parts, at)
-	}
-}
-
-func (w streamWatch) close() {
-	if w.diag != nil {
-		w.diag.close(w.live, time.Now())
-	}
-}
-
-func (s *server) clientLog(w http.ResponseWriter, req *http.Request) {
-	if req.Method != http.MethodPost {
-		methodNotAllowed(w, http.MethodPost)
-		return
-	}
-	if !sameOrigin(req) {
-		http.Error(w, http.StatusText(http.StatusForbidden), http.StatusForbidden)
-		return
-	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, req.Body, maxClientLog))
-	if err != nil {
-		status := http.StatusBadRequest
-		message := `could not read browser log`
-		var maxErr *http.MaxBytesError
-		if errors.As(err, &maxErr) {
-			status = http.StatusRequestEntityTooLarge
-			message = `browser log is too large`
-		}
-		s.requestError(w, req, status, message, err)
-		return
-	}
-	if message := strings.TrimSpace(string(body)); message != `` {
-		s.logger.Printf("browser message=%q", message)
-	}
-	w.WriteHeader(http.StatusNoContent)
 }

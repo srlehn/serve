@@ -1,12 +1,8 @@
-//go:build serve_debug
-
-package main
+package fieldtest
 
 import (
-	"bufio"
 	"bytes"
 	"compress/gzip"
-	"encoding/json"
 	"fmt"
 	"image"
 	"io"
@@ -14,75 +10,21 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/srlehn/serve/internal/webui"
 	"github.com/srlehn/serve/jabstream"
 )
 
-func readJSONLines(t *testing.T, path string) []map[string]any {
-	t.Helper()
-	f, err := os.Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	var out []map[string]any
-	scanner := bufio.NewScanner(f)
-	for scanner.Scan() {
-		var line map[string]any
-		if err := json.Unmarshal(scanner.Bytes(), &line); err != nil {
-			t.Fatalf("%s: %v in %q", path, err, scanner.Text())
-		}
-		out = append(out, line)
-	}
-	if err := scanner.Err(); err != nil {
-		t.Fatal(err)
-	}
-	return out
-}
-
-func TestDecoderDiagLogsEachSymbol(t *testing.T) {
-	srv, dir := testServerWithDebug(t, log.New(io.Discard, ``, 0), `--decoder-diag`, t.TempDir()+`/`)
-	if err := os.WriteFile(filepath.Join(dir, `f.bin`), streamData(), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	barcodeStreamFrames(t, srv.jab, `/jab/f.bin?fps=60`, 3)
-	barcodeStreamFrames(t, srv.jab, `/jab/f.bin`, 1)
-	events := readJSONLines(t, srv.diag.displayPath)
-	var got []string
-	for _, e := range events {
-		switch e[`event`] {
-		case `start`:
-			got = append(got, fmt.Sprintf(`start %v first=%v steered=%v`, e[`stream`], e[`first`], e[`steered`]))
-		case `symbol`:
-			got = append(got, fmt.Sprintf(`symbol %v seq=%v`, e[`stream`], e[`seq`]))
-		default:
-			got = append(got, fmt.Sprintf(`%v %v`, e[`event`], e[`stream`]))
-		}
-		if _, ok := e[`t`].(float64); !ok {
-			t.Errorf("event %v has no time", e)
-		}
-	}
-	base := jabPartsPerFrame(t, jabstream.Plan{})
-	want := []string{
-		`start 1 first=0 steered=false`, `symbol 1 seq=0`,
-		fmt.Sprintf(`symbol 1 seq=%d`, base), fmt.Sprintf(`symbol 1 seq=%d`, 2*base), `end 1`,
-		fmt.Sprintf(`start 2 first=%d steered=true`, 3*base), fmt.Sprintf(`symbol 2 seq=%d`, 3*base), `end 2`,
-	}
-	if strings.Join(got, "\n") != strings.Join(want, "\n") {
-		t.Errorf("display log:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
-	}
-}
-
 func TestDecoderRecordsIntake(t *testing.T) {
-	srv, _ := testServerWithDebug(t, log.New(io.Discard, ``, 0), `--decoder-diag`, t.TempDir()+`/`)
-	mux := srv.mux()
+	d := NewDiag(t.TempDir()+`/`, log.New(io.Discard, ``, 0))
+	mux := http.NewServeMux()
+	d.Register(mux)
 	post := func(body []byte, header map[string]string) int {
-		req := httptest.NewRequest(http.MethodPost, decoderDiagPath, bytes.NewReader(body))
+		req := httptest.NewRequest(http.MethodPost, RecordsPath, bytes.NewReader(body))
 		for k, v := range header {
 			req.Header.Set(k, v)
 		}
@@ -128,12 +70,12 @@ func TestDecoderRecordsIntake(t *testing.T) {
 		}
 	}
 	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, decoderDiagPath, nil))
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, RecordsPath, nil))
 	if rec.Code != http.StatusMethodNotAllowed {
 		t.Errorf("GET status = %d, want 405", rec.Code)
 	}
 
-	stored, err := os.ReadFile(srv.diag.decoderPath)
+	stored, err := os.ReadFile(d.decoderPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,13 +85,6 @@ func TestDecoderRecordsIntake(t *testing.T) {
 	if string(stored) != want {
 		t.Errorf("stored records:\n%s\nwant:\n%s", stored, want)
 	}
-
-	plainSrv, _ := testServer(t)
-	rec = httptest.NewRecorder()
-	plainSrv.mux().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, decoderDiagPath, strings.NewReader(`{}`)))
-	if rec.Code == http.StatusNoContent {
-		t.Error("records were taken without --decoder-diag")
-	}
 }
 
 // The simulated receiver reads every symbol up to 8 a second and none
@@ -157,8 +92,8 @@ func TestDecoderRecordsIntake(t *testing.T) {
 // steerStep and settles on the last rate below 8.
 func TestSteeringSettlesOnTheBestRate(t *testing.T) {
 	var logged bytes.Buffer
-	d := newDecoderDiag(t.TempDir()+`/`, log.New(&logged, ``, 0))
-	st, err := jabstream.Encode(`f.bin`, []byte(`payload`), &jabstream.Options{Fountain: true, Redundancy: everyCode, FPS: 5})
+	d := NewDiag(t.TempDir()+`/`, log.New(&logged, ``, 0))
+	st, err := jabstream.Encode(`f.bin`, []byte(`payload`), &jabstream.Options{Fountain: true, Redundancy: webui.EveryCode, FPS: 5})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,8 +149,8 @@ func TestSteeringSettlesOnTheBestRate(t *testing.T) {
 // though the search begins with a faster one.
 func TestSteeringGoesBelowTheFirstRate(t *testing.T) {
 	var logged bytes.Buffer
-	d := newDecoderDiag(t.TempDir()+`/`, log.New(&logged, ``, 0))
-	st, err := jabstream.Encode(`f.bin`, []byte(`payload`), &jabstream.Options{Fountain: true, Redundancy: everyCode, FPS: 15})
+	d := NewDiag(t.TempDir()+`/`, log.New(&logged, ``, 0))
+	st, err := jabstream.Encode(`f.bin`, []byte(`payload`), &jabstream.Options{Fountain: true, Redundancy: webui.EveryCode, FPS: 15})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -265,8 +200,8 @@ func TestSteeringIgnoresAReceiverThatLooksAway(t *testing.T) {
 		},
 	} {
 		var logged bytes.Buffer
-		d := newDecoderDiag(t.TempDir()+`/`, log.New(&logged, ``, 0))
-		st, err := jabstream.Encode(`f.bin`, []byte(`payload`), &jabstream.Options{Fountain: true, Redundancy: everyCode, FPS: 5})
+		d := NewDiag(t.TempDir()+`/`, log.New(&logged, ``, 0))
+		st, err := jabstream.Encode(`f.bin`, []byte(`payload`), &jabstream.Options{Fountain: true, Redundancy: webui.EveryCode, FPS: 5})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -313,7 +248,7 @@ func TestSteeringIgnoresAReceiverThatLooksAway(t *testing.T) {
 // without the primary counts too, and one of the primary alone does not
 // count for the whole code.
 func TestDiagnosticsCountDockedSymbols(t *testing.T) {
-	st, err := jabstream.Encode(`f.bin`, []byte(`payload`), &jabstream.Options{Plan: jabstream.Plan{Area: image.Pt(86, 66)}, Fountain: true, Redundancy: everyCode})
+	st, err := jabstream.Encode(`f.bin`, []byte(`payload`), &jabstream.Options{Plan: jabstream.Plan{Area: image.Pt(86, 66)}, Fountain: true, Redundancy: webui.EveryCode})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -348,7 +283,7 @@ func TestDiagnosticsCountDockedSymbols(t *testing.T) {
 		}, per},
 	} {
 		var logged bytes.Buffer
-		d := newDecoderDiag(t.TempDir()+`/`, log.New(&logged, ``, 0))
+		d := NewDiag(t.TempDir()+`/`, log.New(&logged, ``, 0))
 		now := time.UnixMilli(1_800_000_000_000)
 		ls := d.open(1, `/jab/f.bin`, st, &jabstream.Sender{Stream: st}, false, now)
 		end := now.Add(steerSettle + steerWindow + steerLag)
@@ -371,19 +306,20 @@ func TestDiagnosticsCountDockedSymbols(t *testing.T) {
 // The page asks for the rate of the newest stream of the path it shows,
 // sending the path as the browser escaped it.
 func TestStreamRateNamesTheNewestStream(t *testing.T) {
-	srv, _ := testServerWithDebug(t, log.New(io.Discard, ``, 0), `--decoder-diag`, t.TempDir()+`/`)
-	st, err := jabstream.Encode(`a b.bin`, []byte(`payload`), &jabstream.Options{Fountain: true, Redundancy: everyCode})
+	d := NewDiag(t.TempDir()+`/`, log.New(io.Discard, ``, 0))
+	st, err := jabstream.Encode(`a b.bin`, []byte(`payload`), &jabstream.Options{Fountain: true, Redundancy: webui.EveryCode})
 	if err != nil {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	srv.diag.open(1, `/jab/a b.bin`, st, &jabstream.Sender{Stream: st}, true, now)
+	d.open(1, `/jab/a b.bin`, st, &jabstream.Sender{Stream: st}, true, now)
 	newer := &jabstream.Sender{Stream: st}
-	srv.diag.open(2, `/jab/a b.bin`, st, newer, true, now)
+	d.open(2, `/jab/a b.bin`, st, newer, true, now)
 	if err := newer.SetFPS(6.25); err != nil {
 		t.Fatal(err)
 	}
-	mux := srv.mux()
+	mux := http.NewServeMux()
+	d.Register(mux)
 	for query, want := range map[string]struct {
 		code int
 		body string
@@ -393,13 +329,13 @@ func TestStreamRateNamesTheNewestStream(t *testing.T) {
 		`?path=%25zz`:            {http.StatusBadRequest, ``},
 	} {
 		rec := httptest.NewRecorder()
-		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, streamRatePath+query, nil))
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, RatePath+query, nil))
 		if rec.Code != want.code || want.body != `` && rec.Body.String() != want.body {
 			t.Errorf("%s: %d %q, want %d %q", query, rec.Code, rec.Body.String(), want.code, want.body)
 		}
 	}
 	rec := httptest.NewRecorder()
-	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, streamRatePath, nil))
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, RatePath, nil))
 	if rec.Code != http.StatusMethodNotAllowed {
 		t.Errorf("POST status = %d, want 405", rec.Code)
 	}

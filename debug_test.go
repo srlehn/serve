@@ -3,14 +3,11 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
-	"errors"
-	"image"
-	"image/color"
-	"image/png"
+	"fmt"
 	"io"
-	"io/fs"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -20,6 +17,8 @@ import (
 	"testing"
 
 	"github.com/spf13/pflag"
+	"github.com/srlehn/serve/internal/fieldtest"
+	"github.com/srlehn/serve/jabstream"
 )
 
 // testServerWithDebug returns a server with the debug features that args
@@ -38,149 +37,63 @@ func testServerWithDebug(t *testing.T, logger *log.Logger, args ...string) (*ser
 	return srv, dir
 }
 
-func TestStoreFrameRoundTrip(t *testing.T) {
-	prefix := filepath.Join(t.TempDir(), `field-`)
-	srv, _ := testServerWithDebug(t, log.New(io.Discard, ``, 0), `--store-frames`, prefix)
-	handler := srv.mux()
-
-	// arbitrary alpha proves the store is lossless beyond the
-	// opaque frames a real camera produces
-	img := image.NewNRGBA(image.Rect(0, 0, 3, 2))
-	for i := range img.Pix {
-		img.Pix[i] = uint8(i * 7)
-	}
-	target := frameStorePath + `?w=3&h=2&vw=6&vh=4&zoom=2.00&crop=1.33&backend=jab&t=1721&seq=5&dropped=2&file_id=46b77308`
-	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, target, bytes.NewReader(img.Pix)))
-	if rec.Code != http.StatusNoContent {
-		t.Fatalf("store status = %d, body %q", rec.Code, rec.Body.String())
-	}
-
-	pngs, err := filepath.Glob(prefix + `*.png`)
-	if err != nil || len(pngs) != 1 {
-		t.Fatalf("stored PNGs = %v, %v; want exactly one", pngs, err)
-	}
-	f, err := os.Open(pngs[0])
+func readJSONLines(t *testing.T, path string) []map[string]any {
+	t.Helper()
+	f, err := os.Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	decoded, err := png.Decode(f)
-	if err != nil {
+	var out []map[string]any
+	scanner := bufio.NewScanner(f)
+	for scanner.Scan() {
+		var line map[string]any
+		if err := json.Unmarshal(scanner.Bytes(), &line); err != nil {
+			t.Fatalf("%s: %v in %q", path, err, scanner.Text())
+		}
+		out = append(out, line)
+	}
+	if err := scanner.Err(); err != nil {
 		t.Fatal(err)
 	}
-	if !decoded.Bounds().Eq(img.Bounds()) {
-		t.Fatalf("stored frame bounds = %v, want %v", decoded.Bounds(), img.Bounds())
-	}
-	for y := 0; y < 2; y++ {
-		for x := 0; x < 3; x++ {
-			got := color.NRGBAModel.Convert(decoded.At(x, y)).(color.NRGBA)
-			if want := img.NRGBAAt(x, y); got != want {
-				t.Fatalf("stored pixel (%d,%d) = %v, want %v", x, y, got, want)
-			}
-		}
-	}
+	return out
+}
 
-	metaBytes, err := os.ReadFile(prefix + `frames.jsonl`)
-	if err != nil {
+func TestDecoderDiagLogsEachSymbol(t *testing.T) {
+	diag := t.TempDir()
+	srv, dir := testServerWithDebug(t, log.New(io.Discard, ``, 0), `--decoder-diag`, diag+`/`)
+	if err := os.WriteFile(filepath.Join(dir, `f.bin`), streamData(), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	var meta frameMeta
-	if err := json.Unmarshal(bytes.TrimSpace(metaBytes), &meta); err != nil {
-		t.Fatalf("metadata line %q: %v", metaBytes, err)
+	barcodeStreamFrames(t, srv.jab, `/jab/f.bin?fps=60`, 3)
+	barcodeStreamFrames(t, srv.jab, `/jab/f.bin`, 1)
+	logs, err := filepath.Glob(diag + `/*-display.jsonl`)
+	if err != nil || len(logs) != 1 {
+		t.Fatalf("display logs: %v, %v", logs, err)
 	}
-	if meta.File != filepath.Base(pngs[0]) || meta.Width != 3 || meta.Height != 2 ||
-		meta.VideoWidth != 6 || meta.VideoHeight != 4 || meta.Backend != `jab` || meta.PageTimeMS != 1721 {
-		t.Fatalf("metadata = %+v", meta)
-	}
-	if meta.Zoom != 2 || meta.CropZoom != 1.33 {
-		t.Fatalf("metadata zoom = %v crop = %v, want 2 and 1.33", meta.Zoom, meta.CropZoom)
-	}
-	if meta.Seq != 5 || meta.Dropped != 2 {
-		t.Fatalf("metadata seq = %d dropped = %d, want 5 and 2", meta.Seq, meta.Dropped)
-	}
-	if meta.FileID != `46b77308` {
-		t.Fatalf("metadata file_id = %q, want 46b77308", meta.FileID)
-	}
-}
-
-func TestStoreFrameWithoutFileID(t *testing.T) {
-	prefix := filepath.Join(t.TempDir(), `field-`)
-	srv, _ := testServerWithDebug(t, log.New(io.Discard, ``, 0), `--store-frames`, prefix)
-	rec := httptest.NewRecorder()
-	srv.mux().ServeHTTP(rec, httptest.NewRequest(http.MethodPost, frameStorePath+`?w=1&h=1`, bytes.NewReader(make([]byte, 4))))
-	if rec.Code != http.StatusNoContent {
-		t.Fatalf("store status = %d, body %q", rec.Code, rec.Body.String())
-	}
-	metaBytes, err := os.ReadFile(prefix + `frames.jsonl`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if bytes.Contains(metaBytes, []byte(`file_id`)) {
-		t.Fatalf("metadata without a file_id parameter carries one: %s", metaBytes)
-	}
-}
-
-func TestStoreFrameRejectsBadFrames(t *testing.T) {
-	prefix := filepath.Join(t.TempDir(), `field-`)
-	srv, _ := testServerWithDebug(t, log.New(io.Discard, ``, 0), `--store-frames`, prefix)
-	handler := srv.mux()
-
-	for name, tc := range map[string]struct {
-		method string
-		target string
-		body   []byte
-		status int
-	}{
-		`get`:             {http.MethodGet, frameStorePath + `?w=1&h=1`, nil, http.StatusMethodNotAllowed},
-		`zero width`:      {http.MethodPost, frameStorePath + `?w=0&h=2`, make([]byte, 8), http.StatusBadRequest},
-		`byte mismatch`:   {http.MethodPost, frameStorePath + `?w=2&h=2`, make([]byte, 8), http.StatusBadRequest},
-		`huge dimensions`: {http.MethodPost, frameStorePath + `?w=100000&h=100000`, make([]byte, 8), http.StatusBadRequest},
-		`file_id upper`:   {http.MethodPost, frameStorePath + `?w=1&h=1&file_id=46B77308`, make([]byte, 4), http.StatusBadRequest},
-		`file_id short`:   {http.MethodPost, frameStorePath + `?w=1&h=1&file_id=46b7730`, make([]byte, 4), http.StatusBadRequest},
-		`file_id long`:    {http.MethodPost, frameStorePath + `?w=1&h=1&file_id=46b773080`, make([]byte, 4), http.StatusBadRequest},
-		`file_id non-hex`: {http.MethodPost, frameStorePath + `?w=1&h=1&file_id=46b7730g`, make([]byte, 4), http.StatusBadRequest},
-		`file_id prefix`:  {http.MethodPost, frameStorePath + `?w=1&h=1&file_id=0x46b773`, make([]byte, 4), http.StatusBadRequest},
-		`file_id escape`:  {http.MethodPost, frameStorePath + `?w=1&h=1&file_id=%22%0A%7Bx%7D`, make([]byte, 4), http.StatusBadRequest},
-	} {
-		rec := httptest.NewRecorder()
-		handler.ServeHTTP(rec, httptest.NewRequest(tc.method, tc.target, bytes.NewReader(tc.body)))
-		if rec.Code != tc.status {
-			t.Errorf("%s: status = %d, want %d", name, rec.Code, tc.status)
+	events := readJSONLines(t, logs[0])
+	var got []string
+	for _, e := range events {
+		switch e[`event`] {
+		case `start`:
+			got = append(got, fmt.Sprintf(`start %v first=%v steered=%v`, e[`stream`], e[`first`], e[`steered`]))
+		case `symbol`:
+			got = append(got, fmt.Sprintf(`symbol %v seq=%v`, e[`stream`], e[`seq`]))
+		default:
+			got = append(got, fmt.Sprintf(`%v %v`, e[`event`], e[`stream`]))
+		}
+		if _, ok := e[`t`].(float64); !ok {
+			t.Errorf("event %v has no time", e)
 		}
 	}
-	if pngs, _ := filepath.Glob(prefix + `*.png`); len(pngs) != 0 {
-		t.Fatalf("rejected frames were stored: %v", pngs)
+	base := jabPartsPerFrame(t, jabstream.Plan{})
+	want := []string{
+		`start 1 first=0 steered=false`, `symbol 1 seq=0`,
+		fmt.Sprintf(`symbol 1 seq=%d`, base), fmt.Sprintf(`symbol 1 seq=%d`, 2*base), `end 1`,
+		fmt.Sprintf(`start 2 first=%d steered=true`, 3*base), fmt.Sprintf(`symbol 2 seq=%d`, 3*base), `end 2`,
 	}
-}
-
-// A session that stores nothing leaves no directory behind that looks as if
-// it did.
-func TestDataDirectoriesComeWithTheData(t *testing.T) {
-	run := filepath.Join(t.TempDir(), `run`)
-	frames, diag := filepath.Join(run, `frames`), filepath.Join(run, `diag`)
-	srv, _ := testServerWithDebug(t, log.New(io.Discard, ``, 0), `--store-frames`, frames+`/`, `--decoder-diag`, diag+`/`)
-	handler := srv.mux()
-	if _, err := os.Stat(run); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("before any data the directory gives %v, want it not to exist", err)
-	}
-	for _, tt := range []struct {
-		target, body, dir string
-	}{
-		{frameStorePath + `?w=1&h=1`, "\x00\x00\x00\x00", frames},
-		{decoderDiagPath, `{"outcome":"no_finders"}`, diag},
-	} {
-		if _, err := os.Stat(tt.dir); !errors.Is(err, fs.ErrNotExist) {
-			t.Errorf("%s before its data: %v, want it not to exist", tt.dir, err)
-		}
-		rec := httptest.NewRecorder()
-		handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, tt.target, strings.NewReader(tt.body)))
-		if rec.Code != http.StatusNoContent {
-			t.Fatalf("%s: status %d, body %q", tt.target, rec.Code, rec.Body.String())
-		}
-		if entries, err := os.ReadDir(tt.dir); err != nil || len(entries) == 0 {
-			t.Errorf("%s after its data: %d files, %v", tt.dir, len(entries), err)
-		}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("display log:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
 
@@ -222,7 +135,7 @@ func TestBrowserLoggingEnabledAndDefensive(t *testing.T) {
 		t.Fatalf("cross-origin log status = %d, want 403", rec.Code)
 	}
 
-	req = httptest.NewRequest(http.MethodPost, `http://serve.test/log`, strings.NewReader(strings.Repeat(`x`, maxClientLog+1)))
+	req = httptest.NewRequest(http.MethodPost, `http://serve.test/log`, strings.NewReader(strings.Repeat(`x`, 1<<20)))
 	req.Header.Set(`Origin`, `http://serve.test`)
 	rec = httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
@@ -241,8 +154,8 @@ func TestPageAsksForTheSteeredRate(t *testing.T) {
 	srv, _ := testServerWithDebug(t, log.New(io.Discard, ``, 0), `--decoder-diag`, t.TempDir()+`/`)
 	rec := httptest.NewRecorder()
 	srv.mux().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, `/f/`, nil))
-	if !strings.Contains(rec.Body.String(), streamRatePath) {
-		t.Errorf("the page does not ask %s", streamRatePath)
+	if !strings.Contains(rec.Body.String(), fieldtest.RatePath) {
+		t.Errorf("the page does not ask %s", fieldtest.RatePath)
 	}
 }
 

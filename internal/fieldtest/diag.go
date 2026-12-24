@@ -1,6 +1,6 @@
-//go:build serve_debug
-
-package main
+// Package fieldtest takes in what a receiving phone and a scanner page report
+// of a transfer, and leads hands-free test runs.
+package fieldtest
 
 import (
 	"bytes"
@@ -24,12 +24,13 @@ import (
 	"time"
 
 	"github.com/srlehn/serve/internal/barcodestream"
+	"github.com/srlehn/serve/internal/webui"
 	"github.com/srlehn/serve/jabstream"
 )
 
 const (
-	decoderDiagPath = `/diag`
-	streamRatePath  = `/diag/rate`
+	RecordsPath = `/diag`
+	RatePath    = `/diag/rate`
 	// maxDiagBatch bounds one posted batch of decoder records, before
 	// and after decompression.
 	maxDiagBatch = 4 << 20
@@ -45,15 +46,15 @@ const (
 	steerStep = 1.25
 	// writtenKept is how many recent codes of a stream are kept to
 	// match reads to: a minute at the highest rate.
-	writtenKept = maxJABFPS * 60
+	writtenKept = webui.MaxJABFPS * 60
 )
 
-// decoderDiag takes the decoder's records from a receiving phone in a
+// Diag takes the decoder's records from a receiving phone in a
 // debug session and stores them beside serve's own display log, a
 // line for each symbol as it goes out. From the two it reports per
 // stream what was shown, what was read and where unread frames
 // stopped, and it steers the rate of streams that left it to serve.
-type decoderDiag struct {
+type Diag struct {
 	displayPath string
 	decoderPath string
 	runPath     string // of hands-free runs
@@ -67,9 +68,10 @@ type decoderDiag struct {
 	lastRead *liveStream
 }
 
-func newDecoderDiag(prefix string, logger *log.Logger) *decoderDiag {
+// NewDiag returns diagnostics whose files begin with prefix.
+func NewDiag(prefix string, logger *log.Logger) *Diag {
 	start := time.Now().Format(`20060102-150405`)
-	return &decoderDiag{
+	return &Diag{
 		displayPath: prefix + start + `-display.jsonl`,
 		decoderPath: prefix + start + `-decoder.jsonl`,
 		runPath:     prefix + start + `-run.jsonl`,
@@ -176,7 +178,30 @@ func (ls *liveStream) saw(captureMS int64) {
 	}
 }
 
-func (d *decoderDiag) open(id int64, path string, st *jabstream.Stream, sender *jabstream.Sender, steered bool, at time.Time) *liveStream {
+// Register adds the addresses that take the records and tell the rate.
+func (d *Diag) Register(mux *http.ServeMux) {
+	mux.HandleFunc(RecordsPath, d.decoderRecords)
+	mux.HandleFunc(RatePath, d.streamRate)
+}
+
+// Watch logs a stream that begins, and steers it if it is steered. It is for
+// webui.JABStreams.
+func (d *Diag) Watch(id int64, path string, st *jabstream.Stream, sender *jabstream.Sender, steered bool) webui.JABWatch {
+	return streamWatch{d, d.open(id, path, st, sender, steered, time.Now())}
+}
+
+type streamWatch struct {
+	diag *Diag
+	live *liveStream
+}
+
+func (w streamWatch) Sent(part uint64, parts []int, at time.Time) {
+	w.diag.sent(w.live, int64(part), parts, at)
+}
+
+func (w streamWatch) Close() { w.diag.close(w.live, time.Now()) }
+
+func (d *Diag) open(id int64, path string, st *jabstream.Stream, sender *jabstream.Sender, steered bool, at time.Time) *liveStream {
 	ls := &liveStream{
 		id:         id,
 		path:       path,
@@ -221,7 +246,7 @@ func (d *decoderDiag) open(id int64, path string, st *jabstream.Stream, sender *
 	return ls
 }
 
-func (d *decoderDiag) close(ls *liveStream, at time.Time) {
+func (d *Diag) close(ls *liveStream, at time.Time) {
 	d.mu.Lock()
 	d.streams[ls.fileID] = slices.DeleteFunc(d.streams[ls.fileID], func(c *liveStream) bool { return c == ls })
 	if len(d.streams[ls.fileID]) == 0 {
@@ -236,7 +261,7 @@ func (d *decoderDiag) close(ls *liveStream, at time.Time) {
 
 // sent records a code that went out, with the parts of each of its
 // symbols, and at the end of a level reports it and steers.
-func (d *decoderDiag) sent(ls *liveStream, seq int64, parts []int, at time.Time) {
+func (d *Diag) sent(ls *liveStream, seq int64, parts []int, at time.Time) {
 	d.mu.Lock()
 	if len(ls.order) == writtenKept {
 		for first := range ls.order[0].symbols() {
@@ -309,9 +334,9 @@ func (ls *liveStream) endLevel(at time.Time) (report string, next float64) {
 		if better || !slices.Contains(ls.watched[:], false) {
 			switch {
 			case better && fps >= start:
-				next = min(fps*steerStep, maxJABFPS)
+				next = min(fps*steerStep, webui.MaxJABFPS)
 			case better, fps > start && ls.bestFPS == start:
-				next = max(ls.bestFPS/steerStep, minJABFPS)
+				next = max(ls.bestFPS/steerStep, webui.MinJABFPS)
 			default:
 				next = ls.bestFPS
 			}
@@ -336,7 +361,7 @@ func (ls *liveStream) endLevel(at time.Time) (report string, next float64) {
 // records matches a batch of decoder records to the codes written. A
 // read belongs to the live stream of its file that wrote one of its
 // symbols last.
-func (d *decoderDiag) records(batch []decoderRecord) {
+func (d *Diag) records(batch []decoderRecord) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	for _, r := range batch {
@@ -388,7 +413,7 @@ func (d *decoderDiag) records(batch []decoderRecord) {
 // rate returns the rate of the newest live stream served at path. A
 // sender that changes its settings opens a new stream before the old
 // one closes, and the newest is the one on screen.
-func (d *decoderDiag) rate(path string) (float64, bool) {
+func (d *Diag) rate(path string) (float64, bool) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	var newest *liveStream
@@ -407,19 +432,18 @@ func (d *decoderDiag) rate(path string) (float64, bool) {
 
 // streamRate tells the sender page the rate of the stream it shows at
 // the escaped path in the query, so that the page can say what the
-// steered rate of its "auto" setting is while it changes. Registered
-// only when --decoder-diag is set.
-func (s *server) streamRate(w http.ResponseWriter, req *http.Request) {
+// steered rate of its "auto" setting is while it changes.
+func (d *Diag) streamRate(w http.ResponseWriter, req *http.Request) {
 	if req.Method != http.MethodGet {
-		methodNotAllowed(w, http.MethodGet)
+		webui.MethodNotAllowed(w, http.MethodGet)
 		return
 	}
 	path, err := url.PathUnescape(req.URL.Query().Get(`path`))
 	if err != nil {
-		s.requestError(w, req, http.StatusBadRequest, `path is not a valid escaped path`, err)
+		webui.RequestError(d.logger, w, req, http.StatusBadRequest, `path is not a valid escaped path`, err)
 		return
 	}
-	fps, ok := s.diag.rate(path)
+	fps, ok := d.rate(path)
 	if !ok {
 		http.NotFound(w, req)
 		return
@@ -447,16 +471,21 @@ func outcomeName(outcome string) string {
 	return outcome
 }
 
-func (d *decoderDiag) display(line []byte) {
+func (d *Diag) display(line []byte) {
 	if err := d.appendFile(d.displayPath, line); err != nil {
 		d.logger.Printf(`decoder diagnostics: %v`, err)
 	}
 }
 
-func (d *decoderDiag) appendFile(path string, data []byte) error {
+func (d *Diag) appendFile(path string, data []byte) error {
 	d.fileMu.Lock()
 	defer d.fileMu.Unlock()
-	// only now, so that a session without records leaves no empty directory
+	return AppendFile(path, data)
+}
+
+// AppendFile adds data to the end of a file.
+func AppendFile(path string, data []byte) error {
+	// only now, so that a session without data leaves no empty directory
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
@@ -505,14 +534,13 @@ func parseDecoderRecords(data []byte) ([]byte, []decoderRecord, error) {
 // decoderRecords takes a batch of the decoder's records from a phone
 // in a debug session as JSON lines, gzip-compressed when the request
 // says so. A batch with one malformed record is refused whole, so the
-// stored log holds only checked records. Registered only when
-// --decoder-diag is set.
-func (s *server) decoderRecords(w http.ResponseWriter, req *http.Request) {
+// stored log holds only checked records.
+func (d *Diag) decoderRecords(w http.ResponseWriter, req *http.Request) {
 	if req.Method != http.MethodPost {
-		methodNotAllowed(w, http.MethodPost)
+		webui.MethodNotAllowed(w, http.MethodPost)
 		return
 	}
-	if !sameOrigin(req) {
+	if !webui.SameOrigin(req) {
 		http.Error(w, http.StatusText(http.StatusForbidden), http.StatusForbidden)
 		return
 	}
@@ -522,38 +550,38 @@ func (s *server) decoderRecords(w http.ResponseWriter, req *http.Request) {
 	case `gzip`:
 		gz, err := gzip.NewReader(body)
 		if err != nil {
-			s.requestError(w, req, http.StatusBadRequest, `records are not gzip-compressed`, err)
+			webui.RequestError(d.logger, w, req, http.StatusBadRequest, `records are not gzip-compressed`, err)
 			return
 		}
 		defer gz.Close()
 		body = gz
 	default:
-		s.requestError(w, req, http.StatusUnsupportedMediaType,
+		webui.RequestError(d.logger, w, req, http.StatusUnsupportedMediaType,
 			fmt.Sprintf(`unsupported Content-Encoding %q`, encoding), nil)
 		return
 	}
 	data, err := io.ReadAll(io.LimitReader(body, maxDiagBatch+1))
 	if err != nil {
 		if maxErr := (*http.MaxBytesError)(nil); errors.As(err, &maxErr) {
-			s.requestError(w, req, http.StatusRequestEntityTooLarge, `record batch is too large`, err)
+			webui.RequestError(d.logger, w, req, http.StatusRequestEntityTooLarge, `record batch is too large`, err)
 			return
 		}
-		s.requestError(w, req, http.StatusBadRequest, `could not read the records`, err)
+		webui.RequestError(d.logger, w, req, http.StatusBadRequest, `could not read the records`, err)
 		return
 	}
 	if len(data) > maxDiagBatch {
-		s.requestError(w, req, http.StatusRequestEntityTooLarge, `record batch is too large`, nil)
+		webui.RequestError(d.logger, w, req, http.StatusRequestEntityTooLarge, `record batch is too large`, nil)
 		return
 	}
 	lines, batch, err := parseDecoderRecords(data)
 	if err != nil {
-		s.requestError(w, req, http.StatusBadRequest, err.Error(), err)
+		webui.RequestError(d.logger, w, req, http.StatusBadRequest, err.Error(), err)
 		return
 	}
-	if err := s.diag.appendFile(s.diag.decoderPath, lines); err != nil {
-		s.requestError(w, req, http.StatusInternalServerError, `could not store the records`, err)
+	if err := d.appendFile(d.decoderPath, lines); err != nil {
+		webui.RequestError(d.logger, w, req, http.StatusInternalServerError, `could not store the records`, err)
 		return
 	}
-	s.diag.records(batch)
+	d.records(batch)
 	w.WriteHeader(http.StatusNoContent)
 }

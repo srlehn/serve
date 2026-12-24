@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/srlehn/serve/internal/payload"
+	"github.com/srlehn/serve/internal/webui"
 	"github.com/srlehn/serve/unixarchive"
 )
 
@@ -103,7 +104,7 @@ func (s *archiveStatusStore) cleanup(now time.Time) {
 
 func (s *server) archive(w http.ResponseWriter, req *http.Request) {
 	if req.Method != http.MethodGet && req.Method != http.MethodHead {
-		methodNotAllowed(w, http.MethodGet, http.MethodHead)
+		webui.MethodNotAllowed(w, http.MethodGet, http.MethodHead)
 		return
 	}
 	directory := req.URL.Query().Get(`path`)
@@ -171,7 +172,7 @@ func (s *server) archive(w http.ResponseWriter, req *http.Request) {
 
 func (s *server) archiveStatus(w http.ResponseWriter, req *http.Request) {
 	if req.Method != http.MethodGet && req.Method != http.MethodHead {
-		methodNotAllowed(w, http.MethodGet, http.MethodHead)
+		webui.MethodNotAllowed(w, http.MethodGet, http.MethodHead)
 		return
 	}
 	token := req.URL.Query().Get(`status`)

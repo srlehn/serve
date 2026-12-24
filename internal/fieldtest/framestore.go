@@ -1,6 +1,4 @@
-//go:build serve_debug
-
-package main
+package fieldtest
 
 import (
 	"bytes"
@@ -10,36 +8,41 @@ import (
 	"image"
 	"image/png"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
 	"sync"
 	"time"
+
+	"github.com/srlehn/serve/internal/webui"
 )
 
 const (
 	// maxStoredFramePixels bounds one camera frame posted to the
 	// frame store, mirroring the wasm shim's allocation bound.
 	maxStoredFramePixels = 4096 * 4096
-	frameStorePath       = `/framestore`
+	FramesPath           = `/framestore`
 )
 
-// frameStore writes camera frames posted by the scanner page to
+// FrameStore writes camera frames posted by the scanner page to
 // disk: one lossless PNG per frame named prefix<start>-<n>.png plus
 // one JSON metadata line each in prefixframes.jsonl. The per-process
 // start stamp keeps repeated runs with the same prefix from
 // overwriting each other. It exists for field debugging: a failing
 // scan leaves the exact decoder input behind as replayable fixtures.
-type frameStore struct {
+type FrameStore struct {
+	logger *log.Logger
 	prefix string
 	start  string
 	mu     sync.Mutex
 	n      int
 }
 
-func newFrameStore(prefix string) *frameStore {
-	return &frameStore{prefix: prefix, start: time.Now().Format(`20060102-150405`)}
+// NewFrameStore returns a store of frames whose files begin with prefix.
+func NewFrameStore(prefix string, logger *log.Logger) *FrameStore {
+	return &FrameStore{logger: logger, prefix: prefix, start: time.Now().Format(`20060102-150405`)}
 }
 
 // frameMeta is the metadata stored with each frame: the page reports
@@ -73,7 +76,12 @@ type frameMeta struct {
 	RemoteAddr  string  `json:"remote_addr,omitempty"`
 }
 
-func (st *frameStore) store(img *image.NRGBA, meta frameMeta) (string, error) {
+// Register adds the address that takes the frames.
+func (st *FrameStore) Register(mux *http.ServeMux) {
+	mux.HandleFunc(FramesPath, st.storeFrame)
+}
+
+func (st *FrameStore) store(img *image.NRGBA, meta frameMeta) (string, error) {
 	var buf bytes.Buffer
 	// BestSpeed: the store keeps up with a scan session; PNG stays
 	// lossless at every compression level.
@@ -108,14 +116,14 @@ func (st *frameStore) store(img *image.NRGBA, meta frameMeta) (string, error) {
 }
 
 // storeFrame receives one camera frame from the scanner page as raw
-// RGBA bytes (the exact ImageData the decoder worker gets) and hands
-// it to the frame store. Registered only when --store-frames is set.
-func (s *server) storeFrame(w http.ResponseWriter, req *http.Request) {
+// RGBA bytes (the exact ImageData the decoder worker gets) and
+// stores it.
+func (st *FrameStore) storeFrame(w http.ResponseWriter, req *http.Request) {
 	if req.Method != http.MethodPost {
-		methodNotAllowed(w, http.MethodPost)
+		webui.MethodNotAllowed(w, http.MethodPost)
 		return
 	}
-	if !sameOrigin(req) {
+	if !webui.SameOrigin(req) {
 		http.Error(w, http.StatusText(http.StatusForbidden), http.StatusForbidden)
 		return
 	}
@@ -123,13 +131,13 @@ func (s *server) storeFrame(w http.ResponseWriter, req *http.Request) {
 	width, _ := strconv.Atoi(query.Get(`w`))
 	height, _ := strconv.Atoi(query.Get(`h`))
 	if width <= 0 || height <= 0 || width > maxStoredFramePixels/height {
-		s.requestError(w, req, http.StatusBadRequest,
+		webui.RequestError(st.logger, w, req, http.StatusBadRequest,
 			fmt.Sprintf(`bad frame dimensions %dx%d`, width, height), nil)
 		return
 	}
 	fileID := query.Get(`file_id`)
 	if fileID != `` && !validFileID(fileID) {
-		s.requestError(w, req, http.StatusBadRequest,
+		webui.RequestError(st.logger, w, req, http.StatusBadRequest,
 			fmt.Sprintf(`bad file_id %q, want 8 lowercase hex digits`, fileID), nil)
 		return
 	}
@@ -142,11 +150,11 @@ func (s *server) storeFrame(w http.ResponseWriter, req *http.Request) {
 			status = http.StatusRequestEntityTooLarge
 			message = `frame is too large`
 		}
-		s.requestError(w, req, status, message, err)
+		webui.RequestError(st.logger, w, req, status, message, err)
 		return
 	}
 	if len(body) != 4*width*height {
-		s.requestError(w, req, http.StatusBadRequest,
+		webui.RequestError(st.logger, w, req, http.StatusBadRequest,
 			fmt.Sprintf(`frame has %d bytes, dimensions %dx%d need %d`, len(body), width, height, 4*width*height), nil)
 		return
 	}
@@ -160,7 +168,7 @@ func (s *server) storeFrame(w http.ResponseWriter, req *http.Request) {
 	dropped, _ := strconv.ParseInt(query.Get(`dropped`), 10, 64)
 	step, _ := strconv.ParseInt(query.Get(`step`), 10, 64)
 	frame, _ := strconv.ParseInt(query.Get(`frame`), 10, 64)
-	name, err := s.frameStore.store(img, frameMeta{
+	name, err := st.store(img, frameMeta{
 		Time:        time.Now().Format(time.RFC3339Nano),
 		Seq:         seq,
 		Dropped:     dropped,
@@ -179,10 +187,10 @@ func (s *server) storeFrame(w http.ResponseWriter, req *http.Request) {
 		RemoteAddr:  req.RemoteAddr,
 	})
 	if err != nil {
-		s.requestError(w, req, http.StatusInternalServerError, `could not store the frame`, err)
+		webui.RequestError(st.logger, w, req, http.StatusInternalServerError, `could not store the frame`, err)
 		return
 	}
-	s.logger.Printf(`stored frame %s seq=%d dropped=%d`, name, seq, dropped)
+	st.logger.Printf(`stored frame %s seq=%d dropped=%d`, name, seq, dropped)
 	w.WriteHeader(http.StatusNoContent)
 }
 

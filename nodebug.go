@@ -5,10 +5,8 @@ package main
 import (
 	"html/template"
 	"net/http"
-	"time"
 
 	"github.com/spf13/pflag"
-	"github.com/srlehn/serve/jabstream"
 )
 
 // debugFeatures has nothing in a build without the serve_debug tag, so
@@ -29,12 +27,3 @@ func (*debugFeatures) debugPage() any { return nil }
 func (*debugFeatures) worker(script []byte) http.HandlerFunc {
 	return serveStatic(`text/javascript`, script)
 }
-
-type streamWatch struct{}
-
-func (*debugFeatures) watch(int64, string, *jabstream.Stream, *jabstream.Sender, bool) streamWatch {
-	return streamWatch{}
-}
-
-func (streamWatch) sent(uint64, []int, time.Time) {}
-func (streamWatch) close()                        {}

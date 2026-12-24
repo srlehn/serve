@@ -18,6 +18,7 @@ import (
 	"strings"
 
 	"github.com/srlehn/serve/internal/payload"
+	"github.com/srlehn/serve/internal/webui"
 	"github.com/srlehn/serve/jabstream"
 	"github.com/srlehn/serve/jabstream/receive"
 	"github.com/srlehn/serve/unixarchive"
@@ -53,7 +54,7 @@ func runEncode(args []string, output io.Writer) error {
 	for _, setting := range settings {
 		query.Set(setting.name, flags.Lookup(setting.name).Value.String())
 	}
-	options, err := jabOptions(query, maxExportModulePx)
+	options, err := webui.JABOptions(query, maxExportModulePx)
 	if err != nil {
 		return err
 	}

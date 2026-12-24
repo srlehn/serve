@@ -242,6 +242,9 @@ finished, what the phone refused, and whether it is too hot to go on.
 settings, what the phone reports, and when each code was drawn. Each step sends
 random bytes of its own, so the file ID in a record names the step.
 
+An app can lead such runs too, with the package `handsfree`: it serves the page
+and takes what the joining phone sends, and it needs no build tag.
+
 ## License
 
 [MIT](LICENSE), Copyright (c) 2022, 2026 Simon Robin Lehn

@@ -23,7 +23,7 @@ button { font: inherit; padding: 10px 20px; border: 1px solid #888; border-radiu
     <p id="note" role="status">Connecting</p>
     <button id="fullscreen" type="button">Fullscreen</button>
     <img id="address" src="/qrurl?path=/" alt="QR code of the address of this serve">
-    <p>Make this page fullscreen, scan this address in the app, then start the run there and point the phone at the screen.</p>
+    <p id="how">Make this page fullscreen, scan this address in the app, then start the run there and point the phone at the screen.</p>
     <p id="screen"></p>
 </div>
 <script>
@@ -36,6 +36,15 @@ button { font: inherit; padding: 10px 20px; border: 1px solid #888; border-radiu
     let replaced = false;
     let module = 1;
     let hz = 0;
+    // In the web view of an app the page has the whole screen, but no
+    // fullscreen mode to ask for.
+    const embedded = new URLSearchParams(location.search).has('embedded');
+    if (embedded) {
+        document.getElementById('how').textContent = 'Scan this address in the app on another phone, then start the run there and point that phone at this screen.';
+    }
+    function isFullscreen() {
+        return embedded || !!document.fullscreenElement;
+    }
 
     function post(path, body) {
         return fetch(path, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
@@ -56,7 +65,7 @@ button { font: inherit; padding: 10px 20px; border: 1px solid #888; border-radiu
     async function reportDisplay() {
         if (replaced) return;
         const [width, height] = screenSize();
-        const fullscreen = !!document.fullscreenElement;
+        const fullscreen = isFullscreen();
         document.getElementById('screen').textContent = width + ' x ' + height + ' pixels' + (hz ? ', ' + hz + ' Hz' : '') + (fullscreen ? '' : ', not fullscreen');
         document.getElementById('fullscreen').hidden = fullscreen || !document.documentElement.requestFullscreen;
         await post('/run/display', {page, width, height, pixel_ratio: devicePixelRatio, hz, fullscreen,
@@ -139,7 +148,7 @@ button { font: inherit; padding: 10px 20px; border: 1px solid #888; border-radiu
             if (over || !waiting) return;
             const [n, code] = waiting;
             waiting = null;
-            if (!draw(width, height, code)) { say('The code does not fit. Make this page fullscreen.'); return; }
+            if (!draw(width, height, code)) { say('The code does not fit.' + (isFullscreen() ? '' : ' Make this page fullscreen.')); return; }
             panel.hidden = true;
             document.body.classList.add('running');
             times.push([n, Math.round((performance.timeOrigin + at) * 10) / 10]);

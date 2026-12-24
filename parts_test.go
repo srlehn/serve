@@ -9,13 +9,14 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/srlehn/serve/internal/webui"
 	"github.com/srlehn/serve/jabstream"
 )
 
 // jabPartsPerFrame returns the parts a /jab/ symbol of plan carries.
 func jabPartsPerFrame(t *testing.T, plan jabstream.Plan) int {
 	t.Helper()
-	st, err := jabstream.Encode(`f.bin`, []byte(`payload`), &jabstream.Options{Plan: plan, Fountain: true, Redundancy: everyCode})
+	st, err := jabstream.Encode(`f.bin`, []byte(`payload`), &jabstream.Options{Plan: plan, Fountain: true, Redundancy: webui.EveryCode})
 	if err != nil {
 		t.Fatal(err)
 	}

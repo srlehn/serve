@@ -1,6 +1,4 @@
-//go:build serve_debug
-
-package main
+package fieldtest
 
 import (
 	"bytes"
@@ -19,6 +17,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/srlehn/serve/internal/webui"
 )
 
 const testRunScript = `{
@@ -86,31 +86,31 @@ var testRunLimits = func() runLimits { l := defaultRunLimits; l.bytes = 64 << 10
 
 type runTest struct {
 	*testing.T
+	runs   *Conductor
 	url    string
 	diag   string
 	script string
 }
 
-func newRunTest(t *testing.T, frameStore bool, limits runLimits) *runTest {
+func newRunTest(t *testing.T, pictures bool, limits runLimits) *runTest {
 	t.Helper()
 	diag := t.TempDir()
-	args := []string{`--decoder-diag`, diag + `/`}
-	if frameStore {
-		args = append(args, `--store-frames`, t.TempDir()+`/`)
-	}
-	srv, _ := testServerWithDebug(t, log.New(io.Discard, ``, 0), args...)
+	logger := log.New(io.Discard, ``, 0)
+	d := NewDiag(diag+`/`, logger)
 	script := filepath.Join(t.TempDir(), `script.json`)
 	if err := os.WriteFile(script, []byte(testRunScript), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	var err error
-	if srv.runs, err = newConductor(srv, script); err != nil {
+	runs, err := NewConductor(func() ([]byte, error) { return os.ReadFile(script) }, d, &webui.JABStreams{Logger: logger, Watch: d.Watch}, pictures)
+	if err != nil {
 		t.Fatal(err)
 	}
-	srv.runs.limits = limits
-	ts := httptest.NewServer(srv.mux())
+	runs.limits = limits
+	mux := http.NewServeMux()
+	runs.Register(mux)
+	ts := httptest.NewServer(mux)
 	t.Cleanup(ts.Close)
-	return &runTest{T: t, url: ts.URL, diag: diag, script: script}
+	return &runTest{T: t, runs: runs, url: ts.URL, diag: diag, script: script}
 }
 
 func (rt *runTest) post(path, body string) (int, map[string]any) {
@@ -172,7 +172,7 @@ func (rt *runTest) openPageUntil(name string, width, height int, closed <-chan s
 			if err != nil {
 				return
 			}
-			if resp.StatusCode == http.StatusConflict {
+			if resp.StatusCode == http.StatusConflict || resp.StatusCode == http.StatusServiceUnavailable {
 				resp.Body.Close()
 				return
 			}
@@ -355,6 +355,7 @@ func TestRunNeedsWhatThePhoneOffers(t *testing.T) {
 	}
 }
 
+// A run ends when one of the two devices is gone or the runs are closed.
 func TestRunEndsWithoutPhoneOrPage(t *testing.T) {
 	limits := testRunLimits
 	limits.silence = 300 * time.Millisecond
@@ -389,6 +390,21 @@ func TestRunEndsWithoutPhoneOrPage(t *testing.T) {
 	time.Sleep(600 * time.Millisecond)
 	if answer := rt.next(joined[`run`].(string), 0); answer[`end`] != `the display's page is gone` {
 		t.Errorf("a run without its page: %v", answer)
+	}
+
+	// The program that shows the codes closes the runs.
+	rt = newRunTest(t, false, testRunLimits)
+	shows = rt.openPage(`c`, 1920, 1080)
+	rt.expect(shows, `note`)
+	_, joined = rt.post(`/run/join`, testPhone)
+	rt.expect(shows, `still module=2`)
+	rt.runs.Close()
+	rt.expect(shows, `note`)
+	if answer := rt.next(joined[`run`].(string), 0); answer[`end`] != `the runs were closed on the display` {
+		t.Errorf("a run whose display was closed: %v", answer)
+	}
+	if status, answer := rt.post(`/run/join`, testPhone); status != http.StatusConflict {
+		t.Errorf("join after the runs were closed: %d %v", status, answer)
 	}
 }
 
