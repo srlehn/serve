@@ -92,6 +92,11 @@ type runCase struct {
 	Frames   int      `json:"frames,omitempty"`
 	// Needs is the size of its codes in pixels of the screen.
 	Needs [2]int `json:"needs"`
+
+	// module is the pixels of the screen per module. With a fraction some
+	// modules are a pixel wider than others. Whole sizes alone are too far
+	// apart to find the smallest one that a phone reads.
+	module float64
 }
 
 // parseRunScript reads a script and tries every case, so that a mistake
@@ -246,12 +251,21 @@ func (c *runCase) check() error {
 	if !c.Sender.Has(`module`) || !c.Sender.Has(`fps`) || c.Sender.Has(`area`) == c.Sender.Has(`version`) {
 		return errors.New(`the sender needs module, fps and either area or version`)
 	}
+	var err error
+	c.module, err = strconv.ParseFloat(c.Sender.Get(`module`), 64)
+	if inRange := c.module >= 1 && c.module <= webui.MaxShownModulePx; err != nil || !inRange {
+		return fmt.Errorf(`module must be a number from 1 to %d`, webui.MaxShownModulePx)
+	}
+	// The page draws the modules. The stream's own pictures have whole
+	// pixels only, so it and its log get the next larger size.
+	whole := int(math.Ceil(c.module))
+	c.Sender.Set(`module`, strconv.Itoa(whole))
 	st, err := c.stream(1)
 	if err != nil {
 		return err
 	}
-	size := st.ImageDimensions()
-	c.Needs = [2]int{size.X, size.Y}
+	size := st.ImageDimensions().Div(whole)
+	c.Needs = [2]int{int(math.Ceil(float64(size.X) * c.module)), int(math.Ceil(float64(size.Y) * c.module))}
 	return nil
 }
 
@@ -402,7 +416,7 @@ type runShow struct {
 	number int
 	step   int
 	stream *jabstream.Stream
-	module int
+	module float64
 	still  bool
 	path   string
 	note   string
@@ -572,7 +586,7 @@ func (c *Conductor) prepare(n int) {
 		c.endRun(fmt.Sprintf(`step %d cannot be encoded: %v`, n, err))
 		return
 	}
-	c.setShow(&runShow{step: n, stream: still, module: still.Options().ModulePx, still: true})
+	c.setShow(&runShow{step: n, stream: still, module: step.module, still: true})
 	go step.encoded()
 }
 
@@ -797,7 +811,7 @@ func (c *Conductor) ready(body json.RawMessage) (int, any) {
 			c.mu.Unlock()
 			return http.StatusConflict, runReason(`%v`, err)
 		}
-		step.begun = &runShow{step: step.Step, stream: st, module: st.Options().ModulePx, path: fmt.Sprintf(`%s%s/%d`, RunPath, run.id, step.Step)}
+		step.begun = &runShow{step: step.Step, stream: st, module: step.module, path: fmt.Sprintf(`%s%s/%d`, RunPath, run.id, step.Step)}
 		c.setShow(step.begun)
 	}
 	show := step.begun
@@ -928,7 +942,7 @@ func (c *Conductor) codes(w http.ResponseWriter, req *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	header.Set(`Run-Module`, strconv.Itoa(show.module))
+	header.Set(`Run-Module`, strconv.FormatFloat(show.module, 'g', -1, 64))
 	ctx, cancel := context.WithCancel(req.Context())
 	defer cancel()
 	defer context.AfterFunc(show.over, cancel)()

@@ -236,7 +236,8 @@ settle.
 ```
 
 - `sender` takes the settings of a `/jab/` request. `module`, `fps` and either
-  `area` or `version` are required, as nothing may depend on the window.
+  `area` or `version` are required, as nothing may depend on the window. Unlike
+  there, `module` may have a fraction, such as 5.5.
 - `phone` takes whatever settings the app offers. A step that the phone or the
   screen cannot do is left out, and the run's log says why.
 - `optional` lists settings of the phone, such as `["white_balance"]`, that a

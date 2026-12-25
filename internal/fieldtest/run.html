@@ -106,11 +106,12 @@ button { font: inherit; padding: 10px 20px; border: 1px solid #888; border-radiu
         });
     }
 
-    // fit puts each module on whole pixels of the screen, module of them a
-    // side, and reports whether the code has room.
+    // fit draws each module with module pixels of the screen a side, of
+    // which a fraction makes some modules a pixel wider, and reports whether
+    // the code has room.
     function fit() {
         const [width, height] = screenSize();
-        const w = canvas.width * module, h = canvas.height * module;
+        const w = Math.ceil(canvas.width * module), h = Math.ceil(canvas.height * module);
         if (canvas.width === 1 || w > width || h > height) {
             canvas.style.visibility = 'hidden';
             return false;

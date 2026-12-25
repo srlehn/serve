@@ -26,7 +26,7 @@ const testRunScript = `{
 	"sender": {"colors": 8, "ecc": 3, "quiet": 1, "single": 0, "area": "61x45", "fps": 10},
 	"phone": {"focus": "held"},
 	"runs": [
-		{"name": "rate", "sender": {"module": 2}, "vary": {"sender.fps": [5, 7.5, 10], "phone.route": ["auto", "cpu"]}},
+		{"name": "rate", "sender": {"module": 2.5}, "vary": {"sender.fps": [5, 7.5, 10], "phone.route": ["auto", "cpu"]}},
 		{"name": "large", "repeat": 1, "sets": [{"sender.module": 2, "sender.colors": 4}, {"sender.module": 40, "phone.route": "cpu"}]},
 		{"name": "pictures", "repeat": 1, "sender": {"module": 2}, "capture": {"frames": 20}}
 	]
@@ -44,7 +44,7 @@ func TestParseRunScript(t *testing.T) {
 	if len(plans) != 3 || len(plans[0].cases) != 6 || plans[0].repeat != 2 || plans[1].repeat != 1 {
 		t.Fatalf("plans = %+v", plans)
 	}
-	if got := plans[0].cases[0]; got.Seconds != 6 || got.Phone[`focus`] != `held` || got.Phone[`route`] != `auto` || got.Sender.Get(`fps`) != `5` || got.Needs[0] < 2*61 {
+	if got := plans[0].cases[0]; got.Seconds != 6 || got.Phone[`focus`] != `held` || got.Phone[`route`] != `auto` || got.Sender.Get(`fps`) != `5` || got.Needs != [2]int{163, 123} {
 		t.Errorf("first case = %+v", got)
 	}
 	if sets := plans[1].cases; len(sets) != 2 || sets[0].Sender.Get(`colors`) != `4` || sets[1].Sender.Get(`colors`) != `8` || sets[1].Phone[`route`] != `cpu` {
@@ -67,7 +67,8 @@ func TestParseRunScript(t *testing.T) {
 		`unknown key`:         strings.Replace(testRunScript, `"seconds"`, `"second"`, 1),
 		`unknown setting`:     strings.Replace(testRunScript, `"ecc": 3`, `"ecc_level": 3`, 1),
 		`bad value`:           strings.Replace(testRunScript, `"colors": 8`, `"colors": 9`, 1),
-		`no module`:           strings.Replace(testRunScript, `"sender": {"module": 2}, "vary"`, `"vary"`, 1),
+		`no module`:           strings.Replace(testRunScript, `"sender": {"module": 2.5}, "vary"`, `"vary"`, 1),
+		`module too small`:    strings.Replace(testRunScript, `"module": 2.5`, `"module": 0.5`, 1),
 		`area left open`:      strings.Replace(testRunScript, `"area": "61x45", `, ``, 1),
 		`vary without a side`: strings.Replace(testRunScript, `"sender.fps"`, `"fps"`, 1),
 		`sets and vary`:       strings.Replace(testRunScript, `"sets"`, `"vary": {"sender.fps": [5]}, "sets"`, 1),
@@ -257,7 +258,7 @@ func TestHandsFreeRun(t *testing.T) {
 		if step[`step`] != float64(n) || step[`seconds`] != 6. || step[`phone`].(map[string]any)[`focus`] != `held` || step[`capture`] != nil {
 			t.Fatalf("step %d = %v", n, step)
 		}
-		rt.expect(shows, `still module=2`)
+		rt.expect(shows, `still module=2.5`)
 		if n == 3 {
 			// a refused step shows no codes
 			rt.post(`/run/ready`, fmt.Sprintf(`{"run": %q, "step": 3, "refused": {"focus": "no"}}`, run))
@@ -269,7 +270,7 @@ func TestHandsFreeRun(t *testing.T) {
 				t.Fatalf("ready %d: %d %v", n, status, answer)
 			}
 		}
-		rt.expect(shows, `codes module=2`)
+		rt.expect(shows, `codes module=2.5`)
 		for range 2 {
 			if status, answer := rt.post(`/run/result`, body); status != http.StatusOK {
 				t.Fatalf("result %d: %d %v", n, status, answer)
@@ -423,7 +424,7 @@ func TestRunEndsWithoutPhoneOrPage(t *testing.T) {
 	shows = rt.openPageUntil(`b`, 1920, 1080, closePage)
 	rt.expect(shows, `note`)
 	_, joined = rt.post(`/run/join`, testPhone)
-	rt.expect(shows, `still module=2`)
+	rt.expect(shows, `still module=2.5`)
 	close(closePage)
 	time.Sleep(600 * time.Millisecond)
 	if answer := rt.next(joined[`run`].(string), 0); answer[`end`] != `the display's page is gone` {
@@ -435,7 +436,7 @@ func TestRunEndsWithoutPhoneOrPage(t *testing.T) {
 	shows = rt.openPage(`c`, 1920, 1080)
 	rt.expect(shows, `note`)
 	_, joined = rt.post(`/run/join`, testPhone)
-	rt.expect(shows, `still module=2`)
+	rt.expect(shows, `still module=2.5`)
 	rt.runs.Close()
 	rt.expect(shows, `note`)
 	if answer := rt.next(joined[`run`].(string), 0); answer[`end`] != `the runs were closed on the display` {
