@@ -113,12 +113,11 @@ A file or a folder dropped anywhere on a standalone page is sent, a folder as a
 The app can also tell the page how well it reads the codes on the screen. The
 page then asks for `/reading?file_id=99f204ba` while it sends JAB Codes, tries
 other settings, and stays with the best. Settings that the user has chosen stay
-as they are. The answer needs `frames`, the number of codes decoded in the last
-two seconds, 0 while the app has read nothing of this file, and `kib_per_s`,
-what those codes held:
+as they are. The answer is about the last two seconds: how many codes of this
+file the app has read `whole`, how many in part, and what they held:
 
 ```json
-{"frames": 38, "kib_per_s": 146.2}
+{"whole": 35, "partial": 2, "kib_per_s": 146.2}
 ```
 
 The Go WASM modules are gzip-compressed and Base64-embedded; the browser

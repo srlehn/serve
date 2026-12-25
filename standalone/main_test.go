@@ -194,10 +194,10 @@ func TestSenderInBrowser(t *testing.T) {
 		return name, data
 	}
 	t.Run("calibration", func(t *testing.T) {
-		// best at 8 colors, 6 px, ECC 1 and 17.5 codes a second
+		// best at 8 colors, 6 px, ECC 3 and 17.5 codes a second
 		arrives := func(colors, px, ecc, rate float64) float64 {
 			kib := 100 * (1 - math.Abs(rate-17.5)/20) * (1 - math.Abs(px-6)/5)
-			if ecc > 1 {
+			if ecc != 3 {
 				kib *= 0.85
 			}
 			if colors != 8 {
@@ -209,7 +209,7 @@ func TestSenderInBrowser(t *testing.T) {
 		if name != `a file.bin` || !bytes.Equal(data, file) {
 			t.Errorf("received %q with %d bytes", name, len(data))
 		}
-		if want := `caption=a+file.bin&colors=8&ecc=1&px=6&rate=17.5`; found.Encode() != want {
+		if want := `caption=a+file.bin&colors=8&ecc=3&px=6&rate=17.5`; found.Encode() != want {
 			t.Errorf("the page found %s, want %s", found.Encode(), want)
 		}
 	})
@@ -273,7 +273,7 @@ func sendInBrowser(t *testing.T, command []string, page, file []byte, arrives fu
 				}
 				return n
 			}
-			fmt.Fprintf(w, `{"seconds": 2, "frames": 30, "kib_per_s": %f}`, arrives(number(`colors`), number(`px`), number(`ecc`), number(`rate`)))
+			fmt.Fprintf(w, `{"seconds": 2, "frames": 30, "whole": 28, "partial": 1, "kib_per_s": %f}`, arrives(number(`colors`), number(`px`), number(`ecc`), number(`rate`)))
 		})
 		mux.HandleFunc(`/calibrated`, func(_ http.ResponseWriter, req *http.Request) { calibrated <- req.URL.Query() })
 	}

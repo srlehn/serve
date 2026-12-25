@@ -22,7 +22,6 @@ const chosenECC = () => developerMode && Number(jabECC.value);
 // What the user has chosen stays as it is.
 function neighbors(setting) {
     const {colors, px, ecc, rate} = setting, near = [];
-    if (!chosenECC() && ecc > 1) near.push({...setting, ecc: 1});
     if (!chosenRate() && rate < 30) near.push({...setting, rate: rate + 2.5});
     // the wheel sets the module size without developer mode too
     if (!jabModule.value) {
@@ -33,6 +32,7 @@ function neighbors(setting) {
             if (offered && count !== colors) near.push({...setting, colors: count, px: standardModulePx(count)});
         }
     }
+    if (!chosenECC()) near.push({...setting, ecc: ecc > 1 ? 1 : 3});
     if (!chosenRate() && rate > 10) near.push({...setting, rate: rate - 2.5});
     return near;
 }
@@ -83,7 +83,8 @@ async function startCalibration(fileID) {
             if (mine !== calibration) throw new Error('stopped');
             const reading = await ask();
             arrives += (reading.kib_per_s || 0) / 2;
-            seen ||= reading.frames > 0;
+            // frames also counts pictures without any code
+            seen ||= reading.whole + reading.partial > 0;
         }
         tell(seen ? ' - trying settings, ' + Math.round(arrives) + ' KiB/s' : '');
         return seen ? arrives : null;
