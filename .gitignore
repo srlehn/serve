@@ -1,5 +1,6 @@
 /webserve
 /.env
+/.claude/
 /serve
 /serve-debug
 /serve.upx
