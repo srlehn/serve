@@ -386,6 +386,11 @@ type runDisplay struct {
 	Cores      int    `json:"cores"`
 	ColorGamut string `json:"color_gamut"`
 	HDR        bool   `json:"hdr"`
+	Model      string `json:"model"`
+	// Awake is "held" while the page has the lock that keeps its screen on,
+	// "app" where that is up to an app, "missing" where the browser has no
+	// such lock, "released", or the name of the error that refused it.
+	Awake string `json:"awake"`
 }
 
 type runStep struct {
@@ -395,6 +400,7 @@ type runStep struct {
 	// the step is on screen.
 	encoded func() (*jabstream.Stream, error)
 	begun   *runShow
+	cpu     cpuTimes // when it began
 	over    bool
 }
 
@@ -721,8 +727,9 @@ func (c *Conductor) join(body json.RawMessage) (int, any) {
 	c.run = run
 	c.prepare(1)
 	// number and of let the phone offer the next run only where there is one:
-	// a join after the last run would start the script again.
-	return http.StatusOK, map[string]any{`run`: id, `number`: next + 1, `of`: len(c.plans), `steps`: len(run.steps), `seconds`: math.Ceil(seconds), `frames`: frames, `skipped`: skipped}
+	// a join after the last run would start the script again. awake lets it
+	// warn that the screen of the display may turn off during the run.
+	return http.StatusOK, map[string]any{`awake`: c.display.Awake, `run`: id, `number`: next + 1, `of`: len(c.plans), `steps`: len(run.steps), `seconds`: math.Ceil(seconds), `frames`: frames, `skipped`: skipped}
 }
 
 func (c *Conductor) nextStep(w http.ResponseWriter, req *http.Request) {
@@ -835,6 +842,7 @@ func (c *Conductor) ready(body json.RawMessage) (int, any) {
 			return http.StatusConflict, runReason(`%v`, err)
 		}
 		step.begun = &runShow{step: step.Step, stream: st, module: step.module, path: fmt.Sprintf(`%s%s/%d`, RunPath, run.id, step.Step)}
+		step.cpu = readCPUTimes()
 		c.setShow(step.begun)
 	}
 	show := step.begun
@@ -862,7 +870,11 @@ func (c *Conductor) result(body json.RawMessage) (int, any) {
 	c.alive(0)
 	if !step.over {
 		step.over = true
-		c.note(`result`, map[string]any{`run`: c.run.id, `step`: step.Step, `phone`: body})
+		fields := map[string]any{`run`: c.run.id, `step`: step.Step, `phone`: body}
+		if step.begun != nil {
+			readCPUTimes().noteSince(step.cpu, fields)
+		}
+		c.note(`result`, fields)
 		c.prepare(step.Step + 1)
 	}
 	return http.StatusOK, struct{}{}

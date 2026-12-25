@@ -484,7 +484,7 @@ func TestRunPageSaysWhatIsLeft(t *testing.T) {
 	if err := os.WriteFile(rt.script, []byte(script), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if status, answer := rt.post(`/run/display`, `{"page": "a", "width": 1920, "height": 1080}`); status != http.StatusOK {
+	if status, answer := rt.post(`/run/display`, `{"page": "a", "width": 1920, "height": 1080, "awake": "missing"}`); status != http.StatusOK {
 		t.Fatalf("display: %d %v", status, answer)
 	}
 	play := func(number, refused int, heat string) (end, note string) {
@@ -495,6 +495,9 @@ func TestRunPageSaysWhatIsLeft(t *testing.T) {
 		}
 		if joined[`number`] != float64(number) || joined[`of`] != 2. {
 			t.Errorf("the phone is told run %v of %v, want %d of 2", joined[`number`], joined[`of`], number)
+		}
+		if joined[`awake`] != `missing` {
+			t.Errorf("the phone is told awake=%v", joined[`awake`])
 		}
 		run, steps := joined[`run`].(string), int(joined[`steps`].(float64))
 		for n := 1; n <= steps; n++ {

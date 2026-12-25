@@ -45,6 +45,8 @@ button { font: inherit; padding: 10px 20px; border: 1px solid #888; border-radiu
     let replaced = false;
     let module = 1;
     let hz = 0;
+    let model; // of the device, which only some browsers on Android tell
+    navigator.userAgentData?.getHighEntropyValues?.(['model']).then(found => { model = found.model; reportSoon(); }).catch(() => {});
     // The web view of an app and the browser of an iPhone have no fullscreen
     // mode to ask for, so there the page has all the room it can get.
     const embedded = new URLSearchParams(location.search).has('embedded');
@@ -85,12 +87,15 @@ button { font: inherit; padding: 10px 20px; border: 1px solid #888; border-radiu
             visible: document.visibilityState === 'visible', user_agent: navigator.userAgent,
             screen: [Math.round(screen.width), Math.round(screen.height)], cores: navigator.hardwareConcurrency,
             color_gamut: ['rec2020', 'p3', 'srgb'].find(gamut => matchMedia('(color-gamut: ' + gamut + ')').matches),
-            hdr: matchMedia('(dynamic-range: high)').matches}).catch(() => {});
+            hdr: matchMedia('(dynamic-range: high)').matches, model, awake: lockState()}).catch(() => {});
     }
-    function displayChanged() {
-        fit();
+    function reportSoon() {
         clearTimeout(reportTimer);
         reportTimer = setTimeout(reportDisplay, 200);
+    }
+    function displayChanged() {
+        if (running) fit(); // it would bring back the last code of a run
+        reportSoon();
     }
     addEventListener('resize', displayChanged);
     document.addEventListener('fullscreenchange', displayChanged);
@@ -114,11 +119,20 @@ button { font: inherit; padding: 10px 20px; border: 1px solid #888; border-radiu
     const locks = new Set();
     let resting = ''; // why the page let go of the lock
     let running = false, ran = false;
-    let restTimer;
+    let refused = '', wasTapped = false;
+    let restTimer, toldState;
+    function lockState() {
+        return embedded ? 'app' : locks.size ? 'held' : !navigator.wakeLock ? 'missing' : refused || 'released';
+    }
     function tellAwake() {
+        if (toldState !== lockState()) {
+            toldState = lockState();
+            reportSoon();
+        }
         document.getElementById('awake').textContent = embedded || replaced || resting === 'lost' ? ''
             : resting === 'over' ? 'The test is over. You can close this page.'
             : locks.size ? ''
+            : refused && wasTapped ? 'This browser does not let the page keep its screen on (' + refused + '). Turn off the automatic lock of this device for the run.'
             : navigator.wakeLock ? 'Tap this page once, so that its screen stays on.'
             : 'This page cannot keep its screen on. Open it over HTTPS, or turn off the automatic lock of this device for the run.';
     }
@@ -140,14 +154,18 @@ button { font: inherit; padding: 10px 20px; border: 1px solid #888; border-radiu
             try {
                 const lock = await navigator.wakeLock.request('screen');
                 locks.add(lock);
+                refused = '';
                 lock.addEventListener('release', () => { locks.delete(lock); tellAwake(); });
                 if (resting) await lock.release();
-            } catch {}
+            } catch (error) {
+                refused = error.name;
+            }
         }
         tellAwake();
     }
     let retry = () => {}; // asks serve again at once after a lost connection
     function tapped() {
+        wasTapped = true;
         retry();
         keepScreenOn();
     }

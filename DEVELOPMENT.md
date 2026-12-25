@@ -120,8 +120,10 @@ step sends random bytes of its own, so the file ID in a record names the step.
 
 The page keeps its screen on for a run and lets it turn off again once all parts
 are done or none has begun for a while. It stores nothing on its device, and the
-log has what the browser tells of that: the size of the screen, its colors, HDR
-and the number of processor cores.
+log has what the browser tells of that: the size of the screen, its colors, HDR,
+the number of processor cores, the model, and whether the page may keep the
+screen on. On Linux the log also says for each step how busy the processors of
+the computer were, and for how long a program had to wait for one.
 
 An app can lead such runs too, with the package `handsfree`: it serves the page
 and takes what the joining phone sends, and it needs no build tag.
