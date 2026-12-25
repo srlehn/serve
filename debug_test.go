@@ -123,7 +123,7 @@ func TestBrowserLoggingEnabledAndDefensive(t *testing.T) {
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("log status = %d, body %q", rec.Code, rec.Body.String())
 	}
-	if got := logs.String(); !strings.Contains(got, `browser message="scanner ready\nforged line"`) || strings.Contains(got, "\nforged line") {
+	if got := logs.String(); !strings.Contains(got, "browser message=\"scanner ready\"\nbrowser message=\"forged line\"\n") || strings.Contains(got, "\nforged line") {
 		t.Fatalf("browser log was not safely quoted: %q", got)
 	}
 

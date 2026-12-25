@@ -39,8 +39,12 @@ func ClientLog(logger *log.Logger) http.HandlerFunc {
 			webui.RequestError(logger, w, req, status, message, err)
 			return
 		}
-		if message := strings.TrimSpace(string(body)); message != `` {
-			logger.Printf("browser message=%q", message)
+		// An app sends several messages at once, each on its line. Quoted, none
+		// of them can pass for a line of serve.
+		for message := range strings.Lines(string(body)) {
+			if message = strings.TrimSpace(message); message != `` {
+				logger.Printf("browser message=%q", message)
+			}
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}
