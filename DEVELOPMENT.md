@@ -49,9 +49,10 @@ refused whole. Serve stores the records as sent in `<prefix><start>-decoder.json
 and reads these keys:
 
 - `file_id` and `seq`, the stream's file ID as 8 lowercase hex digits and the
-  index of the code's first part, on a read code
+  index of the first part that was read, on a read code
 - `seqs`, on a code of docked symbols that read only in part, the index of the
-  first part of each symbol that did, so that only their parts are counted
+  first part of each symbol that did, so that only their parts are counted. They
+  can be of two codes, if the display changed while the picture was taken
 - `capture_ms`, the camera frame's time in Unix milliseconds
 - `outcome`, on a frame that was not read, where its decode stopped
 

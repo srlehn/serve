@@ -281,6 +281,10 @@ func TestDiagnosticsCountDockedSymbols(t *testing.T) {
 				{FileID: fileID, Seq: &second, Seqs: []int64{second, second + int64(parts[1])}},
 			}
 		}, per},
+		`with a symbol of the code before`: {func(first int64) []decoderRecord {
+			second := first + int64(parts[0])
+			return []decoderRecord{{FileID: fileID, Seq: &second, Seqs: []int64{second, first - int64(parts[2])}}}
+		}, parts[1] + parts[2]},
 	} {
 		var logged bytes.Buffer
 		d := NewDiag(t.TempDir()+`/`, log.New(&logged, ``, 0))

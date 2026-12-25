@@ -88,8 +88,9 @@ type decoderRecord struct {
 	FileID string `json:"file_id"`
 	Seq    *int64 `json:"seq"`
 	// Seqs names the first part of each docked symbol that read, for a
-	// code that read in part. Without it all of the code did, or if Seq
-	// is not the code's first part, the one symbol that Seq names.
+	// code that read in part or symbols of two codes. Without it all of the
+	// code did, or if Seq is not the code's first part, the one symbol that
+	// Seq names.
 	Seqs []int64 `json:"seqs"`
 	// CaptureMS is the camera frame's time in Unix milliseconds.
 	CaptureMS int64 `json:"capture_ms"`
@@ -391,13 +392,17 @@ func (d *Diag) records(batch []decoderRecord) {
 		}
 		d.lastRead = ls
 		ls.reads++
-		if ls.inWindow(code.at) {
-			whole := len(r.Seqs) == 0 && *r.Seq == code.first
-			for first, parts := range code.symbols() {
-				if (whole || slices.Contains(seqs, first)) && !ls.read[first] {
-					ls.read[first] = true
-					ls.readParts += parts
-				}
+		if len(r.Seqs) == 0 && *r.Seq == code.first {
+			seqs = seqs[:0]
+			for first := range code.symbols() {
+				seqs = append(seqs, first)
+			}
+		}
+		// a picture of a changing display can have symbols of two codes
+		for _, seq := range seqs {
+			if w, ok := ls.written[seq]; ok && ls.inWindow(w.code.at) && !ls.read[seq] {
+				ls.read[seq] = true
+				ls.readParts += w.parts
 			}
 		}
 		if r.CaptureMS != 0 {
