@@ -6,6 +6,7 @@ import (
 	"image/color"
 	"math"
 	"math/rand/v2"
+	"reflect"
 	"testing"
 
 	"github.com/srlehn/serve/internal/barcodestream"
@@ -98,7 +99,7 @@ func TestWithPlanGoesOnWithTheSameMessage(t *testing.T) {
 	want := first.Options()
 	want.Plan = Plan{Colors: 4, Version: 10, ECC: 5}
 	want.FPS = DefaultFPS(false)[4]
-	if got := second.Options(); got != want {
+	if got := second.Options(); !reflect.DeepEqual(got, want) {
 		t.Errorf("options = %+v, want %+v", got, want)
 	}
 	if got := first.Options().Plan.Colors; got != smallPlan.Colors {
@@ -338,7 +339,7 @@ func TestOptionsAreResolved(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := Options{Plan: Plan{Colors: 8, Version: 20, ECC: 1}, ModulePx: 8, MarginModules: 2, FPS: 5, Redundancy: 2}
-	if got := st.Options(); got != want {
+	if got := st.Options(); !reflect.DeepEqual(got, want) {
 		t.Errorf("default options = %+v, want %+v", got, want)
 	}
 
@@ -347,7 +348,7 @@ func TestOptionsAreResolved(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := st.Options(); got != chosen {
+	if got := st.Options(); !reflect.DeepEqual(got, chosen) {
 		t.Errorf("chosen options = %+v, want %+v", got, chosen)
 	}
 }

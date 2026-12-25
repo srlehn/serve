@@ -184,6 +184,11 @@ func Capacity(plan Plan) int {
 type Options struct {
 	Plan Plan // fixed symbol plan; see Plan for its defaults
 
+	// NewEncoder, if set, returns what encodes the codes of a plan in place
+	// of the processor. It is a function of the caller, so that a program
+	// without a use for a GPU does not get its libraries with this package.
+	NewEncoder func(*jabenc.OpaquePlan) (Encoder, error)
+
 	// ModulePx is the pixels per module of rendered frames; default 8.
 	// Modules and a Sender leave the size to the receiving side.
 	ModulePx int
@@ -272,6 +277,15 @@ type Stream struct {
 type symbol struct {
 	start int // where its bytes begin
 	parts int // the parts it holds, 0 if it is too small for a frame
+}
+
+// Encoder encodes the codes of one plan, as that of jabenc/gpu does.
+type Encoder interface {
+	// Encode returns the pictures that the plan has for the payloads.
+	Encode(payloads ...[]byte) ([]image.Image, error)
+	// Fallback returns why the processor does the work after all, or nil.
+	Fallback() error
+	Close() error
 }
 
 // Encode prepares name and data as a JAB Code frame sequence. The

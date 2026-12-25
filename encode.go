@@ -15,12 +15,20 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/srlehn/jabcode/jabenc"
+	"github.com/srlehn/jabcode/jabenc/gpu"
 	"github.com/srlehn/serve/internal/payload"
 	"github.com/srlehn/serve/internal/webui"
 	"github.com/srlehn/serve/jabstream"
 	"github.com/srlehn/serve/jabstream/receive"
 	"github.com/srlehn/serve/unixarchive"
 )
+
+// newGPUEncoder has the codes of a stream encoded on the GPU, if the computer
+// has a real one.
+func newGPUEncoder(plan *jabenc.OpaquePlan) (jabstream.Encoder, error) {
+	return gpu.NewEncoder(plan)
+}
 
 // maxExportModulePx bounds the memory and the size of an export, which
 // grow with the square of the module size.
@@ -59,6 +67,7 @@ func runEncode(args []string, output io.Writer) error {
 	// Each sequential part appears once in an export, so one full pass
 	// covers the message without relying on the fountain solver.
 	options.Fountain = false
+	options.NewEncoder = newGPUEncoder
 	input, err := filepath.Abs(flags.Arg(0))
 	if err != nil {
 		return err

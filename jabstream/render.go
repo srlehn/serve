@@ -1,6 +1,7 @@
 package jabstream
 
 import (
+	"context"
 	"fmt"
 	"image"
 	"image/color"
@@ -8,26 +9,24 @@ import (
 	"slices"
 )
 
-// Frames yields the symbols of one loop iteration in order, rendered
-// on demand; nothing is kept beyond the yielded frame, and breaking
-// out of the loop stops rendering. Iteration stops after yielding the
-// first error. All frames of a stream share one fixed plan, so
-// geometry and finder positions stay static for a scanning camera.
+// Frames yields the symbols of one loop iteration in order, encoded a
+// little ahead as by Codes, and breaking out of the loop stops that.
+// Iteration stops after yielding the first error. All frames of a stream
+// share one fixed plan, so geometry and finder positions stay static for a
+// scanning camera.
 // The white margin around the symbol is the quiet zone, if the plan has
 // one.
 func (s *Stream) Frames() iter.Seq2[*image.Paletted, error] {
 	return func(yield func(*image.Paletted, error) bool) {
-		i := 0
-		for sealed := range s.FrameBytes() {
-			img, err := s.Render(sealed)
+		i, frames := 0, s.NumFrames()
+		for code, err := range s.Codes(context.Background(), 0, 1) {
 			if err != nil {
 				yield(nil, fmt.Errorf(`jabstream: frame %d: %w`, i, err))
 				return
 			}
-			if !yield(img, nil) {
+			if i++; !yield(enlarge(code.Modules, s.opt.ModulePx), nil) || i == frames {
 				return
 			}
-			i++
 		}
 	}
 }
@@ -52,6 +51,11 @@ func (s *Stream) Modules(sealed []byte) (*image.Paletted, error) {
 	if err != nil {
 		return nil, err
 	}
+	return s.modules(img)
+}
+
+// modules returns what the encoder drew with the quiet zone, if any.
+func (s *Stream) modules(img image.Image) (*image.Paletted, error) {
 	code, ok := img.(*image.Paletted)
 	if !ok {
 		return nil, fmt.Errorf(`jabstream: the encoder drew a %T without a palette`, img)

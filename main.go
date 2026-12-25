@@ -991,6 +991,7 @@ func (s *server) jab(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
+	options.NewEncoder = newGPUEncoder
 	st, err := jabstream.Encode(source.Filename(), data, options)
 	if err != nil {
 		// the settings passed their own checks, so what remains is a

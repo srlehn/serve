@@ -3,9 +3,14 @@ package jabstream
 import (
 	"bytes"
 	"context"
+	"errors"
+	"image"
 	"math/rand/v2"
+	"slices"
 	"testing"
 	"testing/synctest"
+
+	"github.com/srlehn/jabcode/jabenc"
 )
 
 func TestCodes(t *testing.T) {
@@ -88,4 +93,152 @@ func TestCodes(t *testing.T) {
 			t.Errorf("%d codes came although the context ended at the first", count)
 		}
 	})
+}
+
+// testEncoder encodes with the plan itself and counts what it is asked for.
+type testEncoder struct {
+	plan              *jabenc.OpaquePlan
+	fallback, failure error
+	payloads          [][]byte
+	closed            int
+}
+
+func (e *testEncoder) Encode(payloads ...[]byte) ([]image.Image, error) {
+	for _, payload := range payloads {
+		e.payloads = append(e.payloads, bytes.Clone(payload))
+	}
+	var pictures []image.Image
+	for _, payload := range payloads {
+		picture, err := e.plan.Encode(payload)
+		if err != nil {
+			return nil, err
+		}
+		pictures = append(pictures, picture)
+	}
+	return pictures, e.failure
+}
+
+func (e *testEncoder) Fallback() error { return e.fallback }
+
+func (e *testEncoder) Close() error { e.closed++; return nil }
+
+// The codes are the same whatever encodes them. They do not wait for an encoder
+// to open, and one that is of no use leaves them to the processor.
+func TestCodesOfAnEncoder(t *testing.T) {
+	data := make([]byte, 1200)
+	rand.NewChaCha8([32]byte{3}).Read(data)
+	failure := errors.New(`failure`)
+	for _, test := range []struct {
+		name         string
+		opening      error
+		encoder      testEncoder
+		used, closed int
+		failed       bool
+	}{
+		{name: `encoder`, used: 1, closed: 1},
+		{name: `encoder that fails`, encoder: testEncoder{failure: failure}, used: 1, closed: 1, failed: true},
+		{name: `encoder that falls back`, encoder: testEncoder{fallback: failure}, closed: 1},
+		{name: `no encoder`, opening: failure},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			// A bubble fails if a goroutine outlasts it.
+			synctest.Test(t, func(t *testing.T) {
+				open := make(chan struct{})
+				st, err := Encode(`f.bin`, data, &Options{Plan: smallPlan, NewEncoder: func(plan *jabenc.OpaquePlan) (Encoder, error) {
+					<-open
+					test.encoder.plan = plan
+					return &test.encoder, test.opening
+				}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				var loop []codeFrame
+				for frame := range st.frames(0) {
+					loop = append(loop, frame)
+				}
+				// before is more than what is ready ahead
+				const before, codes = 4 * encoderBatch, 8 * encoderBatch
+				at := 0
+				for code, err := range st.Codes(t.Context(), 0, 2) {
+					want := loop[at%len(loop)]
+					if code.Part != want.part || err != nil && at < before || at == codes-1 && (err != nil) != test.failed {
+						t.Fatalf("code %d is %d with %v", at, code.Part, err)
+					}
+					if err == nil {
+						if modules, err := st.Modules(want.sealed); err != nil || !bytes.Equal(code.Modules.Pix, modules.Pix) {
+							t.Fatalf("code %d has other modules, %v", at, err)
+						}
+					}
+					if at++; at == before {
+						close(open)
+						synctest.Wait()
+					}
+					if at == codes {
+						break
+					}
+				}
+				synctest.Wait()
+				if got := min(len(test.encoder.payloads), 1); got != test.used || test.encoder.closed != test.closed {
+					t.Errorf("the encoder got %d codes and was closed %d times", len(test.encoder.payloads), test.encoder.closed)
+				}
+			})
+		})
+	}
+
+	// From its first code on the encoder gets every one. If the processor still
+	// took some of them, a batch could wait for a code that comes only after one
+	// of the batch is shown.
+	for range 50 {
+		synctest.Test(t, func(t *testing.T) {
+			open := make(chan struct{})
+			encoder := &testEncoder{}
+			st, err := Encode(`f.bin`, data, &Options{Plan: smallPlan, NewEncoder: func(plan *jabenc.OpaquePlan) (Encoder, error) {
+				<-open
+				encoder.plan = plan
+				return encoder, nil
+			}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			at := 0
+			for _, err := range st.Codes(t.Context(), 0, 4*encoderBatch) {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if at++; at == encoderBatch {
+					close(open)
+				}
+				if at == 16*encoderBatch {
+					break
+				}
+			}
+			synctest.Wait()
+			var loop [][]byte
+			for sealed := range st.FrameBytes() {
+				loop = append(loop, bytes.Clone(sealed))
+			}
+			if len(encoder.payloads) == 0 {
+				t.Fatal(`the encoder got no code`)
+			}
+			first := slices.IndexFunc(loop, func(sealed []byte) bool { return bytes.Equal(sealed, encoder.payloads[0]) })
+			for i, payload := range encoder.payloads {
+				if !bytes.Equal(payload, loop[(first+i)%len(loop)]) {
+					t.Fatalf("the encoder did not get code %d after its first", i)
+				}
+			}
+		})
+	}
+
+	st, err := Encode(`f.bin`, []byte(`payload`), &Options{Still: true, NewEncoder: func(*jabenc.OpaquePlan) (Encoder, error) {
+		t.Error(`a still code opens an encoder`)
+		return nil, failure
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, err := range st.Codes(t.Context(), 0, 1) {
+		if err != nil {
+			t.Error(err)
+		}
+	}
 }
