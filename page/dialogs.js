@@ -15,6 +15,12 @@ for (const button of document.querySelectorAll('[data-open]')) {
         dialog.showModal();
     });
 }
+// Another device reads the code from farther away when it fills the window.
+const connectCode = document.querySelector('.connect-code');
+if (connectCode) {
+    connectCode.addEventListener('click', () => connectCode.classList.toggle('enlarged'));
+    connectCode.closest('dialog').addEventListener('close', () => connectCode.classList.remove('enlarged'));
+}
 for (const button of document.querySelectorAll('[data-close]')) {
     button.addEventListener('click', () => button.closest('dialog').close());
 }

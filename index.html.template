@@ -85,7 +85,7 @@
     </dialog>{{end}}
     {{if .ShowQR}}<dialog id="connectDialog" class="utility-dialog" aria-labelledby="connectTitle">
         <header><strong id="connectTitle">Open on another device</strong><button type="button" class="close" data-close aria-label="Close connection details" title="Close">&times;</button></header>
-        <img class="connect-code" data-src="{{.QRURL}}" alt="QR code containing the directory URL">
+        <button type="button" class="connect-code" title="Tap to enlarge or shrink"><img data-src="{{.QRURL}}" alt="QR code containing the directory URL"></button>
         <p><a id="connectAddress" href="{{.ConnectURL}}">{{.ConnectURL}}</a></p>
         <small>The other device must be able to reach this address. Camera access may require HTTPS.</small>
     </dialog>{{end}}{{end}}

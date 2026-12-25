@@ -11,7 +11,8 @@ canvas { position: absolute; top: 0; left: 0; transform-origin: top left; image-
 #panel { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 12px; text-align: center; padding: 16px; }
 #panel p { margin: 0; max-width: 40em; }
 #panel[hidden] { display: none; }
-#address { background: #fff; padding: 8px; width: 200px; height: 200px; image-rendering: pixelated; }
+#address { background: #fff; padding: 8px; width: 200px; height: 200px; image-rendering: pixelated; cursor: pointer; }
+#panel > #address.enlarged { position: fixed; inset: 0; z-index: 1; box-sizing: border-box; width: 100%; height: 100%; object-fit: contain; }
 #note { font-size: 24px; color: #fff; }
 /* A phone in landscape has no room for the code below the text. */
 @media (max-height: 480px) {
@@ -29,7 +30,7 @@ button { font: inherit; padding: 10px 20px; border: 1px solid #888; border-radiu
 <div id="panel">
     <p id="note" role="status">Connecting</p>
     <button id="fullscreen" type="button">Fullscreen</button>
-    <img id="address" src="/qrurl?path=/" alt="QR code of the address of this serve">
+    <img id="address" src="/qrurl?path=/" alt="QR code of the address of this serve" title="Tap to enlarge or shrink">
     <p id="how">Make this page fullscreen, scan this address in the app, then start the run there and point the phone at the screen.</p>
     <p id="screen"></p>
 </div>
@@ -61,6 +62,7 @@ button { font: inherit; padding: 10px 20px; border: 1px solid #888; border-radiu
     }
     function say(text) {
         note.textContent = text;
+        address.classList.remove('enlarged'); // it would cover the note
         panel.hidden = false;
         canvas.style.visibility = 'hidden';
         document.body.classList.remove('running');
@@ -89,6 +91,7 @@ button { font: inherit; padding: 10px 20px; border: 1px solid #888; border-radiu
     // Serve knows no address to scan without a network.
     const address = document.getElementById('address');
     address.addEventListener('error', () => { address.hidden = true; });
+    address.addEventListener('click', () => address.classList.toggle('enlarged'));
     if (address.complete && !address.naturalWidth) address.hidden = true;
     document.getElementById('fullscreen').addEventListener('click', () => {
         document.documentElement.requestFullscreen().catch(() => {});

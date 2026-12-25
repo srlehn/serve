@@ -133,7 +133,9 @@ dialog::backdrop { background: var(--backdrop); }
 .upload-confirm { display: flex; gap: 6px; align-items: start; }
 .dialog-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 #uploadStatus:empty, #settingsStatus:empty { display: none; }
-.connect-code { display: block; width: min(256px, 100%); height: auto; margin: 0 auto; image-rendering: pixelated; }
+.connect-code { display: block; width: min(256px, 100%); margin: 0 auto; padding: 0; border: 0; border-radius: 0; }
+.connect-code img { display: block; background: #fff; width: 100%; height: 100%; object-fit: contain; image-rendering: pixelated; }
+.connect-code.enlarged { position: fixed; inset: 0; z-index: 1; width: 100%; height: 100%; }
 /* Optical stages occupy the viewport, with controls outside the image. */
 .qr-dialog, .camera-dialog {
     position: fixed;
