@@ -69,6 +69,7 @@ func TestParseRunScript(t *testing.T) {
 		`unknown key`:         strings.Replace(testRunScript, `"seconds"`, `"second"`, 1),
 		`unknown setting`:     strings.Replace(testRunScript, `"ecc": 3`, `"ecc_level": 3`, 1),
 		`bad value`:           strings.Replace(testRunScript, `"colors": 8`, `"colors": 9`, 1),
+		`unknown encoder`:     strings.Replace(testRunScript, `"colors": 8`, `"encoder": "phone", "colors": 8`, 1),
 		`no module`:           strings.Replace(testRunScript, `"sender": {"module": 2.5}, "vary"`, `"vary"`, 1),
 		`module too small`:    strings.Replace(testRunScript, `"module": 2.5`, `"module": 0.5`, 1),
 		`area left open`:      strings.Replace(testRunScript, `"area": "61x45", `, ``, 1),

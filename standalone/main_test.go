@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"compress/gzip"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"image"
@@ -16,9 +15,9 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -26,16 +25,14 @@ import (
 
 	"github.com/srlehn/jabcode"
 
+	"github.com/srlehn/serve/handsfree"
+	"github.com/srlehn/serve/internal/webui"
 	"github.com/srlehn/serve/jabstream/receive"
 	"github.com/srlehn/serve/unixarchive"
 )
 
-func unpackWasm(t *testing.T, encoded string) []byte {
+func unpackWasm(t *testing.T, compressed []byte) []byte {
 	t.Helper()
-	compressed, err := base64.StdEncoding.DecodeString(encoded)
-	if err != nil {
-		t.Fatal(err)
-	}
 	reader, err := gzip.NewReader(bytes.NewReader(compressed))
 	if err != nil {
 		t.Fatal(err)
@@ -78,13 +75,13 @@ func TestPages(t *testing.T) {
 		{"only JAB Code", true, []string{"jab", "send"}, 1, both, append(choosing, served...)},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			packed := assets{Loader: loader, Modules: map[string]module{}}
+			packed := webui.PageAssets{Loader: loader, Modules: map[string]webui.PageModule{}}
 			for _, id := range test.modules {
 				wasm, err := compressWasm(programs[id])
 				if err != nil {
 					t.Fatal(err)
 				}
-				packed.Modules[id] = module{Wasm: wasm, Worker: "// worker"}
+				packed.Modules[id] = webui.PageModule{Wasm: wasm, Worker: "// worker"}
 			}
 			raw, err := render(os.DirFS(".."), packed, test.onlyJAB)
 			if err != nil {
@@ -104,12 +101,8 @@ func TestPages(t *testing.T) {
 					t.Errorf("the page has %q", unwanted)
 				}
 			}
-			_, after, ok := strings.Cut(html, "const offlineAssets = ")
-			if !ok {
-				t.Fatal("the page lacks its programs")
-			}
-			var got assets
-			if err := json.NewDecoder(strings.NewReader(after)).Decode(&got); err != nil {
+			got, err := webui.ReadPageAssets(raw)
+			if err != nil {
 				t.Fatal(err)
 			}
 			if got.Loader != loader || len(got.Modules) != len(test.modules) {
@@ -249,8 +242,181 @@ func TestSenderInBrowser(t *testing.T) {
 	})
 }
 
+// postDrawn posts each code of a run as the page puts it on its canvas.
+const postDrawn = `<script>
+const put = CanvasRenderingContext2D.prototype.putImageData;
+CanvasRenderingContext2D.prototype.putImageData = function(...image) {
+	put.apply(this, image);
+	const copy = new OffscreenCanvas(6 * this.canvas.width, 6 * this.canvas.height), context = copy.getContext('2d');
+	context.imageSmoothingEnabled = false;
+	context.drawImage(this.canvas, 0, 0, copy.width, copy.height);
+	copy.convertToBlob().then(body => fetch('/code', {method: 'POST', body}));
+};
+</script>`
+
+// The page of a hands-free run makes the codes of two steps in a real browser,
+// with the sender of the one-file page, and they are of the files that the run's
+// log names.
+func TestRunInBrowser(t *testing.T) {
+	command := strings.Fields(os.Getenv(`SERVE_TEST_BROWSER`))
+	if len(command) == 0 {
+		t.Skip(`SERVE_TEST_BROWSER names no browser`)
+	}
+	t.Setenv("WASM_OPT", "none")
+	packed, err := pack(os.DirFS(".."), []string{"send"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := render(os.DirFS(".."), packed, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	runs, err := handsfree.New(handsfree.Options{
+		Script: func() ([]byte, error) {
+			return []byte(`{"seconds": 1, "sender": {"encoder": "page", "module": 2, "area": "61x45", "fps": 10}, "runs": [{"name": "made", "vary": {"sender.colors": [4, 8]}}]}`), nil
+		},
+		Dir: dir, Address: func() string { return `` }, Page: page,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer runs.Close()
+	codes := make(chan image.Image, 100)
+	mux := http.NewServeMux()
+	mux.Handle(`/`, runs)
+	mux.HandleFunc(`/run/{$}`, func(w http.ResponseWriter, req *http.Request) {
+		page := httptest.NewRecorder()
+		runs.ServeHTTP(page, req)
+		w.Write(bytes.Replace(page.Body.Bytes(), []byte(`<body>`), []byte(`<body>`+postDrawn), 1))
+	})
+	mux.HandleFunc(`/code`, func(_ http.ResponseWriter, req *http.Request) {
+		if code, err := png.Decode(req.Body); err != nil {
+			t.Error(err)
+		} else {
+			codes <- code
+		}
+	})
+	ts := httptest.NewServer(mux)
+	defer ts.Close()
+	defer startBrowser(t, command, ts.URL+`/run/?embedded`)()
+
+	post := func(path, body string) (int, map[string]any) {
+		t.Helper()
+		resp, err := http.Post(ts.URL+path, `application/json`, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var answer map[string]any
+		json.NewDecoder(resp.Body).Decode(&answer)
+		return resp.StatusCode, answer
+	}
+	var joined map[string]any
+	for end := time.Now().Add(30 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+		var status int
+		if status, joined = post(`/run/join`, `{}`); status == http.StatusOK {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatalf("join: %d %v", status, joined)
+		}
+	}
+	run := joined[`run`].(string)
+	shown := make(map[string]int) // codes by their file
+	decoder := jabcode.NewStream()
+	collector := receive.NewCollector(receive.Limits{})
+	read := func() {
+		message, err := decoder.DecodeMessage(<-codes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		progress, err := collector.AddBytes(message.Data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		shown[fmt.Sprintf(`%08x`, progress.FileID)]++
+	}
+	for step := range 2 {
+		resp, err := http.Get(fmt.Sprintf(`%s/run/step?run=%s&after=%d`, ts.URL, run, step))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		time.Sleep(time.Second) // a phone changes its settings meanwhile
+		if status, answer := post(`/run/ready`, fmt.Sprintf(`{"run": %q, "step": %d}`, run, step+1)); status != http.StatusOK {
+			t.Fatalf("ready: %d %v", status, answer)
+		}
+		time.Sleep(time.Second)
+		post(`/run/result`, fmt.Sprintf(`{"run": %q, "step": %d}`, run, step+1))
+	}
+	time.Sleep(500 * time.Millisecond)
+	for len(codes) > 0 {
+		read()
+	}
+
+	logs, _ := filepath.Glob(dir + `/diag/*-run.jsonl`)
+	if len(logs) != 1 {
+		t.Fatalf("run logs: %v", logs)
+	}
+	data, err := os.ReadFile(logs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	begun, timed := 0, 0
+	for line := range bytes.Lines(data) {
+		var event struct {
+			Event    string
+			FileID   string    `json:"file_id"`
+			OnScreen bool      `json:"on_screen"`
+			Encode   []float64 `json:"encode_ms"`
+			Codes    [][2]float64
+		}
+		if err := json.Unmarshal(line, &event); err != nil {
+			t.Fatal(err)
+		}
+		switch event.Event {
+		case `begin`:
+			begun++
+			// a second at 10 codes a second, on a computer that may be busy
+			if !event.OnScreen || shown[event.FileID] < 5 {
+				t.Errorf("the page drew %d codes of the file %s, on screen %t", shown[event.FileID], event.FileID, event.OnScreen)
+			}
+		case `shown`:
+			timed += len(event.Codes)
+			if len(event.Encode) != len(event.Codes) {
+				t.Errorf("%d codes with %d times", len(event.Codes), len(event.Encode))
+			}
+		}
+	}
+	// the page draws a still code before each step
+	if len(shown) != 4 || begun != 2 || timed < 10 {
+		t.Errorf("codes of the files %v in %d steps, %d with a time", shown, begun, timed)
+	}
+}
+
 func withScript(page []byte, script string) []byte {
 	return bytes.Replace(page, []byte(`</body>`), []byte(`<script>`+script+`</script></body>`), 1)
+}
+
+// startBrowser opens address and returns what closes the browser again, and logs
+// what it printed if the test failed.
+func startBrowser(t *testing.T, command []string, address string) (stop func()) {
+	t.Helper()
+	browser := exec.Command(command[0], append(command[1:], `--headless=new`, `--user-data-dir=`+t.TempDir(), `--no-first-run`, address)...)
+	var output bytes.Buffer
+	browser.Stderr = &output
+	browser.WaitDelay = 10 * time.Second
+	if err := browser.Start(); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		browser.Process.Signal(syscall.SIGTERM)
+		browser.Wait()
+		if t.Failed() {
+			t.Logf("the browser says:\n%s", output.String())
+		}
+	}
 }
 
 // sendInBrowser returns the file that comes out of the codes of page. With
@@ -296,18 +462,7 @@ func sendInBrowser(t *testing.T, command []string, page, file []byte, arrives fu
 	ts := httptest.NewServer(mux)
 	defer ts.Close()
 
-	browser := exec.Command(command[0], append(command[1:], `--headless=new`, `--user-data-dir=`+t.TempDir(), `--no-first-run`, ts.URL)...)
-	var output bytes.Buffer
-	browser.Stderr = &output
-	browser.WaitDelay = 10 * time.Second
-	if err := browser.Start(); err != nil {
-		t.Fatal(err)
-	}
-	stop := sync.OnceFunc(func() {
-		browser.Process.Signal(syscall.SIGTERM)
-		browser.Wait()
-	})
-	defer stop()
+	defer startBrowser(t, command, ts.URL)()
 
 	var fileID string
 	decoder := jabcode.NewStream()
@@ -331,8 +486,7 @@ func sendInBrowser(t *testing.T, command []string, page, file []byte, arrives fu
 			}
 			fileID = fmt.Sprintf(`%08x`, progress.FileID)
 		case <-timeout:
-			stop()
-			t.Fatalf("file complete: %t, setting found: %v; the browser says:\n%s", collector.Done(), found, output.String())
+			t.Fatalf("file complete: %t, setting found: %v", collector.Done(), found)
 		}
 	}
 	name, data, err := collector.File()

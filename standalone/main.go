@@ -32,14 +32,6 @@ import (
 
 const serveModule = `github.com/srlehn/serve`
 
-type module struct {
-	Wasm   string `json:"wasm"`
-	Worker string `json:"worker"`
-}
-type assets struct {
-	Loader  string            `json:"loader"`
-	Modules map[string]module `json:"modules"`
-}
 type pageData struct {
 	Offline       bool
 	OnlyJAB       bool
@@ -104,21 +96,21 @@ func build(out string, onlyJAB bool) error {
 }
 
 // pack builds the Go programs and puts them beside their workers.
-func pack(serve fs.FS, modules []string) (assets, error) {
+func pack(serve fs.FS, modules []string) (webui.PageAssets, error) {
 	optimizer, err := findOptimizer()
 	if err != nil {
-		return assets{}, err
+		return webui.PageAssets{}, err
 	}
 	tmp, err := os.MkdirTemp("", "serve-standalone-*")
 	if err != nil {
-		return assets{}, err
+		return webui.PageAssets{}, err
 	}
 	defer os.RemoveAll(tmp)
 	loader, err := gowasm.Loader()
 	if err != nil {
-		return assets{}, err
+		return webui.PageAssets{}, err
 	}
-	a := assets{Loader: string(loader), Modules: map[string]module{}}
+	a := webui.PageAssets{Loader: string(loader), Modules: map[string]webui.PageModule{}}
 	for _, id := range modules {
 		path := filepath.Join(tmp, id+".wasm")
 		if err := gowasm.Build(path, serveModule+`/wasm/`+id+`shim`, buildTags); err != nil {
@@ -136,8 +128,8 @@ func pack(serve fs.FS, modules []string) (assets, error) {
 		if err != nil {
 			return a, err
 		}
-		a.Modules[id] = module{Wasm: packed, Worker: string(worker)}
-		fmt.Printf("%s: %d bytes WASM, %d bytes gzip/base64\n", id, len(data), len(packed))
+		a.Modules[id] = webui.PageModule{Wasm: packed, Worker: string(worker)}
+		fmt.Printf("%s: %d bytes WASM, %d bytes gzip\n", id, len(data), len(packed))
 	}
 	return a, nil
 }
@@ -156,7 +148,7 @@ func findOptimizer() (string, error) {
 	return "", nil
 }
 
-func render(serve fs.FS, packed assets, onlyJAB bool) ([]byte, error) {
+func render(serve fs.FS, packed webui.PageAssets, onlyJAB bool) ([]byte, error) {
 	encoded, err := json.Marshal(packed) // escapes HTML-significant characters
 	if err != nil {
 		return nil, err
@@ -190,19 +182,19 @@ func render(serve fs.FS, packed assets, onlyJAB bool) ([]byte, error) {
 	return html.Bytes(), err
 }
 
-func compressWasm(data []byte) (string, error) {
+func compressWasm(data []byte) ([]byte, error) {
 	var buf bytes.Buffer
 	w, err := gzip.NewWriterLevel(&buf, gzip.BestCompression)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if _, err := w.Write(data); err != nil {
-		return "", err
+		return nil, err
 	}
 	if err := w.Close(); err != nil {
-		return "", err
+		return nil, err
 	}
-	return base64.StdEncoding.EncodeToString(buf.Bytes()), nil
+	return buf.Bytes(), nil
 }
 
 // readWasm reads a program after the optimizer, if there is one. That it fails

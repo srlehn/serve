@@ -20,6 +20,7 @@ import (
 
 	"github.com/srlehn/serve/internal/modulestream"
 	"github.com/srlehn/serve/internal/payload"
+	"github.com/srlehn/serve/internal/runfile"
 	"github.com/srlehn/serve/jabstream"
 	"github.com/srlehn/serve/qrstream"
 	"github.com/srlehn/serve/unixarchive"
@@ -81,6 +82,8 @@ func plan(settings js.Value) jabstream.Plan {
 	p := jabstream.Plan{Colors: settings.Get("colors").Int(), ECC: settings.Get("ecc").Int(), Single: settings.Get("single").Truthy(), QuietZone: settings.Get("quietZone").Truthy()}
 	if area := settings.Get("area"); area.Truthy() {
 		p.Area = image.Pt(area.Index(0).Int(), area.Index(1).Int())
+	} else if version := settings.Get("version"); version.Truthy() {
+		p.Version = version.Int()
 	}
 	return p
 }
@@ -126,19 +129,32 @@ func pack(name string, files js.Value) (string, []byte, error) {
 	return source.Filename(), data, err
 }
 
-// prepare starts a worker's one stream.
+// load returns the name and the bytes of what the message asks to send. A
+// seed stands for the file of a test run.
+func load(message js.Value) (string, []byte, error) {
+	if seed := message.Get("seed"); seed.Truthy() {
+		s, err := runfile.ParseSeed(seed.String())
+		if err != nil {
+			return "", nil, err
+		}
+		data, err := s.Bytes(message.Get("size").Int())
+		return runfile.Name, data, err
+	}
+	name, files := message.Get("name").String(), message.Get("files")
+	if message.Get("folder").Bool() {
+		return pack(name, files)
+	}
+	return name, content(files.Index(0)), nil
+}
+
+// prepare starts a worker's stream, in place of the one before.
 func prepare(_ js.Value, args []js.Value) any {
 	message := args[0]
-	name, files := message.Get("name").String(), message.Get("files")
-	var data []byte
-	if message.Get("folder").Bool() {
-		var err error
-		if name, data, err = pack(name, files); err != nil {
-			return err.Error()
-		}
-	} else {
-		data = content(files.Index(0))
+	name, data, err := load(message)
+	if err != nil {
+		return err.Error()
 	}
+	run := message.Get("seed").Truthy()
 	// Like the HTTP sender, send all 2^32 part indices before one
 	// repeats.
 	const redundancy = math.MaxFloat64
@@ -154,11 +170,11 @@ func prepare(_ js.Value, args []js.Value) any {
 		}
 		next, still = nextQR(s), s.Still
 	case "jab":
-		s, err := jabstream.Encode(name, data, &jabstream.Options{Fountain: true, Redundancy: redundancy, Still: true, Plan: plan(message), NoEarlyName: message.Get("noEarlyName").Truthy()})
+		s, err := jabstream.Encode(name, data, &jabstream.Options{Fountain: true, Redundancy: redundancy, Still: !run, Test: message.Get("test").Truthy(), Plan: plan(message), NoEarlyName: message.Get("noEarlyName").Truthy()})
 		if err != nil {
 			return err.Error()
 		}
-		jab, next = s, nextJAB
+		jab, next, part, drawn = s, nextJAB, 0, nil
 		still = func() bool { return jab.Still() }
 	default:
 		return "unknown barcode type"

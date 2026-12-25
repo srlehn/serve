@@ -87,7 +87,8 @@ button { font: inherit; padding: 10px 20px; border: 1px solid #888; border-radiu
             visible: document.visibilityState === 'visible', user_agent: navigator.userAgent,
             screen: [Math.round(screen.width), Math.round(screen.height)], cores: navigator.hardwareConcurrency,
             color_gamut: ['rec2020', 'p3', 'srgb'].find(gamut => matchMedia('(color-gamut: ' + gamut + ')').matches),
-            hdr: matchMedia('(dynamic-range: high)').matches, model, awake: lockState()}).catch(() => {});
+            hdr: matchMedia('(dynamic-range: high)').matches, model, awake: lockState(),
+            encoder: encoderLoaded, encoder_error: encoderError}).catch(() => {});
     }
     function reportSoon() {
         clearTimeout(reportTimer);
@@ -226,31 +227,53 @@ button { font: inherit; padding: 10px 20px; border: 1px solid #888; border-radiu
         return fit();
     }
 
-    // show draws the codes of one answer until serve ends it. Each is drawn
-    // in a frame of the screen, and serve gets the times of these frames:
-    // the code is visible one refresh later. A code that the next one
-    // overtakes is not drawn and has no time.
-    async function show(response, number) {
+    // begin readies the page for the codes of a show. Each is drawn in a
+    // frame of the screen, and serve gets the times of these frames: the code
+    // is visible one refresh later.
+    function begin(response, number) {
         running = ran = true;
         keepScreenOn();
-        const [width, height] = response.headers.get('Code-Size').split('x').map(Number);
         const stream = Number(response.headers.get('Run-Stream'));
         module = Number(response.headers.get('Run-Module'));
+        const tenth = ms => Math.round(ms * 10) / 10;
+        let codes = [], took = [];
+        const send = () => {
+            if (codes.length) post('/run/shown', {show: number, stream, codes, encode_ms: took.length ? took : undefined}).catch(() => {});
+            codes = [];
+            took = [];
+        };
+        const sending = setInterval(send, 1000);
+        return {
+            // ms is the time that the page took to make the code, if it did
+            draw(n, at, width, height, code, ms) {
+                if (!draw(width, height, code)) { say('The code does not fit.' + (isFullscreen() ? '' : ' Make this page fullscreen.')); return; }
+                panel.hidden = true;
+                document.body.classList.add('running');
+                codes.push([n, tenth(performance.timeOrigin + at)]);
+                if (ms !== undefined) took.push(tenth(ms));
+                if (n === 0) send();
+            },
+            end() {
+                clearInterval(sending);
+                send();
+            },
+        };
+    }
+
+    // show draws the codes of one answer until serve ends it. A code that
+    // the next one overtakes is not drawn and has no time.
+    async function show(response, number) {
+        const shown = begin(response, number);
+        const [width, height] = response.headers.get('Code-Size').split('x').map(Number);
         const size = code => 1 + 3 * (code[0] + 1) + width * height;
-        let times = [], waiting = null, count = 0, over = false, frame = 0;
-        const send = () => { if (times.length) post('/run/shown', {show: number, stream, codes: times}).catch(() => {}); times = []; };
+        let waiting = null, count = 0, over = false, frame = 0;
         const drawWaiting = at => {
             frame = 0;
             if (over || !waiting) return;
             const [n, code] = waiting;
             waiting = null;
-            if (!draw(width, height, code)) { say('The code does not fit.' + (isFullscreen() ? '' : ' Make this page fullscreen.')); return; }
-            panel.hidden = true;
-            document.body.classList.add('running');
-            times.push([n, Math.round((performance.timeOrigin + at) * 10) / 10]);
-            if (n === 0) send();
+            shown.draw(n, at, width, height, code);
         };
-        const sending = setInterval(send, 1000);
         const reader = response.body.getReader();
         let held = new Uint8Array(0);
         try {
@@ -269,17 +292,100 @@ button { font: inherit; padding: 10px 20px; border: 1px solid #888; border-radiu
             }
         } finally {
             over = true;
-            clearInterval(sending);
-            send();
+            shown.end();
         }
+    }
+
+    // The page can make the codes itself, so that none has to arrive in time.
+    // Its encoder is large, and serve gives it out only for a script that
+    // needs it, which may change between two runs.
+    const ahead = 4; // codes made before their time, so that a slow one is not late
+    let encoder = null, encoderLoaded = false, encoderError;
+    let preparing = 0; // streams that the encoder has yet to begin
+    let made = null; // the stream it makes, with the codes to draw
+    let stopPlaying = () => {};
+    function loadEncoder() {
+        if (encoder) return;
+        encoder = new Worker('/run/encoder.js');
+        encoder.onerror = event => {
+            event.preventDefault();
+            // without a message there is no such file, as no script needs it
+            if (event.message) encoderFailed(event.message);
+            else encoder = null;
+        };
+        encoder.onmessage = ({data}) => {
+            if (data.error) { encoderFailed(data.error); return; }
+            if (data.loaded) {
+                encoderLoaded = true;
+                encoderError = undefined;
+                reportSoon();
+                return;
+            }
+            if (data.ready) preparing--;
+            if (preparing) return; // this was of a stream no longer wanted
+            made.asked = false;
+            if (data.frame) made.codes.push(data);
+            makeMore();
+        };
+    }
+    function encoderFailed(why) {
+        encoder?.terminate();
+        encoder = made = null;
+        encoderLoaded = false;
+        preparing = 0;
+        encoderError = why;
+        stopPlaying();
+        reportSoon();
+        if (running) say('This page could not make the codes: ' + why);
+        running = false;
+    }
+    function make(job) {
+        made = {job, codes: [], drawn: 0, asked: false};
+        preparing++;
+        encoder.postMessage({type: 'prepare', backend: 'jab', ...job});
+    }
+    function makeMore() {
+        if (made.asked || made.codes.length >= (made.job.still ? 1 - made.drawn : ahead)) return;
+        made.asked = true;
+        encoder.postMessage({type: 'frame'});
+    }
+
+    // play makes and draws the codes of a job until stopPlaying. While a
+    // still code is on screen it makes the first codes of the next job.
+    function play(response, number, job) {
+        const shown = begin(response, number);
+        if (!encoderLoaded) { shown.end(); encoderFailed('its encoder is not loaded'); return; }
+        if (made?.job.seed !== job.seed || made.drawn) make(job);
+        const period = 1000 / job.fps;
+        let due = 0;
+        let frame = requestAnimationFrame(function tick(at) {
+            frame = requestAnimationFrame(tick);
+            // the frame of the screen that is nearest to the code's time
+            if (preparing || !made.codes.length || at + 500 / (hz || 60) < due) return;
+            const {frame: code, ms} = made.codes.shift();
+            if (job.file_id && code.fileID !== job.file_id) { encoderFailed('it made another file than serve'); return; }
+            // codes that come late are not followed by a burst
+            due = (at - due > period ? at : due) + period;
+            shown.draw(made.drawn++, at, code.width, code.height, code.code, ms);
+            if (!job.still) { makeMore(); return; }
+            cancelAnimationFrame(frame);
+            if (job.then) make(job.then);
+        });
+        stopPlaying = () => {
+            stopPlaying = () => {};
+            cancelAnimationFrame(frame);
+            shown.end();
+        };
     }
 
     async function follow() {
         let after = 0, known = true, lost = 0;
         while (true) {
             try {
+                loadEncoder();
                 const response = await fetch('/run/codes?page=' + page + '&after=' + after, {cache: 'no-store'});
                 if (response.status === 409) {
+                    stopPlaying();
                     // another page, or a serve started again, which knows none
                     if (known) { replaced = true; rest('idle'); say('Another page shows the runs now. Reload this one to use it.'); return; }
                     known = true;
@@ -293,6 +399,12 @@ button { font: inherit; padding: 10px 20px; border: 1px solid #888; border-radiu
                 const number = Number(response.headers.get('Run-Show'));
                 if (!number) continue;
                 after = number;
+                const job = response.headers.get('Content-Type') === 'application/json' && await response.json();
+                stopPlaying();
+                if (job) {
+                    play(response, number, job);
+                    continue;
+                }
                 if (response.status !== 204) {
                     await show(response, number);
                     continue;
@@ -303,6 +415,7 @@ button { font: inherit; padding: 10px 20px; border: 1px solid #888; border-radiu
                 say(decodeURIComponent(response.headers.get('Run-Note')));
             } catch {
                 // Serve may be back in a moment, or its app closed for good.
+                stopPlaying();
                 known = running = false;
                 const rarely = ++lost > 60;
                 if (lost === 1) restSoon();

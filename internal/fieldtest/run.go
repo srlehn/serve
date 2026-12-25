@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/srlehn/serve/internal/modulestream"
+	"github.com/srlehn/serve/internal/runfile"
 	"github.com/srlehn/serve/internal/webui"
 	"github.com/srlehn/serve/jabstream"
 )
@@ -99,6 +100,8 @@ type runCase struct {
 	module float64
 	// marked is set for a phone that takes codes with the mark of a test run.
 	marked bool
+	// byPage leaves the encoding to the page, see Encoder.
+	byPage bool
 }
 
 // parseRunScript reads a script and tries every case, so that a mistake
@@ -241,10 +244,16 @@ func merged(base, over map[string]any) map[string]any {
 
 // check encodes a first code of the case. Its settings have the names and
 // the values of a /jab/ request, but none may be left to a default that
-// depends on the screen.
+// depends on the screen. encoder says who encodes, "serve" or "page".
 func (c *runCase) check() error {
 	c.Sender = make(url.Values)
 	for name, value := range c.Shown {
+		if name == `encoder` {
+			if c.byPage = value == `page`; !c.byPage && value != `serve` {
+				return fmt.Errorf(`encoder is "serve" or "page", not %q`, fmt.Sprint(value))
+			}
+			continue
+		}
 		if !slices.Contains([]string{`colors`, `ecc`, `version`, `area`, `single`, `quiet`, `module`, `fps`}, name) {
 			return fmt.Errorf(`unknown sender setting %q`, name)
 		}
@@ -262,7 +271,7 @@ func (c *runCase) check() error {
 	// pixels only, so it and its log get the next larger size.
 	whole := int(math.Ceil(c.module))
 	c.Sender.Set(`module`, strconv.Itoa(whole))
-	st, err := c.stream(1)
+	st, err := c.stream(runfile.Seed{}, 1)
 	if err != nil {
 		return err
 	}
@@ -271,18 +280,25 @@ func (c *runCase) check() error {
 	return nil
 }
 
-// stream encodes a file of size random bytes, which no receiver has seen,
-// with the settings of the case.
-func (c *runCase) stream(size int) (*jabstream.Stream, error) {
+// stream encodes a file of size bytes with the settings of the case. With a
+// new seed no receiver has seen it.
+func (c *runCase) stream(seed runfile.Seed, size int) (*jabstream.Stream, error) {
 	options, err := webui.JABOptions(c.Sender, webui.MaxShownModulePx)
 	if err != nil {
 		return nil, err
 	}
 	options.Still = false
 	options.Test = c.marked
-	data := make([]byte, size)
-	crand.Read(data)
-	return jabstream.Encode(`run.bin`, data, options)
+	data, err := seed.Bytes(size)
+	if err != nil {
+		return nil, err
+	}
+	return jabstream.Encode(runfile.Name, data, options)
+}
+
+func newSeed() (seed runfile.Seed) {
+	crand.Read(seed[:])
+	return seed
 }
 
 // order lists the cases of a run as they are shown. Each pass has every
@@ -358,6 +374,12 @@ func (c *runCase) missing(phone runPhone, display runDisplay, frameStore bool) s
 			return fmt.Sprintf(`the phone does not offer %d pictures`, c.Frames)
 		}
 	}
+	if c.byPage && !display.Encoder {
+		if display.EncoderError != `` {
+			return `the page cannot make the codes: ` + display.EncoderError
+		}
+		return `the page has no encoder of its own, or has not loaded it yet`
+	}
 	if c.Needs[0] > display.Width || c.Needs[1] > display.Height {
 		reason := fmt.Sprintf(`the code needs %dx%d pixels and the page has %dx%d`, c.Needs[0], c.Needs[1], display.Width, display.Height)
 		if !display.Fullscreen {
@@ -391,11 +413,16 @@ type runDisplay struct {
 	// "app" where that is up to an app, "missing" where the browser has no
 	// such lock, "released", or the name of the error that refused it.
 	Awake string `json:"awake"`
+	// Encoder says that the page can encode the codes itself.
+	Encoder      bool   `json:"encoder"`
+	EncoderError string `json:"encoder_error,omitempty"`
 }
 
 type runStep struct {
 	runCase
 	Step int `json:"step"`
+	seed runfile.Seed
+	size int // of the step's file
 	// encoded holds the step's file, encoded while the still code before
 	// the step is on screen.
 	encoded func() (*jabstream.Stream, error)
@@ -440,6 +467,10 @@ type runShow struct {
 	still  bool
 	path   string
 	note   string
+	// job is set for codes that the page makes, id being their stream's
+	// number.
+	job *pageJob
+	id  int64
 	// finished tells the page that nothing follows, so that it lets the
 	// screen of its device turn off.
 	finished bool
@@ -459,6 +490,9 @@ type runShow struct {
 // All it learns goes to one log beside the decoder's records. Those carry
 // the step's number, and the file they name is new in every step.
 type Conductor struct {
+	// Encoder, if set before Register, lets the page encode codes itself.
+	Encoder *Encoder
+
 	script   func() ([]byte, error)
 	diag     *Diag
 	streams  *webui.JABStreams
@@ -521,6 +555,9 @@ func (c *Conductor) Register(mux *http.ServeMux) {
 		w.Header().Set(`Cache-Control`, `no-store`)
 		w.Write(runPage)
 	})
+	if c.Encoder != nil {
+		c.Encoder.register(mux, c.pageEncodes)
+	}
 	mux.HandleFunc(`GET /run/codes`, c.codes)
 	mux.HandleFunc(`GET /run/step`, c.nextStep)
 	for path, handle := range map[string]func(body json.RawMessage) (status int, answer any){
@@ -545,6 +582,16 @@ func (c *Conductor) Register(mux *http.ServeMux) {
 			answerRun(w, status, answer)
 		})
 	}
+}
+
+// pageEncodes reports whether the script leaves the codes of any step to the
+// page.
+func (c *Conductor) pageEncodes() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.ContainsFunc(c.plans, func(p runPlan) bool {
+		return slices.ContainsFunc(p.cases, func(c runCase) bool { return c.byPage })
+	})
 }
 
 func runReason(format string, args ...any) any {
@@ -609,12 +656,19 @@ func (c *Conductor) prepare(n int) {
 		c.setShow(&runShow{note: `The last step is over.`})
 		return
 	}
-	still, err := step.stream(c.limits.bytes >> 6)
+	seed, size := newSeed(), c.limits.bytes>>6
+	still, err := step.stream(seed, size)
 	if err != nil {
 		c.endRun(fmt.Sprintf(`step %d cannot be encoded: %v`, n, err))
 		return
 	}
-	c.setShow(&runShow{step: n, stream: still, module: step.module, still: true})
+	show := &runShow{step: n, stream: still, module: step.module, still: true}
+	if step.byPage {
+		show.job = newPageJob(still, seed, size)
+		show.job.Still = true
+		show.job.Then = newPageJob(still, step.seed, step.size)
+	}
+	c.setShow(show)
 	go step.encoded()
 }
 
@@ -700,11 +754,10 @@ func (c *Conductor) join(body json.RawMessage) (int, any) {
 		if reasons[i] != `` {
 			continue
 		}
-		step := &runStep{runCase: plan.cases[i], Step: len(run.steps) + 1}
+		step := &runStep{runCase: plan.cases[i], Step: len(run.steps) + 1, seed: newSeed()}
+		step.size = c.limits.bytes * int(math.Ceil(step.Seconds/c.limits.fileSeconds))
 		step.marked = phone.MarkedTests
-		step.encoded = sync.OnceValues(func() (*jabstream.Stream, error) {
-			return step.stream(c.limits.bytes * int(math.Ceil(step.Seconds/c.limits.fileSeconds)))
-		})
+		step.encoded = sync.OnceValues(func() (*jabstream.Stream, error) { return step.stream(step.seed, step.size) })
 		run.steps = append(run.steps, step)
 		seconds += step.Seconds + 2 // the phone takes some time to change its settings
 		frames += step.Frames
@@ -842,8 +895,16 @@ func (c *Conductor) ready(body json.RawMessage) (int, any) {
 			return http.StatusConflict, runReason(`%v`, err)
 		}
 		step.begun = &runShow{step: step.Step, stream: st, module: step.module, path: fmt.Sprintf(`%s%s/%d`, RunPath, run.id, step.Step)}
+		if step.byPage {
+			step.begun.job = newPageJob(st, step.seed, step.size)
+			step.begun.job.FileID = fmt.Sprintf(`%08x`, st.FileID())
+			step.begun.id = c.streams.Number()
+		}
 		step.cpu = readCPUTimes()
 		c.setShow(step.begun)
+		if show := step.begun; step.byPage {
+			go c.streams.Follow(show.over, show.id, show.path, st)
+		}
 	}
 	show := step.begun
 	c.mu.Unlock()
@@ -904,12 +965,14 @@ func (c *Conductor) setDisplay(body json.RawMessage) (int, any) {
 }
 
 // shown takes the times at which codes went on screen: pairs of a code's
-// place in its stream and the page's clock in Unix milliseconds.
+// place in its stream and the page's clock in Unix milliseconds. For codes that
+// the page made, encode_ms has the time that each took.
 func (c *Conductor) shown(body json.RawMessage) (int, any) {
 	var report struct {
 		Show   int          `json:"show"`
 		Stream int64        `json:"stream"`
 		Codes  [][2]float64 `json:"codes"`
+		Encode []float64    `json:"encode_ms"`
 	}
 	if err := json.Unmarshal(body, &report); err != nil || len(report.Codes) == 0 {
 		return http.StatusBadRequest, runReason(`the times cannot be read`)
@@ -921,14 +984,19 @@ func (c *Conductor) shown(body json.RawMessage) (int, any) {
 		show.seen.Do(func() { close(show.onScreen) })
 	}
 	if report.Stream != 0 {
-		c.note(`shown`, map[string]any{`stream`: report.Stream, `codes`: report.Codes})
+		fields := map[string]any{`stream`: report.Stream, `codes`: report.Codes}
+		if len(report.Encode) > 0 {
+			fields[`encode_ms`] = report.Encode
+		}
+		c.note(`shown`, fields)
 	}
 	return http.StatusOK, struct{}{}
 }
 
 // codes answers the page with what to show after the show it names: a
-// stream as from /jab/, which ends with the show, or no content for none.
-// The show's number and its note are in headers.
+// stream as from /jab/, which ends with the show, a job for codes that the page
+// makes until the next answer, or no content for none. The show's number and
+// its note are in headers.
 func (c *Conductor) codes(w http.ResponseWriter, req *http.Request) {
 	after, _ := strconv.Atoi(req.URL.Query().Get(`after`))
 	page := req.URL.Query().Get(`page`)
@@ -981,6 +1049,12 @@ func (c *Conductor) codes(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	header.Set(`Run-Module`, strconv.FormatFloat(show.module, 'g', -1, 64))
+	if show.job != nil {
+		header.Set(`Run-Stream`, strconv.FormatInt(show.id, 10))
+		header.Set(`Content-Type`, `application/json`)
+		json.NewEncoder(w).Encode(show.job)
+		return
+	}
 	ctx, cancel := context.WithCancel(req.Context())
 	defer cancel()
 	defer context.AfterFunc(show.over, cancel)()

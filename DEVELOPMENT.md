@@ -98,7 +98,8 @@ settle.
 
 - `sender` takes the settings of a `/jab/` request. `module`, `fps` and either
   `area` or `version` are required, as nothing may depend on the window. Unlike
-  there, `module` may have a fraction, such as 5.5.
+  there, `module` may have a fraction, such as 5.5. `"encoder": "page"` lets
+  the page make the codes of a step itself, see below.
 - `phone` takes whatever settings the app offers. A step that the phone or the
   screen cannot do is left out, and the run's log says why.
 - `optional` lists settings of the phone, such as `["white_balance"]`, that a
@@ -126,7 +127,15 @@ screen on. On Linux the log also says for each step how busy the processors of
 the computer were, and for how long a program had to wait for one.
 
 An app can lead such runs too, with the package `handsfree`: it serves the page
-and takes what the joining phone sends, and it needs no build tag.
+and takes what the joining phone sends, and it needs no build tag. The page may
+then be open in the browser of another phone. If the app hands over the one-file
+page of the command `standalone`, the steps with `"encoder": "page"` use the
+sender in it: the page gets the seed of the step's file in place of codes, and
+makes the codes on its own device. So none has to cross the network in time, and
+the phone that reads them does not make them as well. The log then has the time
+that each code took to make, but the display log has only the start and the end
+of such a stream: the code at place `n` begins with part `n` times `parts`. serve
+itself has no such page and leaves these steps out.
 
 ### Over a USB cable
 

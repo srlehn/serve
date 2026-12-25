@@ -4,6 +4,7 @@ package handsfree
 
 import (
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"path/filepath"
@@ -25,6 +26,10 @@ type Options struct {
 	// Conductor, or nothing if it knows none. The page shows it as a QR
 	// code, as it may itself be open at an address that only this device has.
 	Address func() string
+	// Page is the one-file page that the command standalone writes, or nil.
+	// With it the page of a run encodes the codes itself in the steps whose
+	// script says so, by the sender in it.
+	Page []byte
 }
 
 // Conductor serves the page that shows the codes, at /run/, and takes what
@@ -46,6 +51,11 @@ func New(options Options) (*Conductor, error) {
 	runs, err := fieldtest.NewConductor(options.Script, diag, &webui.JABStreams{Logger: logger, Watch: diag.Watch}, true)
 	if err != nil {
 		return nil, err
+	}
+	if options.Page != nil {
+		if runs.Encoder, err = fieldtest.NewEncoder(options.Page); err != nil {
+			return nil, fmt.Errorf(`handsfree: %w`, err)
+		}
 	}
 	c := &Conductor{http.NewServeMux(), runs}
 	diag.Register(c.mux)
