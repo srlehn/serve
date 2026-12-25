@@ -97,10 +97,11 @@ function stopSending() {
     if (sender) sender.terminate();
     sender = null;
     shownGeometry = '';
+    stopCalibration();
 }
 
 function jabSettings() {
-    return {colors: jabColorCount(), ecc: developerMode ? Number(jabECC.value) : 0, quietZone: quietZone() > 0, ...takeGeometry()};
+    return {colors: jabColorCount(), ecc: developerMode && Number(jabECC.value) || defaultJABECC(), quietZone: quietZone() > 0, ...takeGeometry()};
 }
 
 async function startOfflineSender(file, button) {
@@ -152,9 +153,10 @@ async function startOfflineSender(file, button) {
             // A still code stays until a setting changes it.
             if (e.data.frame === null) { after(displayTime(), () => worker.postMessage({type: 'frame'})); return; }
             if (!e.data.frame) { fail('sender returned no frame'); return; }
-            const {width, height, still, code} = e.data.frame;
+            const {width, height, still, code, fileID} = e.data.frame;
             after(due - performance.now(), () => {
                 drawCode(width, height, still, code);
+                if (fileID && !still && !calibration) startCalibration(fileID);
                 due = Math.max(due + displayTime(), performance.now());
                 worker.postMessage({type: 'frame'});
             });
@@ -178,7 +180,12 @@ relayoutJAB = () => {
     if (sender) sender.postMessage({type: 'change', ...jabSettings()});
     else if (chosen) startOfflineSender(chosen, activeBarcodeLink);
 };
-for (const control of [jabColors, jabECC, jabLayout, jabModule, jabQuiet]) control.addEventListener('change', () => relayoutJAB());
+for (const control of [jabColors, jabECC, jabLayout, jabModule, jabQuiet, jabFPS]) control.addEventListener('change', () => {
+    // what was found for other settings may not suit these
+    stopCalibration();
+    tuned = {};
+    relayoutJAB();
+});
 // These settings are not the symbol's, and the sender starts again with them.
 for (const [control, backend] of [[qrECC, 'qr'], [qrName, 'qr'], [jabName, 'jab']]) control.addEventListener('change', () => {
     if (qrDialog.open && activeBarcodeLink?.dataset.transportId === backend && chosen) {

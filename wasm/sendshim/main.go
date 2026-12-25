@@ -9,6 +9,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"image"
 	"io/fs"
 	"iter"
@@ -194,7 +195,11 @@ func frame(_ js.Value, _ []js.Value) any {
 	}
 	code := js.Global().Get("Uint8Array").New(len(packed))
 	js.CopyBytesToJS(code, packed)
-	return map[string]any{"width": im.Rect.Dx(), "height": im.Rect.Dy(), "still": still(), "code": code}
+	drawn := map[string]any{"width": im.Rect.Dx(), "height": im.Rect.Dy(), "still": still(), "code": code}
+	if jab != nil {
+		drawn["fileID"] = fmt.Sprintf("%08x", jab.FileID())
+	}
+	return drawn
 }
 
 func main() {

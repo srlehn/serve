@@ -5,16 +5,21 @@ import (
 	"compress/gzip"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/png"
 	"io"
+	"math"
 	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -150,9 +155,24 @@ fetch('/file').then(r => r.arrayBuffer()).then(data => {
 	sendDropped([folder('a folder', file('a file.bin', data), folder('empty'), folder('in it', file('none'), file('text', 'text')))]);
 });`
 
+// tellSetting has the page calibrate in a hurry. It adds the setting on screen
+// to the page's questions, for the test to answer as a phone would that reads it.
+const tellSetting = `
+readingPause = 30;
+const ask = fetch;
+const setting = () => new URLSearchParams({colors: jabColorCount(), px: jabModulePx(), ecc: defaultJABECC(), rate: defaultJABRate()});
+fetch = (url, options) => ask(url.startsWith('/reading?') ? url + '&' + setting() : url, options);
+const waiting = setInterval(() => {
+	if (!calibration?.done) return;
+	clearInterval(waiting);
+	ask('/calibrated?' + setting() + '&caption=' + encodeURIComponent(caption.textContent));
+}, 50);
+`
+
 // The page with only JAB Code sends in a real browser: a file that is chosen
-// there and a folder that is dropped come out of the codes that it draws. As it is with the test of the
-// served page, SERVE_TEST_BROWSER has the command of a Chromium.
+// there and a folder that is dropped come out of the codes that it draws, also
+// while it tries other settings. As it is with the test of the served page,
+// SERVE_TEST_BROWSER has the command of a Chromium.
 func TestSenderInBrowser(t *testing.T) {
 	command := strings.Fields(os.Getenv(`SERVE_TEST_BROWSER`))
 	if len(command) == 0 {
@@ -170,8 +190,29 @@ func TestSenderInBrowser(t *testing.T) {
 	file := make([]byte, 20<<10)
 	rand.NewChaCha8([32]byte{3}).Read(file)
 	send := func(t *testing.T, script string) (string, []byte) {
-		return sendInBrowser(t, command, bytes.Replace(page, []byte(`</body>`), []byte(`<script>`+postCodes+script+`</script></body>`), 1), file)
+		name, data, _ := sendInBrowser(t, command, withScript(page, postCodes+script), file, nil)
+		return name, data
 	}
+	t.Run("calibration", func(t *testing.T) {
+		// best at 8 colors, 6 px, ECC 1 and 17.5 codes a second
+		arrives := func(colors, px, ecc, rate float64) float64 {
+			kib := 100 * (1 - math.Abs(rate-17.5)/20) * (1 - math.Abs(px-6)/5)
+			if ecc > 1 {
+				kib *= 0.85
+			}
+			if colors != 8 {
+				kib *= 0.95
+			}
+			return kib * (0.98 + 0.04*rand.Float64())
+		}
+		name, data, found := sendInBrowser(t, command, withScript(page, postCodes+tellSetting+chooseFile), file, arrives)
+		if name != `a file.bin` || !bytes.Equal(data, file) {
+			t.Errorf("received %q with %d bytes", name, len(data))
+		}
+		if want := `caption=a+file.bin&colors=8&ecc=1&px=6&rate=17.5`; found.Encode() != want {
+			t.Errorf("the page found %s, want %s", found.Encode(), want)
+		}
+	})
 
 	t.Run("chosen file", func(t *testing.T) {
 		if name, data := send(t, chooseFile); name != `a file.bin` || !bytes.Equal(data, file) {
@@ -208,11 +249,34 @@ func TestSenderInBrowser(t *testing.T) {
 	})
 }
 
-// sendInBrowser returns the file that comes out of the codes of page.
-func sendInBrowser(t *testing.T, command []string, page, file []byte) (string, []byte) {
+func withScript(page []byte, script string) []byte {
+	return bytes.Replace(page, []byte(`</body>`), []byte(`<script>`+script+`</script></body>`), 1)
+}
+
+// sendInBrowser returns the file that comes out of the codes of page. With
+// arrives, which tells what a phone reads of a setting in KiB/s, it answers the
+// page's questions about that, and also returns the setting that the page finds.
+func sendInBrowser(t *testing.T, command []string, page, file []byte, arrives func(colors, px, ecc, rate float64) float64) (string, []byte, url.Values) {
 	t.Helper()
 	codes := make(chan image.Image, 100)
+	calibrated := make(chan url.Values, 1)
+	var asked atomic.Value // the file ID in the page's last question
 	mux := http.NewServeMux()
+	if arrives != nil {
+		mux.HandleFunc(`/reading`, func(w http.ResponseWriter, req *http.Request) {
+			query := req.URL.Query()
+			asked.Store(query.Get(`file_id`))
+			number := func(name string) float64 {
+				n, err := strconv.ParseFloat(query.Get(name), 64)
+				if err != nil {
+					t.Error(err)
+				}
+				return n
+			}
+			fmt.Fprintf(w, `{"seconds": 2, "frames": 30, "kib_per_s": %f}`, arrives(number(`colors`), number(`px`), number(`ecc`), number(`rate`)))
+		})
+		mux.HandleFunc(`/calibrated`, func(_ http.ResponseWriter, req *http.Request) { calibrated <- req.URL.Query() })
+	}
 	mux.HandleFunc(`/{$}`, func(w http.ResponseWriter, _ *http.Request) { w.Write(page) })
 	mux.HandleFunc(`/file`, func(w http.ResponseWriter, _ *http.Request) { w.Write(file) })
 	mux.HandleFunc(`/code`, func(w http.ResponseWriter, req *http.Request) {
@@ -245,27 +309,38 @@ func sendInBrowser(t *testing.T, command []string, page, file []byte) (string, [
 	})
 	defer stop()
 
+	var fileID string
 	decoder := jabcode.NewStream()
 	collector := receive.NewCollector(receive.Limits{})
 	timeout := time.After(time.Minute)
-	for !collector.Done() {
+	var found url.Values
+	for !collector.Done() || arrives != nil && found == nil {
 		select {
+		case found = <-calibrated:
 		case code := <-codes:
+			if collector.Done() {
+				continue
+			}
 			message, err := decoder.DecodeMessage(code)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := collector.AddBytes(message.Data); err != nil {
+			progress, err := collector.AddBytes(message.Data)
+			if err != nil {
 				t.Fatal(err)
 			}
+			fileID = fmt.Sprintf(`%08x`, progress.FileID)
 		case <-timeout:
 			stop()
-			t.Fatalf("the page did not send the file; the browser says:\n%s", output.String())
+			t.Fatalf("file complete: %t, setting found: %v; the browser says:\n%s", collector.Done(), found, output.String())
 		}
 	}
 	name, data, err := collector.File()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return name, data
+	if arrives != nil && asked.Load() != fileID {
+		t.Errorf("the page asked for the file %v, want %s", asked.Load(), fileID)
+	}
+	return name, data, found
 }

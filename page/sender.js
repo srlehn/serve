@@ -18,7 +18,11 @@ const jabModule = qrDialog.querySelector('#jabModule');
 const jabQuiet = qrDialog.querySelector('#jabQuiet');
 const qrName = qrDialog.querySelector('#qrName');
 const jabName = qrDialog.querySelector('#jabName');
-const defaultJABColors = 8;
+// What a calibration found: colors, px, ecc and rate. It takes the place of the
+// defaults alone, so that a setting which the user chose stays.
+let tuned = {};
+const defaultJABColors = () => tuned.colors || 8;
+const defaultJABECC = () => tuned.ecc || defaultECC[jabColorCount()];
 if (jabColors) {
     const [fallback, ...counts] = jabColors.options;
     jabColors.replaceChildren(fallback, ...counts.reverse());
@@ -123,7 +127,7 @@ if (jabModule) {
 const defaultQRRate = 2;
 // The rate that serve steers a stream to, where it does and tells.
 let steeredRate = 0;
-const defaultJABRate = () => steeredRate || defaultFPS[jabColorCount()];
+const defaultJABRate = () => steeredRate || tuned.rate || defaultFPS[jabColorCount()];
 function nameDefaultRate() {
     jabFPS.placeholder = 'default (' + defaultJABRate() + ')';
 }
@@ -192,7 +196,7 @@ function stepDropdown(dropdown, direction) {
     let current = dropdown.selectedIndex;
     if (first && !dropdown.value) {
         const fallback = dropdown === qrECC ? 'Q' :
-            String(dropdown === jabColors ? defaultJABColors : defaultECC[jabColorCount()]);
+            String(dropdown === jabColors ? defaultJABColors() : defaultJABECC());
         current = [...dropdown.options].findIndex(option => option.value === fallback);
     }
     const next = current - direction;
@@ -352,7 +356,7 @@ function quietZone() {
     return senderOptions() && jabQuiet.checked ? 4 : 0;
 }
 function jabColorCount() {
-    return (senderOptions() && Number(jabColors?.value)) || defaultJABColors;
+    return (senderOptions() && Number(jabColors?.value)) || defaultJABColors();
 }
 function stagePixels() {
     const rect = senderStage.getBoundingClientRect();
@@ -360,11 +364,13 @@ function stagePixels() {
     // fitFrame loses up to a pixel at each edge to its rounding
     return [rect.width * dpr - 2, rect.height * dpr - 2];
 }
-// defaultModulePx scales the default up on a screen with finer pixels,
-// and not down on a page that is zoomed out.
+// standardModulePx scales the size up on a screen with finer pixels, and
+// not down on a page that is zoomed out.
+function standardModulePx(colors) {
+    return Math.round(defaultModuleSizes[colors] * Math.max(1, window.devicePixelRatio || 1));
+}
 function defaultModulePx() {
-    const px = Math.round(defaultModuleSizes[jabColorCount()] * Math.max(1, window.devicePixelRatio || 1));
-    return Math.min(px, largestModulePx());
+    return Math.min(tuned.px || standardModulePx(jabColorCount()), largestModulePx());
 }
 function largestModulePx() {
     return Math.max(1, Math.floor(Math.min(...stagePixels()) / (smallestSymbol + quietZone())));
@@ -424,7 +430,8 @@ function nameDefaults() {
     if (!jabModule) return;
     jabModule.placeholder = 'default (' + defaultModulePx() + ')';
     [jabModule.min, jabModule.max] = moduleRange();
-    jabECC.options[0].textContent = 'default (' + defaultECC[jabColorCount()] + ')';
+    if (jabColors) jabColors.options[0].textContent = 'default (' + defaultJABColors() + ')';
+    jabECC.options[0].textContent = 'default (' + defaultJABECC() + ')';
     nameDefaultRate();
 }
 function takeGeometry() {

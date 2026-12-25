@@ -110,6 +110,17 @@ screen on only for a secure page.
 A file or a folder dropped anywhere on a standalone page is sent, a folder as a
 `.tar.zst` archive.
 
+The app can also tell the page how well it reads the codes on the screen. The
+page then asks for `/reading?file_id=99f204ba` while it sends JAB Codes, tries
+other settings, and stays with the best. Settings that the user has chosen stay
+as they are. The answer needs `frames`, the number of codes decoded in the last
+two seconds, 0 while the app has read nothing of this file, and `kib_per_s`,
+what those codes held:
+
+```json
+{"frames": 38, "kib_per_s": 146.2}
+```
+
 The Go WASM modules are gzip-compressed and Base64-embedded; the browser
 uses its native `DecompressionStream`. If Binaryen's `wasm-opt` is on PATH,
 the packer first optimizes temporary copies with `-Oz`. No optimizer is

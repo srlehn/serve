@@ -161,8 +161,8 @@ func render(serve fs.FS, packed assets, onlyJAB bool) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	var parts [3][]byte
-	for i, path := range []string{`style.css`, `standalone/offline.css`, `standalone/offline.js`} {
+	var parts [4][]byte
+	for i, path := range []string{`style.css`, `standalone/offline.css`, `standalone/calibrate.js`, `standalone/offline.js`} {
 		if parts[i], err = fs.ReadFile(serve, path); err != nil {
 			return nil, err
 		}
@@ -175,7 +175,7 @@ func render(serve fs.FS, packed assets, onlyJAB bool) ([]byte, error) {
 		Offline: true, OnlyJAB: onlyJAB,
 		OfflineIcon:   template.URL("data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString([]byte(icon.SVG()))),
 		OfflineCSS:    template.CSS(string(parts[0]) + "\n" + string(parts[1])),
-		OfflineJS:     template.JS(parts[2]),
+		OfflineJS:     template.JS(string(parts[2]) + "\n" + string(parts[3])),
 		OfflineAssets: template.JS(encoded),
 		JABColors:     jabstream.SupportedColors(),
 		JABDefaultECC: jabstream.DefaultECC(), JABDefaultFPS: jabstream.DefaultFPS(),
