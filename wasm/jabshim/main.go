@@ -123,6 +123,9 @@ func main() {
 		if !ok {
 			return miss(`sealed frame with invalid qS header`)
 		}
+		if receive.FrameTest(content) {
+			return miss(`a code of a test run`)
+		}
 
 		result := js.Global().Get(`Object`).New()
 		result.Set(`fileID`, id)

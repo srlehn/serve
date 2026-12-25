@@ -193,6 +193,10 @@ type Options struct {
 	// transfer, exactly as in qrstream.
 	NoEarlyName bool
 
+	// Test marks the stream as one of a test run, which a receiver of files
+	// passes over.
+	Test bool
+
 	// Still shows a file that one symbol completes as that one code,
 	// which does not change, rather than as a stream. It takes the
 	// smallest symbol that does, within the plan's size and in about
@@ -272,6 +276,9 @@ func Encode(name string, data []byte, options *Options) (*Stream, error) {
 	}
 	if !s.opt.NoEarlyName {
 		streamOptions = append(streamOptions, barcodestream.WithEarlyName())
+	}
+	if s.opt.Test {
+		streamOptions = append(streamOptions, barcodestream.WithTest())
 	}
 	s.core, err = barcodestream.Encode(name, data, streamOptions...)
 	if err != nil {

@@ -31,7 +31,7 @@ const (
 	flagFountain = 1 << 0 // fountain mode: parts are coded parts
 	flagStore    = 1 << 1 // container stored uncompressed
 	flagInfo     = 1 << 2 // some parts give the file's name and size
-	flagReserved = 0b1000
+	flagTest     = 1 << 3 // the file is of a test run and worth nothing
 
 	// maxZstdWindow is the largest zstd window the encoder writes and
 	// the collector accepts, so a receiver's decompression memory does
@@ -44,6 +44,9 @@ var crcTable = crc32.MakeTable(crc32.Castagnoli)
 var (
 	ErrNotQRStream = errors.New("qrstream: not a qrstream frame")
 	ErrVersion     = errors.New("qrstream: unsupported format version")
+	// ErrTest is the error of a Collector without Limits.Tests for a frame of
+	// a test run.
+	ErrTest = errors.New("qrstream: a frame of a test run")
 )
 
 type header struct {
@@ -93,6 +96,13 @@ func FrameSeq(raw []byte) (part uint32, ok bool) {
 	return h.part, true
 }
 
+// FrameTest tells whether a raw frame is of a test run, so that a receiver of
+// files can pass over it.
+func FrameTest(raw []byte) bool {
+	h, _, err := parseFrame(raw)
+	return err == nil && h.flags&flagTest != 0
+}
+
 // FrameParts returns how many parts a raw frame of this stream format
 // carries.
 func FrameParts(raw []byte) int {
@@ -115,8 +125,6 @@ func parseFrame(raw []byte) (header, []byte, error) {
 	parts := raw[headerLen:]
 	n := len(parts) / PartLen
 	switch {
-	case h.flags&flagReserved != 0:
-		return h, nil, fmt.Errorf("qrstream: reserved flags %#x set", h.flags&flagReserved)
 	case h.flags&(flagInfo|flagFountain) == flagInfo:
 		return h, nil, errors.New("qrstream: a sequential stream has no parts to spare for the file's name")
 	case h.k == 0:

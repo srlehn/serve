@@ -52,6 +52,9 @@ type Limits struct {
 	DecodedBytes int64
 	// Streams bounds the streams in progress at once; default 16.
 	Streams int
+	// Tests takes the frames of test runs too, whose files are worth
+	// nothing. Without it they are ErrTest.
+	Tests bool
 }
 
 func (l Limits) withDefaults() Limits {
@@ -169,6 +172,9 @@ func (c *Collector) AddBytes(raw []byte) (Progress, error) {
 	h, parts, err := parseFrame(raw)
 	if err != nil {
 		return Progress{}, err
+	}
+	if h.flags&flagTest != 0 && !c.limits.Tests {
+		return Progress{FileID: h.fileID, Total: h.k}, ErrTest
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()

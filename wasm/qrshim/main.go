@@ -64,7 +64,7 @@ func main() {
 			return js.Null()
 		}
 		id, ok := qrstream.FrameID(raw)
-		if !ok {
+		if !ok || qrstream.FrameTest(raw) {
 			return js.Null()
 		}
 

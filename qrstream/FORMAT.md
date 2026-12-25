@@ -70,15 +70,17 @@ Flags:
 - Bit 1 stores the container without compression.
 - Bit 2 gives the file's name and size in some of the parts, and needs
   bit 0. See "Early name".
-- Bit 3 is reserved and must be zero.
+- Bit 3 marks the stream of a test run, whose file is worth nothing. A
+  receiver of files must pass over it, without an error and without
+  dropping the stream it is receiving.
 
 A decoder must reject frames whose magic or format version differ,
-whose reserved flags are set, which have bit 2 without bit 0, whose
-length after the header is not a positive multiple of 8, or whose parts
-pass index 2^32 - 1, and in sequential mode index K - 1. fileID is the
-stream key: frames with different fileIDs belong to different streams;
-frames with the same fileID but conflicting K or flags are corrupt, but
-for bit 2, which a sender may change within a stream.
+which have bit 2 without bit 0, whose length after the header is not a
+positive multiple of 8, or whose parts pass index 2^32 - 1, and in
+sequential mode index K - 1. fileID is the stream key: frames with
+different fileIDs belong to different streams; frames with the same
+fileID but conflicting K or flags are corrupt, but for bit 2, which a
+sender may change within a stream.
 
 Parts do not depend on the symbol: a frame of any version, level or
 JAB plan carries the same part under the same index. A sender may so

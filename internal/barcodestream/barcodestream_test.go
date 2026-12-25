@@ -531,7 +531,6 @@ func TestRejectsMalformedFrames(t *testing.T) {
 		"short":          []byte("qS"),
 		"magic":          append([]byte("xS"), frame(0, 0, 1, PartLen)[2:]...),
 		"version":        wrongVersion,
-		"reserved flags": frame(flagReserved, 0, 1, PartLen),
 		"early name":     frame(flagInfo, 0, 1, PartLen),
 		"no parts named": frame(0, 0, 0, PartLen),
 		"no part":        frame(0, 0, 1, 0),

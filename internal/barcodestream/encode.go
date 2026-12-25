@@ -15,6 +15,7 @@ type encodeOptions struct {
 	fountain   bool
 	redundancy float64
 	earlyName  bool
+	test       bool
 }
 
 // Option configures stream framing.
@@ -42,6 +43,15 @@ func WithFountain(redundancy float64) Option {
 func WithEarlyName() Option {
 	return func(options *encodeOptions) error {
 		options.earlyName = true
+		return nil
+	}
+}
+
+// WithTest marks the stream as one of a test run, so that no receiver of files
+// takes it for a transfer.
+func WithTest() Option {
+	return func(options *encodeOptions) error {
+		options.test = true
 		return nil
 	}
 }
@@ -108,6 +118,9 @@ func Encode(name string, data []byte, options ...Option) (*Stream, error) {
 		return nil, fmt.Errorf("qrstream: a %d-byte file exceeds what a receiver takes by default", len(data))
 	}
 	msg = append(msg, make([]byte, k*PartLen-len(msg))...)
+	if config.test {
+		flags |= flagTest
+	}
 	s := &Stream{fileID: crc32.Checksum(payload, crcTable), flags: flags, k: k, loop: uint64(k)}
 	if !config.fountain {
 		s.msg = msg

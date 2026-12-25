@@ -97,6 +97,8 @@ type runCase struct {
 	// modules are a pixel wider than others. Whole sizes alone are too far
 	// apart to find the smallest one that a phone reads.
 	module float64
+	// marked is set for a phone that takes codes with the mark of a test run.
+	marked bool
 }
 
 // parseRunScript reads a script and tries every case, so that a mistake
@@ -277,6 +279,7 @@ func (c *runCase) stream(size int) (*jabstream.Stream, error) {
 		return nil, err
 	}
 	options.Still = false
+	options.Test = c.marked
 	data := make([]byte, size)
 	crand.Read(data)
 	return jabstream.Encode(`run.bin`, data, options)
@@ -320,6 +323,9 @@ func (o runOffer) has(value any) bool {
 type runPhone struct {
 	Settings map[string]runOffer `json:"settings"`
 	Captures map[string]runOffer `json:"captures"`
+	// MarkedTests tells that the phone takes codes with the mark of a test
+	// run, which others pass over.
+	MarkedTests bool `json:"marked_tests"`
 }
 
 // offeredBy returns the case without the optional settings that the phone does
@@ -674,6 +680,7 @@ func (c *Conductor) join(body json.RawMessage) (int, any) {
 			continue
 		}
 		step := &runStep{runCase: plan.cases[i], Step: len(run.steps) + 1}
+		step.marked = phone.MarkedTests
 		step.encoded = sync.OnceValues(func() (*jabstream.Stream, error) {
 			return step.stream(c.limits.bytes * int(math.Ceil(step.Seconds/c.limits.fileSeconds)))
 		})

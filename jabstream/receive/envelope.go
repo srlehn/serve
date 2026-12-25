@@ -204,6 +204,13 @@ func FrameID(sealed []byte) (fileID uint32, ok bool) {
 	return barcodestream.FrameID(frame)
 }
 
+// FrameTest tells whether a sealed frame is of a test run, whose file is worth
+// nothing, so that a receiver of files can pass over it.
+func FrameTest(sealed []byte) bool {
+	frame, err := OpenFrame(sealed)
+	return err == nil && barcodestream.FrameTest(frame)
+}
+
 // Parts are the parts of the stream that one frame carries: Count of
 // them, which follow one another from First on.
 type Parts struct {

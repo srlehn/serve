@@ -142,6 +142,30 @@ func TestReceiverRefuses(t *testing.T) {
 	}
 }
 
+// A receiver of files passes over the codes of a test run, also in the middle
+// of a transfer, and only one that asks for them takes them.
+func TestReceiverPassesOverTests(t *testing.T) {
+	data := noise(3000)
+	_, files := sealedStream(t, `a.bin`, data)
+	_, tests := sealedStream(t, `a.bin`, data, barcodestream.WithTest())
+	r := receiver(t, ReceiverOptions{})
+	add(t, r, files[:1])
+	for _, code := range tests {
+		if update, err := r.Add(code, time.Now()); err != ErrTest || update.Total != 0 || !FrameTest(code) {
+			t.Fatalf("a code of a test run gave %+v, %v", update, err)
+		}
+	}
+	if transfers := r.Transfers(); len(transfers) != 1 || FrameTest(files[0]) {
+		t.Errorf("transfers = %+v", transfers)
+	}
+	if update := add(t, r, files[1:]); !update.Done {
+		t.Errorf("the file is not complete: %+v", update)
+	}
+	if update := add(t, receiver(t, ReceiverOptions{Limits: Limits{Tests: true}}), tests); !update.Done {
+		t.Errorf("the test file is not complete: %+v", update)
+	}
+}
+
 // Abandoned transfers give way to new ones, those without a new part for the
 // longest first, whether there are too many or they take too much room. One
 // that is refused for itself displaces none.

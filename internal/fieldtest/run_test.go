@@ -19,6 +19,8 @@ import (
 	"time"
 
 	"github.com/srlehn/serve/internal/webui"
+	"github.com/srlehn/serve/jabstream"
+	"github.com/srlehn/serve/jabstream/receive"
 )
 
 const testRunScript = `{
@@ -444,6 +446,32 @@ func TestRunEndsWithoutPhoneOrPage(t *testing.T) {
 	}
 	if status, answer := rt.post(`/run/join`, testPhone); status != http.StatusConflict {
 		t.Errorf("join after the runs were closed: %d %v", status, answer)
+	}
+}
+
+// Only a phone that takes marked codes gets them.
+func TestRunMarksItsCodes(t *testing.T) {
+	rt := newRunTest(t, false, testRunLimits)
+	rt.openPage(`a`, 1920, 1080)
+	for _, marked := range []bool{false, true} {
+		if status, answer := rt.post(`/run/join`, fmt.Sprintf(`{"marked_tests": %t, %s`, marked, strings.TrimPrefix(testPhone, `{`))); status != http.StatusOK {
+			t.Fatalf("join: %d %v", status, answer)
+		}
+		rt.runs.mu.Lock()
+		still, codes := rt.runs.show.stream, rt.runs.run.step(1).encoded
+		rt.runs.mu.Unlock()
+		stream, err := codes()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, st := range []*jabstream.Stream{still, stream} {
+			for code := range st.FrameBytes() {
+				if got := receive.FrameTest(code); got != marked {
+					t.Errorf("marked = %t, want %t", got, marked)
+				}
+				break
+			}
+		}
 	}
 }
 

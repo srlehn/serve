@@ -28,6 +28,9 @@ var (
 	// ErrNoRoom is the error of a Collector for a code that it has no room
 	// for beside the other streams it holds, but would have without them.
 	ErrNoRoom = barcodestream.ErrNoRoom
+	// ErrTest is the error for a code of a test run without Limits.Tests. A
+	// Receiver gives it for each such code and keeps nothing of it.
+	ErrTest = barcodestream.ErrTest
 )
 
 // ReceiverOptions configures a Receiver.
@@ -125,8 +128,8 @@ func NewReceiver(options ReceiverOptions) (*Receiver, error) {
 
 // Add takes the content of a code, or of the symbols read of it, joined in
 // docking order, and when the camera took it. An error is ErrForeign, one of
-// OpenFrame for a misread code, or ErrRefused. With ErrRefused the update tells
-// the transfer.
+// OpenFrame for a misread code, ErrTest, or ErrRefused. With ErrRefused the
+// update tells the transfer.
 func (r *Receiver) Add(content []byte, captured time.Time) (Update, error) {
 	if _, err := OpenFrame(content); err != nil {
 		if !Framed(content) {
@@ -150,6 +153,9 @@ func (r *Receiver) Add(content []byte, captured time.Time) (Update, error) {
 		return update, nil
 	}
 	p, err := r.collect(id, content)
+	if errors.Is(err, ErrTest) {
+		return Update{}, err
+	}
 	update.Progress = p
 	if err != nil {
 		return update, fmt.Errorf("%w: %w", ErrRefused, err)
