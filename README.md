@@ -255,8 +255,8 @@ settle.
 
 The script is read again before each run. Every join offers the next run, and
 one that did not reach its end, or whose every step the phone refused, is
-offered again. Between the runs the page says which one is next and when all are
-finished, what the phone refused, and whether it is too hot to go on.
+offered again. Between them the page, which calls them parts, says which one is
+next and when all are done, what the phone refused, and whether it is too hot to go on.
 `<prefix><start>-run.jsonl` beside the decoder's records logs the steps with all
 settings, what the phone reports, and when each code was drawn. Each step sends
 random bytes of its own, so the file ID in a record names the step.

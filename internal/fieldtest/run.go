@@ -548,14 +548,15 @@ func (c *Conductor) note(event string, fields map[string]any) {
 }
 
 // invitation names the next run and its place, so that whoever holds the
-// phone knows how many are left and when to stop. c.mu is held, or c not
-// yet shared.
+// phone knows how many are left and when to stop. Like the app it calls them
+// parts, as "next run" sounds like all of them once more. c.mu is held, or c
+// not yet shared.
 func (c *Conductor) invitation() string {
 	next := c.nextPlan()
 	if next == 0 && c.finished == c.plans[len(c.plans)-1].name {
-		return fmt.Sprintf(`All runs are finished, %d of %d. Another start repeats them from %s.`, len(c.plans), len(c.plans), c.plans[0].name)
+		return fmt.Sprintf(`All parts are done, %d of %d. Another start repeats them from %s.`, len(c.plans), len(c.plans), c.plans[0].name)
 	}
-	return fmt.Sprintf(`Next run, %d of %d: %s`, next+1, len(c.plans), c.plans[next].name)
+	return fmt.Sprintf(`Next part, %d of %d: %s`, next+1, len(c.plans), c.plans[next].name)
 }
 
 // setShow changes what the page shows. c.mu is held, or c not yet shared.
@@ -608,7 +609,7 @@ func (c *Conductor) endRun(how string) {
 		note += fmt.Sprintf(`The phone refused %d of %d steps: %s. `, c.run.refused, len(c.run.steps), c.run.refusedSettings())
 	}
 	if c.run.hot {
-		note += `The phone is hot: let it cool down before the next run. `
+		note += `The phone is hot: let it cool down before the next part. `
 	}
 	c.setShow(&runShow{note: note + c.invitation()})
 	c.run = nil

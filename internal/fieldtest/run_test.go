@@ -494,10 +494,10 @@ func TestRunPageSaysWhatIsLeft(t *testing.T) {
 		end     string
 		notes   []string
 	}{
-		{1, 2, `nominal`, `the phone refused every step: focus`, []string{`Next run, 1 of 2: one`}},
-		{1, 1, `serious`, runDone, []string{`refused 1 of 2 steps: focus`, `phone is hot`, `Next run, 2 of 2: two`}},
-		{2, 0, `nominal`, runDone, []string{`All runs are finished, 2 of 2. Another start repeats them from one.`}},
-		{1, 0, `nominal`, runDone, []string{`Next run, 2 of 2: two`}},
+		{1, 2, `nominal`, `the phone refused every step: focus`, []string{`Next part, 1 of 2: one`}},
+		{1, 1, `serious`, runDone, []string{`refused 1 of 2 steps: focus`, `phone is hot`, `Next part, 2 of 2: two`}},
+		{2, 0, `nominal`, runDone, []string{`All parts are done, 2 of 2. Another start repeats them from one.`}},
+		{1, 0, `nominal`, runDone, []string{`Next part, 2 of 2: two`}},
 	} {
 		end, note := play(tt.number, tt.refused, tt.heat)
 		if end != tt.end {
