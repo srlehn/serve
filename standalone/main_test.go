@@ -22,6 +22,7 @@ import (
 	"github.com/srlehn/jabcode"
 
 	"github.com/srlehn/serve/jabstream/receive"
+	"github.com/srlehn/serve/unixarchive"
 )
 
 func unpackWasm(t *testing.T, encoded string) []byte {
@@ -118,9 +119,8 @@ func TestPages(t *testing.T) {
 	}
 }
 
-// chooseFile gives the page a file as a user does, and posts each code that
-// the page then draws, larger than the canvas has it.
-const chooseFile = `
+// postCodes posts each code that the page draws, larger than the canvas has it.
+const postCodes = `
 const draw = drawCode;
 drawCode = (...code) => {
 	draw(...code);
@@ -130,6 +130,10 @@ drawCode = (...code) => {
 	const state = 'awake=' + (screenLock?.released === false) + '&visible=' + (stream.style.visibility === 'visible');
 	copy.convertToBlob().then(body => fetch('/code?' + state, {method: 'POST', body}));
 };
+`
+
+// chooseFile gives the page a file as a user does.
+const chooseFile = `
 fetch('/file').then(r => r.arrayBuffer()).then(data => {
 	const files = new DataTransfer();
 	files.items.add(new File([data], 'a file.bin'));
@@ -137,8 +141,17 @@ fetch('/file').then(r => r.arrayBuffer()).then(data => {
 	localFile.dispatchEvent(new Event('change'));
 });`
 
+// dropFolder gives the page the entries that it gets from a dropped folder,
+// which a script cannot make, in parts as from a browser.
+const dropFolder = `
+fetch('/file').then(r => r.arrayBuffer()).then(data => {
+	const file = (name, ...content) => ({name, isFile: true, file: done => done(new File(content, name, {lastModified: 1e12}))});
+	const folder = (name, ...entries) => ({name, createReader: () => ({readEntries: done => done(entries.splice(0, 1))})});
+	sendDropped([folder('a folder', file('a file.bin', data), folder('empty'), folder('in it', file('none'), file('text', 'text')))]);
+});`
+
 // The page with only JAB Code sends in a real browser: a file that is chosen
-// there comes out of the codes that it draws. As it is with the test of the
+// there and a folder that is dropped come out of the codes that it draws. As it is with the test of the
 // served page, SERVE_TEST_BROWSER has the command of a Chromium.
 func TestSenderInBrowser(t *testing.T) {
 	command := strings.Fields(os.Getenv(`SERVE_TEST_BROWSER`))
@@ -154,10 +167,50 @@ func TestSenderInBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	page = bytes.Replace(page, []byte(`</body>`), []byte(`<script>`+chooseFile+`</script></body>`), 1)
 	file := make([]byte, 20<<10)
 	rand.NewChaCha8([32]byte{3}).Read(file)
+	send := func(t *testing.T, script string) (string, []byte) {
+		return sendInBrowser(t, command, bytes.Replace(page, []byte(`</body>`), []byte(`<script>`+postCodes+script+`</script></body>`), 1), file)
+	}
 
+	t.Run("chosen file", func(t *testing.T) {
+		if name, data := send(t, chooseFile); name != `a file.bin` || !bytes.Equal(data, file) {
+			t.Errorf("received %q with %d bytes", name, len(data))
+		}
+	})
+	t.Run("dropped folder", func(t *testing.T) {
+		name, data := send(t, dropFolder)
+		if name != `a folder.tar.zst` {
+			t.Errorf("received %q", name)
+		}
+		dir := t.TempDir()
+		root, err := os.OpenRoot(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer root.Close()
+		if report, err := unixarchive.Extract(t.Context(), root, bytes.NewReader(data), unixarchive.ExtractLimits{}); err != nil || report.WarningCount() > 0 {
+			t.Fatalf("%+v, %v", report, err)
+		}
+		want := map[string]string{`a folder/a file.bin`: string(file), `a folder/in it/none`: ``, `a folder/in it/text`: `text`}
+		for name, content := range want {
+			got, err := root.ReadFile(name)
+			if err != nil || string(got) != content {
+				t.Errorf("%s has %d bytes, %v", name, len(got), err)
+			}
+			if info, err := root.Stat(name); err != nil || !info.ModTime().Equal(time.UnixMilli(1e12)) {
+				t.Errorf("%s has another time, %v", name, err)
+			}
+		}
+		if info, err := root.Stat(`a folder/empty`); err != nil || !info.IsDir() {
+			t.Errorf("the empty folder is not there, %v", err)
+		}
+	})
+}
+
+// sendInBrowser returns the file that comes out of the codes of page.
+func sendInBrowser(t *testing.T, command []string, page, file []byte) (string, []byte) {
+	t.Helper()
 	codes := make(chan image.Image, 100)
 	mux := http.NewServeMux()
 	mux.HandleFunc(`/{$}`, func(w http.ResponseWriter, _ *http.Request) { w.Write(page) })
@@ -210,7 +263,9 @@ func TestSenderInBrowser(t *testing.T) {
 			t.Fatalf("the page did not send the file; the browser says:\n%s", output.String())
 		}
 	}
-	if name, data, err := collector.File(); err != nil || name != `a file.bin` || !bytes.Equal(data, file) {
-		t.Errorf("received %q with %d bytes, %v", name, len(data), err)
+	name, data, err := collector.File()
+	if err != nil {
+		t.Fatal(err)
 	}
+	return name, data
 }

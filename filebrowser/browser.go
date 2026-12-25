@@ -20,11 +20,9 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-)
 
-// ErrSymlinkDirectory reports an attempted traversal through a symlink whose
-// target is a directory.
-var ErrSymlinkDirectory = errors.New(`symlink directories are not served`)
+	"github.com/srlehn/serve/internal/fsopen"
+)
 
 // Entry describes one child in a directory listing. Mode describes the target
 // for a usable symlink and the entry itself otherwise.
@@ -182,7 +180,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		http.NotFound(w, req)
 		return
 	}
-	f, info, err := Open(h.files, name)
+	f, info, err := fsopen.Open(h.files, name)
 	if err != nil {
 		http.NotFound(w, req)
 		return
@@ -221,63 +219,6 @@ func (h *Handler) fail(w http.ResponseWriter, req *http.Request, status int, mes
 	http.Error(w, message, status)
 }
 
-// Open opens name after rejecting directory symlinks in every path component.
-// The root directory is named "." as required by fs.FS.
-func Open(files fs.FS, name string) (fs.File, fs.FileInfo, error) {
-	if files == nil || !fs.ValidPath(name) {
-		return nil, nil, fs.ErrInvalid
-	}
-	if err := rejectSymlinkDirectories(files, name); err != nil {
-		return nil, nil, err
-	}
-	f, err := files.Open(name)
-	if err != nil {
-		return nil, nil, err
-	}
-	info, err := f.Stat()
-	if err != nil {
-		f.Close()
-		return nil, nil, err
-	}
-	return f, info, nil
-}
-
-func rejectSymlinkDirectories(files fs.FS, name string) error {
-	if name == `.` {
-		return nil
-	}
-	components := strings.Split(name, `/`)
-	parent := `.`
-	for i, component := range components {
-		entries, err := fs.ReadDir(files, parent)
-		if err != nil {
-			return err
-		}
-		index := sort.Search(len(entries), func(i int) bool {
-			return entries[i].Name() >= component
-		})
-		if index == len(entries) || entries[index].Name() != component {
-			return fs.ErrNotExist
-		}
-		entry := entries[index]
-		current := path.Join(parent, component)
-		if entry.Type()&fs.ModeSymlink != 0 {
-			if i != len(components)-1 {
-				return fmt.Errorf("%w: %s", ErrSymlinkDirectory, current)
-			}
-			target, err := fs.Stat(files, current)
-			if err != nil {
-				return err
-			}
-			if target.IsDir() {
-				return fmt.Errorf("%w: %s", ErrSymlinkDirectory, current)
-			}
-		}
-		parent = current
-	}
-	return nil
-}
-
 // ReadDir returns directory entries with folders first and names sorted within
 // the folder and non-folder groups. Directory symlinks have no Href and are not
 // traversable.
@@ -285,7 +226,7 @@ func ReadDir(files fs.FS, name string) ([]Entry, error) {
 	if files == nil || !fs.ValidPath(name) {
 		return nil, fs.ErrInvalid
 	}
-	if err := rejectSymlinkDirectories(files, name); err != nil {
+	if err := fsopen.RejectSymlinkDirectories(files, name); err != nil {
 		return nil, err
 	}
 	children, err := fs.ReadDir(files, name)

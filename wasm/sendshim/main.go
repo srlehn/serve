@@ -7,15 +7,21 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"image"
+	"io/fs"
 	"iter"
 	"math"
 	"syscall/js"
+	"testing/fstest"
+	"time"
 
 	"github.com/srlehn/serve/internal/modulestream"
+	"github.com/srlehn/serve/internal/payload"
 	"github.com/srlehn/serve/jabstream"
 	"github.com/srlehn/serve/qrstream"
+	"github.com/srlehn/serve/unixarchive"
 )
 
 // next draws the next frame of the stream being sent, or returns nil
@@ -78,26 +84,76 @@ func plan(settings js.Value) jabstream.Plan {
 	return p
 }
 
+// content returns the bytes of one of the message's files.
+func content(file js.Value) []byte {
+	from := js.Global().Get("Uint8Array").New(file.Get("buffer"))
+	data := make([]byte, from.Length())
+	js.CopyBytesToGo(data, from)
+	return data
+}
+
+// pack returns the archive that serve makes of a folder with these files. A
+// page learns no times of folders. They get that of the newest file, so that
+// the archive stays the same when a stream of it starts again.
+func pack(name string, files js.Value) (string, []byte, error) {
+	var newest time.Time
+	tree := fstest.MapFS{".": {Mode: fs.ModeDir | 0o755}}
+	for i := range files.Length() {
+		file := files.Index(i)
+		member := &fstest.MapFile{Mode: fs.ModeDir | 0o755}
+		if file.Get("buffer").Truthy() {
+			member = &fstest.MapFile{Mode: 0o644, Data: content(file), ModTime: time.UnixMilli(int64(file.Get("modified").Float()))}
+			if member.ModTime.After(newest) {
+				newest = member.ModTime
+			}
+		}
+		tree[file.Get("path").String()] = member
+	}
+	for _, member := range tree {
+		if member.Mode.IsDir() {
+			member.ModTime = newest
+		}
+	}
+	source, err := unixarchive.New(tree, ".", unixarchive.Options{RootName: name, Small: true})
+	if err != nil {
+		return "", nil, err
+	}
+	data, report, err := payload.ReadAll(context.Background(), source, 0)
+	if err == nil && report.WarningCount() > 0 {
+		err = errors.New("could not archive the complete folder")
+	}
+	return source.Filename(), data, err
+}
+
 // prepare starts a worker's one stream.
 func prepare(_ js.Value, args []js.Value) any {
-	data := make([]byte, args[2].Get("byteLength").Int())
-	js.CopyBytesToGo(data, args[2])
+	message := args[0]
+	name, files := message.Get("name").String(), message.Get("files")
+	var data []byte
+	if message.Get("folder").Bool() {
+		var err error
+		if name, data, err = pack(name, files); err != nil {
+			return err.Error()
+		}
+	} else {
+		data = content(files.Index(0))
+	}
 	// Like the HTTP sender, send all 2^32 part indices before one
 	// repeats.
 	const redundancy = math.MaxFloat64
-	switch args[0].String() {
+	switch message.Get("backend").String() {
 	case "qr":
-		level, err := qrstream.ParseLevel(args[3].Get("ecc").String())
+		level, err := qrstream.ParseLevel(message.Get("ecc").String())
 		if err != nil {
 			return err.Error()
 		}
-		s, err := qrstream.Encode(args[1].String(), data, &qrstream.Options{Fountain: true, Redundancy: redundancy, Still: true, ModulePx: 1, Level: level, NoEarlyName: args[3].Get("noEarlyName").Truthy()})
+		s, err := qrstream.Encode(name, data, &qrstream.Options{Fountain: true, Redundancy: redundancy, Still: true, ModulePx: 1, Level: level, NoEarlyName: message.Get("noEarlyName").Truthy()})
 		if err != nil {
 			return err.Error()
 		}
 		next, still = nextQR(s), s.Still
 	case "jab":
-		s, err := jabstream.Encode(args[1].String(), data, &jabstream.Options{Fountain: true, Redundancy: redundancy, Still: true, Plan: plan(args[3]), NoEarlyName: args[3].Get("noEarlyName").Truthy()})
+		s, err := jabstream.Encode(name, data, &jabstream.Options{Fountain: true, Redundancy: redundancy, Still: true, Plan: plan(message), NoEarlyName: message.Get("noEarlyName").Truthy()})
 		if err != nil {
 			return err.Error()
 		}

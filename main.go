@@ -34,6 +34,7 @@ import (
 
 	qrcode "github.com/skip2/go-qrcode"
 	"github.com/srlehn/serve/filebrowser"
+	"github.com/srlehn/serve/internal/fsopen"
 	"github.com/srlehn/serve/internal/icon"
 	"github.com/srlehn/serve/internal/modulestream"
 	"github.com/srlehn/serve/internal/payload"
@@ -778,7 +779,7 @@ func rejectSymlinkDirectories(root *os.Root, name string) error {
 			return err
 		}
 		if target.IsDir() {
-			return fmt.Errorf("%w: %s", filebrowser.ErrSymlinkDirectory, filepath.ToSlash(current))
+			return fmt.Errorf("%w: %s", fsopen.ErrSymlinkDirectory, filepath.ToSlash(current))
 		}
 	}
 	return nil
@@ -818,7 +819,7 @@ func (s *server) barcodeSource(w http.ResponseWriter, req *http.Request, prefix 
 		http.NotFound(w, req)
 		return nil, false
 	}
-	file, info, err := filebrowser.Open(s.files, name)
+	file, info, err := fsopen.Open(s.files, name)
 	if err != nil {
 		http.NotFound(w, req)
 		return nil, false

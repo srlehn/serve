@@ -107,6 +107,9 @@ Such a page starts to send as soon as a file is chosen, and goes on without its
 server. Serve it over HTTPS, because a browser grants the camera and keeps the
 screen on only for a secure page.
 
+A file or a folder dropped anywhere on a standalone page is sent, a folder as a
+`.tar.zst` archive.
+
 The Go WASM modules are gzip-compressed and Base64-embedded; the browser
 uses its native `DecompressionStream`. If Binaryen's `wasm-opt` is on PATH,
 the packer first optimizes temporary copies with `-Oz`. No optimizer is

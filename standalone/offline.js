@@ -29,14 +29,67 @@ let sender, senderTimer, sendGeneration = 0;
 // With one way to send a file its button asks for the file, and there is
 // nothing left to choose after that.
 const oneWay = sendButtons.length === 1;
-function updateSendButtons() {
-    for (const button of sendButtons) button.disabled = !oneWay && !localFile.files.length;
+// What to send: a File, or a folder as {name, size, files} with a path and a
+// File for each file in it, and a path alone for each folder.
+let chosen, lastButton = sendButtons[0];
+function choose(item) {
+    chosen = item;
+    for (const button of sendButtons) button.disabled = !oneWay && !chosen;
 }
 localFile.addEventListener('change', () => {
-    updateSendButtons();
-    if (oneWay && localFile.files.length) startOfflineSender(localFile.files[0], sendButtons[0]);
+    choose(localFile.files[0]);
+    if (oneWay && chosen) startOfflineSender(chosen, lastButton);
 });
-updateSendButtons();
+choose(localFile.files[0]);
+
+// addEntry adds a dropped file or folder with all that is in it.
+async function addEntry(entry, path, folder) {
+    if (entry.isFile) {
+        const file = await new Promise((done, fail) => entry.file(done, fail));
+        folder.files.push({path, file});
+        folder.size += file.size;
+        return;
+    }
+    if (path) folder.files.push({path});
+    const reader = entry.createReader();
+    while (true) {
+        // a browser returns the entries of a large folder in parts
+        const entries = await new Promise((done, fail) => reader.readEntries(done, fail));
+        if (!entries.length) return;
+        for (const child of entries) await addEntry(child, (path && path + '/') + child.name, folder);
+    }
+}
+async function sendDropped(entries) {
+    const single = entries.length === 1 && entries[0];
+    const folder = {name: single ? single.name : 'files', size: 0, files: []};
+    try {
+        for (const entry of entries) await addEntry(entry, single && !single.isFile ? '' : entry.name, folder);
+    } catch (err) {
+        alert('Could not read ' + folder.name + ': ' + (location.protocol === 'file:'
+            ? 'this browser gives no folders to a page that was opened from disk.' : err.message));
+        return;
+    }
+    choose(single?.isFile ? folder.files[0].file : folder);
+    if (camDialog.open) closeCamera();
+    startOfflineSender(chosen, lastButton);
+}
+// The browser would open a dropped file in place of the page.
+window.addEventListener('dragover', e => {
+    if (!e.dataTransfer.types.includes('Files')) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+});
+window.addEventListener('drop', e => {
+    if (!e.dataTransfer.types.includes('Files')) return;
+    e.preventDefault();
+    const entries = [...e.dataTransfer.items].filter(item => item.kind === 'file').map(item => {
+        // Chromium reads no entry for a page that was opened from disk, but
+        // gives it the file itself.
+        const entry = item.webkitGetAsEntry(), file = item.getAsFile();
+        return entry?.isDirectory ? entry : {name: file.name, isFile: true, file: done => done(file)};
+    });
+    if (entries.length) sendDropped(entries);
+});
 
 function stopSending() {
     sendGeneration++;
@@ -51,6 +104,7 @@ function jabSettings() {
 }
 
 async function startOfflineSender(file, button) {
+    lastButton = button;
     stopSending();
     clearCode();
     const generation = sendGeneration;
@@ -75,7 +129,8 @@ async function startOfflineSender(file, button) {
 
     try {
         if (file.size > 64 * 1024 * 1024) throw new Error('file exceeds 64 MiB limit');
-        const buffer = await file.arrayBuffer();
+        const files = await Promise.all((file.files || [{file}]).map(async ({path, file}) => (
+            {path, buffer: await file?.arrayBuffer(), modified: file?.lastModified})));
         if (generation !== sendGeneration) return;
         const worker = sender = offlineWorker('send');
         worker.onerror = e => fail(e.message || 'sender worker failed');
@@ -106,14 +161,14 @@ async function startOfflineSender(file, button) {
         };
         const settings = backend === 'jab' ? jabSettings() : {ecc: developerMode && qrECC.value || 'Q'};
         settings.noEarlyName = developerMode && !(backend === 'jab' ? jabName : qrName).checked;
-        worker.postMessage({type: 'prepare', backend, name: file.name, buffer, ...settings}, [buffer]);
+        worker.postMessage({type: 'prepare', backend, name: file.name, folder: !!file.files, files, ...settings}, files.flatMap(({buffer}) => buffer || []));
     } catch (err) { fail(err.message); }
 }
 for (const button of sendButtons) button.addEventListener('click', () => {
     if (oneWay) {
         localFile.value = ''; // the same file again is a change too
         localFile.click();
-    } else if (localFile.files.length) startOfflineSender(localFile.files[0], button);
+    } else if (chosen) startOfflineSender(chosen, button);
 });
 // The next frame the worker draws has the new settings and goes on where
 // the last one stopped. Settings that no code can have end the sender, and
@@ -121,12 +176,12 @@ for (const button of sendButtons) button.addEventListener('click', () => {
 relayoutJAB = () => {
     if (!qrDialog.open || activeBarcodeLink.dataset.transportId !== 'jab') return;
     if (sender) sender.postMessage({type: 'change', ...jabSettings()});
-    else if (localFile.files.length) startOfflineSender(localFile.files[0], activeBarcodeLink);
+    else if (chosen) startOfflineSender(chosen, activeBarcodeLink);
 };
 for (const control of [jabColors, jabECC, jabLayout, jabModule, jabQuiet]) control.addEventListener('change', () => relayoutJAB());
 // These settings are not the symbol's, and the sender starts again with them.
 for (const [control, backend] of [[qrECC, 'qr'], [qrName, 'qr'], [jabName, 'jab']]) control.addEventListener('change', () => {
-    if (qrDialog.open && activeBarcodeLink?.dataset.transportId === backend && localFile.files.length) {
-        startOfflineSender(localFile.files[0], activeBarcodeLink);
+    if (qrDialog.open && activeBarcodeLink?.dataset.transportId === backend && chosen) {
+        startOfflineSender(chosen, activeBarcodeLink);
     }
 });

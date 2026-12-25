@@ -11,7 +11,7 @@ import (
 	"io/fs"
 	"path"
 
-	"github.com/srlehn/serve/filebrowser"
+	"github.com/srlehn/serve/internal/fsopen"
 )
 
 // ErrTooLarge reports that a transport limit was reached while producing a
@@ -55,7 +55,7 @@ type File struct {
 
 // OpenFile validates name and returns a repeatable regular-file source.
 func OpenFile(files fs.FS, name string) (*File, error) {
-	file, info, err := filebrowser.Open(files, name)
+	file, info, err := fsopen.Open(files, name)
 	if err != nil {
 		return nil, err
 	}
@@ -80,7 +80,7 @@ func (f *File) Size() (int64, bool) {
 }
 
 func (f *File) WriteTo(ctx context.Context, dst io.Writer) (Report, error) {
-	file, info, err := filebrowser.Open(f.files, f.path)
+	file, info, err := fsopen.Open(f.files, f.path)
 	if err != nil {
 		return Report{}, err
 	}
