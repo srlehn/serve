@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/srlehn/serve/internal/runfile"
 	"github.com/srlehn/serve/internal/webui"
@@ -97,7 +98,12 @@ func TestPageMakesTheCodes(t *testing.T) {
 		t.Errorf("encoder.wasm: %v %q", resp.Header, program)
 	}
 
-	display(`, "encoder": true`)
+	// a join waits for a page that still loads the encoder
+	display(``)
+	rt.runs.mu.Lock()
+	rt.runs.limits.encoderWait = 10 * time.Second
+	rt.runs.mu.Unlock()
+	time.AfterFunc(300*time.Millisecond, func() { display(`, "encoder": true`) })
 	status, joined := rt.post(`/run/join`, testPhone)
 	if status != http.StatusOK {
 		t.Fatalf("join: %d %v", status, joined)

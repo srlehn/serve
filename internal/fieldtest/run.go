@@ -55,9 +55,12 @@ type runLimits struct {
 	// displayGone is how long after its last request the page counts as
 	// open: it asks for the next codes as soon as it has an answer.
 	displayGone time.Duration
+	// encoderWait is how long a join waits for a page that still loads its
+	// encoder. The apps give up on an answer after ten seconds.
+	encoderWait time.Duration
 }
 
-var defaultRunLimits = runLimits{bytes: 4 << 20, fileSeconds: 30, silence: time.Minute, showWait: 5 * time.Second, displayGone: 3 * time.Second}
+var defaultRunLimits = runLimits{bytes: 4 << 20, fileSeconds: 30, silence: time.Minute, showWait: 5 * time.Second, displayGone: 3 * time.Second, encoderWait: 8 * time.Second}
 
 // runSettings are what a script sets for all its runs and each run for
 // itself.
@@ -718,6 +721,28 @@ func (c *Conductor) Close() {
 	c.setShow(&runShow{note: `The runs are closed.`})
 }
 
+// awaitEncoder waits while the page loads the encoder that the next run needs.
+// Without it a join soon after the page was opened, or after the script changed,
+// would lose these steps. c.mu is held, but not while it waits.
+func (c *Conductor) awaitEncoder() {
+	byPage := func(c runCase) bool { return c.byPage }
+	if c.Encoder == nil || !slices.ContainsFunc(c.plans[c.nextPlan()].cases, byPage) {
+		return
+	}
+	loading := func() bool { return !c.closed && !c.display.Encoder && c.display.EncoderError == `` }
+	if loading() {
+		// the page looks for the encoder whenever it gets an answer
+		c.setShow(&runShow{note: c.invitation()})
+	}
+	for end := time.Now().Add(c.limits.encoderWait); loading() && time.Now().Before(end); {
+		c.mu.Unlock()
+		time.Sleep(50 * time.Millisecond)
+		c.mu.Lock()
+	}
+	// another phone may have joined meanwhile
+	c.endRun(`a phone joined anew`)
+}
+
 func (c *Conductor) join(body json.RawMessage) (int, any) {
 	var phone runPhone
 	if err := json.Unmarshal(body, &phone); err != nil {
@@ -735,6 +760,9 @@ func (c *Conductor) join(body json.RawMessage) (int, any) {
 	if err := c.readScript(); err != nil {
 		c.diag.logger.Printf(`run script: %v`, err)
 		return http.StatusConflict, runReason(`serve cannot read the script: %v`, err)
+	}
+	if c.awaitEncoder(); c.closed {
+		return http.StatusConflict, runReason(`The runs were closed on the display.`)
 	}
 	next := c.nextPlan()
 	plan := c.plans[next]

@@ -87,7 +87,11 @@ func TestParseRunScript(t *testing.T) {
 	}
 }
 
-var testRunLimits = func() runLimits { l := defaultRunLimits; l.bytes = 64 << 10; return l }()
+var testRunLimits = func() runLimits {
+	l := defaultRunLimits
+	l.bytes, l.encoderWait = 64<<10, 200*time.Millisecond
+	return l
+}()
 
 type runTest struct {
 	*testing.T
