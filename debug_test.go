@@ -191,3 +191,19 @@ func TestListsForAnApp(t *testing.T) {
 		}
 	}
 }
+
+// The page for a phone without the app finds the scanner of the served page.
+func TestScanPageOfADebugServe(t *testing.T) {
+	script := filepath.Join(t.TempDir(), `runs.json`)
+	if err := os.WriteFile(script, []byte(`{"seconds": 1, "sender": {"module": 2, "area": "61x45", "fps": 10}, "runs": [{"name": "one"}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	srv, _ := testServerWithDebug(t, log.New(io.Discard, ``, 0), `--decoder-diag`, t.TempDir()+`/`, `--run-script`, script)
+	for path, want := range map[string]string{`/run/scan`: `/run/scanner.js`, `/run/scanner.js`: `importScripts('/jabworker.js')`, `/jabworker.js`: `/jabstream.wasm`} {
+		rec := httptest.NewRecorder()
+		srv.mux().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), want) {
+			t.Errorf("%s: %d %.200s", path, rec.Code, rec.Body)
+		}
+	}
+}

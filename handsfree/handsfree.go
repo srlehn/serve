@@ -28,14 +28,21 @@ type Options struct {
 	Address func() string
 	// Page is the one-file page that the command standalone writes, or nil.
 	// With it the page of a run encodes the codes itself in the steps whose
-	// script says so, by the sender in it.
+	// script says so, by the sender in it, and the browser of a phone without
+	// the app can join a run, by the scanner in it.
 	Page []byte
+	// Ended, if set, is called after each run, when all that the log has of it
+	// is in Dir: with its name there, as in "run" of its lines, and with how it
+	// ended, which is "done" for one that reached its end. An app needs it for a
+	// run that a browser reads, in which it takes no part itself.
+	Ended func(run, how string)
 }
 
 // Conductor serves the page that shows the codes, at /run/, and takes what
 // the joining phone sends. In an app's web view the page is /run/?embedded,
 // which counts as fullscreen and leaves it to the app to keep the screen on.
-// A browser on another device opens /run/.
+// A browser on another device opens /run/. With Options.Page a browser can also
+// be the phone that joins: it opens /run/scan, which needs HTTPS for the camera.
 type Conductor struct {
 	mux  *http.ServeMux
 	runs *fieldtest.Conductor
@@ -53,10 +60,11 @@ func New(options Options) (*Conductor, error) {
 		return nil, err
 	}
 	if options.Page != nil {
-		if runs.Encoder, err = fieldtest.NewEncoder(options.Page); err != nil {
+		if runs.Encoder, runs.Scanner, err = fieldtest.Programs(options.Page); err != nil {
 			return nil, fmt.Errorf(`handsfree: %w`, err)
 		}
 	}
+	runs.Ended = options.Ended
 	c := &Conductor{http.NewServeMux(), runs}
 	diag.Register(c.mux)
 	fieldtest.NewFrameStore(filepath.Join(options.Dir, `frames`)+`/`, logger).Register(c.mux)

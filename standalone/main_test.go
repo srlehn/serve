@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -263,7 +264,7 @@ func TestRunInBrowser(t *testing.T) {
 		t.Skip(`SERVE_TEST_BROWSER names no browser`)
 	}
 	t.Setenv("WASM_OPT", "none")
-	packed, err := pack(os.DirFS(".."), []string{"send"})
+	packed, err := pack(os.DirFS(".."), []string{"send", "jab"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -355,16 +356,8 @@ func TestRunInBrowser(t *testing.T) {
 		read()
 	}
 
-	logs, _ := filepath.Glob(dir + `/diag/*-run.jsonl`)
-	if len(logs) != 1 {
-		t.Fatalf("run logs: %v", logs)
-	}
-	data, err := os.ReadFile(logs[0])
-	if err != nil {
-		t.Fatal(err)
-	}
 	begun, timed := 0, 0
-	for line := range bytes.Lines(data) {
+	for line := range bytes.Lines(readLog(t, dir, `run`)) {
 		var event struct {
 			Event    string
 			FileID   string    `json:"file_id"`
@@ -393,6 +386,185 @@ func TestRunInBrowser(t *testing.T) {
 	if len(shown) != 4 || begun != 2 || timed < 10 {
 		t.Errorf("codes of the files %v in %d steps, %d with a time", shown, begun, timed)
 	}
+}
+
+// filmRun stands in for the person with the phone and for its camera, which
+// films the page that shows the run. It leaves the page once during the test.
+const filmRun = `<script>
+addEventListener('DOMContentLoaded', () => {
+	const display = document.createElement('iframe');
+	display.src = '/run/?embedded';
+	display.style = 'position: fixed; inset: 0; width: 100%; height: 100%; z-index: -1';
+	document.body.append(display);
+	const film = document.createElement('canvas'), context = film.getContext('2d');
+	film.width = 1280;
+	film.height = 720;
+	context.imageSmoothingEnabled = false;
+	setInterval(() => {
+		context.fillStyle = '#777';
+		context.fillRect(0, 0, film.width, film.height);
+		const code = display.contentDocument.querySelector('canvas');
+		if (code?.style.visibility === 'visible') context.drawImage(code, 200, 100, 10 * code.width, 10 * code.height);
+	}, 30);
+	const opened = [];
+	navigator.mediaDevices.getUserMedia = async () => {
+		const stream = film.captureStream();
+		opened.push(...stream.getTracks());
+		return stream;
+	};
+	const note = document.getElementById('note'), button = document.getElementById('start');
+	let left = false;
+	const person = setInterval(() => {
+		const text = note.textContent;
+		if (!left && text.startsWith('Step')) {
+			left = true;
+			Object.defineProperty(document, 'hidden', {value: true, configurable: true});
+			document.dispatchEvent(new Event('visibilitychange'));
+			delete document.hidden;
+		} else if (!button.hidden && button.textContent !== 'Start again' || text.includes('was left')) {
+			button.click();
+		} else if (!button.hidden || text.startsWith('The test is over')) {
+			clearInterval(person);
+			fetch('/told', {method: 'POST', body: text + ' ' + opened.map(track => track.readyState)});
+		}
+	}, 50);
+});
+</script>`
+
+// The page for a phone without the app reads two runs in a real browser: it
+// sends what the decoder read of each step, goes on after it was left, and
+// turns off the camera each time.
+func TestScanInBrowser(t *testing.T) {
+	command := strings.Fields(os.Getenv(`SERVE_TEST_BROWSER`))
+	if len(command) == 0 {
+		t.Skip(`SERVE_TEST_BROWSER names no browser`)
+	}
+	t.Setenv("WASM_OPT", "none")
+	packed, err := pack(os.DirFS(".."), []string{"send", "jab"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := render(os.DirFS(".."), packed, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	ended := make(chan string, 10)
+	runs, err := handsfree.New(handsfree.Options{
+		Script: func() ([]byte, error) {
+			return []byte(`{"seconds": 2, "sender": {"module": 2, "area": "61x45", "fps": 5}, "runs": [
+				{"name": "workers", "vary": {"phone.in_flight": [1, 2]}},
+				{"name": "sizes", "sets": [{"phone.decode_side": 800}, {"phone.focus": "held"}]}]}`), nil
+		},
+		Dir: dir, Address: func() string { return `` }, Page: page, Ended: func(_, how string) { ended <- how },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer runs.Close()
+	told := make(chan string, 1)
+	mux := http.NewServeMux()
+	mux.Handle(`/`, runs)
+	mux.HandleFunc(`/run/scan`, func(w http.ResponseWriter, req *http.Request) {
+		page := httptest.NewRecorder()
+		runs.ServeHTTP(page, req)
+		w.Write(bytes.Replace(page.Body.Bytes(), []byte(`<body>`), []byte(`<body>`+filmRun), 1))
+	})
+	mux.HandleFunc(`/told`, func(_ http.ResponseWriter, req *http.Request) {
+		text, _ := io.ReadAll(req.Body)
+		told <- string(text)
+	})
+	ts := httptest.NewServer(mux)
+	defer ts.Close()
+	defer startBrowser(t, command, ts.URL+`/run/scan`)()
+	select {
+	case got := <-told:
+		if want := `The test is over. Thank you! You can close this page. ended,ended,ended`; got != want {
+			t.Errorf("the page says %q, want %q", got, want)
+		}
+	case <-time.After(2 * time.Minute):
+		t.Fatal(`the page did not get to the end`)
+	}
+
+	type key struct {
+		file string
+		step int
+	}
+	read := make(map[key]int)
+	for line := range bytes.Lines(readLog(t, dir, `decoder`)) {
+		var record struct {
+			Step    int
+			Outcome string
+			FileID  string  `json:"file_id"`
+			Capture int64   `json:"capture_ms"`
+			MS      float64 `json:"decode_ms"`
+			Seqs    []int
+		}
+		if err := json.Unmarshal(line, &record); err != nil {
+			t.Fatal(err)
+		}
+		if record.Step == 0 || record.Outcome == `` || record.Capture == 0 || (len(record.Seqs) > 0) != (record.FileID != ``) {
+			t.Errorf("record %s", line)
+		}
+		if record.Outcome == `serve` {
+			read[key{record.FileID, record.Step}]++
+		}
+	}
+	var ends, wasTold []string
+	for range 3 {
+		wasTold = append(wasTold, <-ended)
+	}
+	begun, results := 0, 0
+	for line := range bytes.Lines(readLog(t, dir, `run`)) {
+		var event struct {
+			Event, End string
+			Step       int
+			FileID     string `json:"file_id"`
+			Phone      struct {
+				UserAgent string `json:"user_agent"`
+				Records   struct{ Sent, Lost int }
+			}
+			Skipped []any
+		}
+		if err := json.Unmarshal(line, &event); err != nil {
+			t.Fatal(err)
+		}
+		switch event.Event {
+		case `join`:
+			if event.Phone.UserAgent == `` {
+				t.Errorf("the page did not tell its browser: %s", line)
+			}
+		case `begin`:
+			begun++
+			// two seconds at 5 codes a second, on a computer that may be busy
+			if n := read[key{event.FileID, event.Step}]; n < 5 {
+				t.Errorf("the page read %d codes of step %d", n, event.Step)
+			}
+		case `result`:
+			if results++; event.Phone.Records.Sent < 5 || event.Phone.Records.Lost > 0 {
+				t.Errorf("the page sent %+v", event.Phone.Records)
+			}
+		case `end`:
+			ends = append(ends, event.End)
+		}
+	}
+	if want := []string{`a phone joined anew`, `done`, `done`}; !slices.Equal(ends, want) || !slices.Equal(wasTold, want) || begun != 3 || results != 3 {
+		t.Errorf("%d steps, %d results and the ends %q, told as %q, want 3, 3 and %q", begun, results, ends, wasTold, want)
+	}
+}
+
+// readLog returns the only log of a kind in the directory of an app's session.
+func readLog(t *testing.T, dir, kind string) []byte {
+	t.Helper()
+	logs, _ := filepath.Glob(dir + `/diag/*-` + kind + `.jsonl`)
+	if len(logs) != 1 {
+		t.Fatalf("%s logs: %v", kind, logs)
+	}
+	data, err := os.ReadFile(logs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
 }
 
 func withScript(page []byte, script string) []byte {

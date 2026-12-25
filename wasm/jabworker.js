@@ -84,11 +84,11 @@ function reportStats(force) {
 onmessage = async e => {
     await ready;
     if (stopped) return;
-    const { width, height, buffer } = e.data;
+    const { width, height, buffer, record } = e.data;
     let result;
     const started = performance.now();
     try {
-        const frame = { width, height, data: new Uint8Array(buffer) };
+        const frame = { width, height, data: new Uint8Array(buffer), record };
         result = await new Promise(resolve => jabstreamScanFrame(frame, resolve));
     } catch (err) {
         fail('JAB decode failed: ' + String(err));
@@ -97,6 +97,10 @@ onmessage = async e => {
     if (stopped) return;
     scans++;
     const elapsed = performance.now() - started;
+    if (record) {
+        postMessage({ record: result, ms: elapsed });
+        return;
+    }
     decodeMillis += elapsed;
     if (result && result.miss) {
         /* diagnostic misses: the shim says why a frame was unusable.

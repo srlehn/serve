@@ -26,8 +26,12 @@ import (
 	"github.com/srlehn/serve/jabstream"
 )
 
-//go:embed run.html
-var runPage []byte
+var (
+	//go:embed run.html
+	runPage []byte
+	//go:embed scan.html
+	scanPage []byte
+)
 
 const (
 	RunPath = `/run/`
@@ -103,7 +107,7 @@ type runCase struct {
 	module float64
 	// marked is set for a phone that takes codes with the mark of a test run.
 	marked bool
-	// byPage leaves the encoding to the page, see Encoder.
+	// byPage leaves the encoding to the page, see Programs.
 	byPage bool
 }
 
@@ -494,7 +498,13 @@ type runShow struct {
 // the step's number, and the file they name is new in every step.
 type Conductor struct {
 	// Encoder, if set before Register, lets the page encode codes itself.
-	Encoder *Encoder
+	Encoder *Program
+	// Scanner, if set before Register, lets a phone without the app read a run
+	// with the page at /run/scan.
+	Scanner *Program
+	// Ended, if set before Register, is called after each run with its name in
+	// the log and how it ended, which is "done" for one that reached its end.
+	Ended func(run, how string)
 
 	script   func() ([]byte, error)
 	diag     *Diag
@@ -553,13 +563,20 @@ func (c *Conductor) nextPlan() int {
 
 // Register adds the addresses of the page and of a phone that joins.
 func (c *Conductor) Register(mux *http.ServeMux) {
-	mux.HandleFunc(`GET /run/{$}`, func(w http.ResponseWriter, req *http.Request) {
-		w.Header().Set(`Content-Type`, `text/html; charset=utf-8`)
-		w.Header().Set(`Cache-Control`, `no-store`)
-		w.Write(runPage)
-	})
+	page := func(html []byte) http.HandlerFunc {
+		return func(w http.ResponseWriter, req *http.Request) {
+			w.Header().Set(`Content-Type`, `text/html; charset=utf-8`)
+			w.Header().Set(`Cache-Control`, `no-store`)
+			w.Write(html)
+		}
+	}
+	mux.HandleFunc(`GET /run/{$}`, page(runPage))
 	if c.Encoder != nil {
 		c.Encoder.register(mux, c.pageEncodes)
+	}
+	if c.Scanner != nil {
+		mux.HandleFunc(`GET /run/scan`, page(scanPage))
+		c.Scanner.register(mux, func() bool { return true })
 	}
 	mux.HandleFunc(`GET /run/codes`, c.codes)
 	mux.HandleFunc(`GET /run/step`, c.nextStep)
@@ -687,6 +704,9 @@ func (c *Conductor) endRun(how string) {
 		c.finished = c.run.name
 	}
 	c.note(`end`, map[string]any{`run`: c.run.id, `end`: how})
+	if c.Ended != nil {
+		go c.Ended(c.run.id, how)
+	}
 	c.diag.logger.Printf(`run %s end: %s`, c.run.id, how)
 	note := fmt.Sprintf(`%s: %s. %s`, c.run.id, how, c.run.leftOut)
 	if how == runDone && c.run.refused > 0 {

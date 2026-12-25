@@ -26,6 +26,11 @@
 // the page keeps treating it as a plain miss. Collector failures are
 // recoverable: assembled state is dropped and the symbol decoder
 // reset so the next frame starts clean.
+//
+// With record set in imageData the result is instead what a hands-free test
+// run notes of the frame, {outcome, file_id?, seq?, seqs?, error?} as in the
+// records at /diag, and nothing of the code is kept: such a run shows codes
+// that others pass over, of files worth nothing.
 package main
 
 import (
@@ -93,9 +98,10 @@ func main() {
 		}
 		msg, err := decoder.DecodeMessage(img)
 		content := msg.Data
+		partial := (*jabcode.PartialError)(nil)
 		if err != nil {
 			content = nil
-			if partial := (*jabcode.PartialError)(nil); errors.As(err, &partial) {
+			if errors.As(err, &partial) {
 				// each docked symbol carries a frame of its own, so
 				// those that read count without the others
 				for _, part := range partial.Parts {
@@ -104,10 +110,14 @@ func main() {
 					}
 				}
 			}
-			if len(content) == 0 {
-				return miss(fmt.Sprintf(`decode %dx%d: %v`, w, h, err))
-			}
-		} else if len(content) > 0 && !receive.Framed(content) {
+		}
+		if imageData.Get(`record`).Truthy() {
+			return record(content, partial != nil, err)
+		}
+		if err != nil && len(content) == 0 {
+			return miss(fmt.Sprintf(`decode %dx%d: %v`, w, h, err))
+		}
+		if err == nil && len(content) > 0 && !receive.Framed(content) {
 			if collecting {
 				return miss(`ordinary code during a transfer`)
 			}
@@ -180,6 +190,34 @@ func main() {
 		return nil
 	}))
 	select {} // keep the Go runtime alive for callbacks
+}
+
+// record names what a frame brought in the words of the receiving apps. It
+// lists the symbols of every code, as a code that read whole may still have one
+// whose frame is damaged.
+func record(content []byte, partial bool, err error) js.Value {
+	result := js.Global().Get(`Object`).New()
+	id, ok := receive.FrameID(content)
+	if !ok {
+		if err == nil {
+			_, err = receive.OpenFrame(content)
+		}
+		result.Set(`outcome`, `none`)
+		result.Set(`error`, fmt.Sprint(err))
+		return result
+	}
+	result.Set(`outcome`, `serve`)
+	if partial {
+		result.Set(`outcome`, `partial`)
+	}
+	seqs := js.Global().Get(`Array`).New()
+	for _, parts := range receive.FrameParts(content) {
+		seqs.Call(`push`, parts.First)
+	}
+	result.Set(`file_id`, fmt.Sprintf(`%08x`, id))
+	result.Set(`seq`, seqs.Index(0))
+	result.Set(`seqs`, seqs)
+	return result
 }
 
 func setError(result js.Value, err error) js.Value {

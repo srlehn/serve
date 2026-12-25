@@ -64,6 +64,7 @@ func debugFlags(flags *pflag.FlagSet) func(*server) error {
 		if err != nil {
 			return fmt.Errorf(`run script: %w`, err)
 		}
+		runs.Scanner = fieldtest.ServedScanner(`/jabworker.js`)
 		s.runs = runs
 		log.Printf(`hands-free runs: open http://localhost%s%s on this display`, httpPort, fieldtest.RunPath)
 		return nil

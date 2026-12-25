@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>serve - scan test</title>
+<style>
+html, body { margin: 0; height: 100%; overflow: hidden; background: #101010; color: #ddd; font: 18px/1.5 system-ui, sans-serif; }
+#panel { box-sizing: border-box; height: 100%; display: grid; place-content: center; justify-items: center; gap: 16px; overflow: auto; padding: 24px; text-align: center; }
+#panel p, #panel ul { margin: 0; max-width: 32em; }
+#panel ul { padding-left: 1.2em; text-align: left; }
+#note { font-size: 22px; color: #fff; }
+button { font: inherit; padding: 12px 28px; border: 1px solid #888; border-radius: 4px; background: #2a2a2a; color: #fff; cursor: pointer; }
+[hidden] { display: none !important; }
+/* During the test the text stands below the camera's picture, all of which must
+   be seen to aim. The edge of the picture is green while codes are read. */
+.running { display: flex; flex-direction: column; }
+.running video { flex: 1; min-height: 0; box-sizing: border-box; border: 6px solid transparent; object-fit: contain; }
+.running.reading video { border-color: #2ecc71; }
+.running #panel { height: auto; gap: 0; padding: 6px 12px max(8px, env(safe-area-inset-bottom)); }
+.running #hint { font-size: 15px; line-height: 1.35; }
+</style>
+</head>
+<body>
+<video playsinline webkit-playsinline muted hidden aria-label="camera preview"></video>
+<div id="panel">
+    <p id="note" role="status">This test measures how well this phone reads color codes from the screen of the other device. It takes a few minutes.</p>
+    <ul id="terms">
+        <li>It uses the camera. No picture leaves this phone, and nothing is stored on it.</li>
+        <li>The other device gets the measurements, and what kind of phone, browser and camera this is.</li>
+        <li>The camera turns off when the test is over or when you leave this page.</li>
+    </ul>
+    <p id="hint" hidden>Hold the phone still, so that the whole code is in the picture, with some room on every side.</p>
+    <button id="start" type="button">Start</button>
+</div>
+<script>
+(() => {
+    const video = document.querySelector('video');
+    const note = document.getElementById('note');
+    const button = document.getElementById('start');
+    // Nobody sees how warm a stranger's phone gets, so the test ends in any
+    // case, and few frames are decoded at once.
+    const longest = 10 * 60 * 1000;
+    const maxInFlight = 2;
+    // What the scanner of the normal page does, for a script that sets nothing.
+    const usual = {in_flight: 1, decode_side: 1024};
+    let test; // the one under way
+
+    const sleep = ms => new Promise(done => setTimeout(done, ms));
+    // until waits for a promise, but no longer than the test goes on.
+    const until = (test, promise) => Promise.race([promise, test.over]);
+
+    function idle(text, next) {
+        note.textContent = text;
+        document.getElementById('terms').hidden = true;
+        document.getElementById('hint').hidden = true;
+        video.hidden = true;
+        document.body.classList.remove('running', 'reading');
+        button.textContent = next;
+        button.hidden = !next;
+    }
+
+    // ask sends a request to serve, again if the connection fails. Serve
+    // answers the same one twice.
+    async function ask(test, path, body) {
+        for (let tries = 1; ; tries++) {
+            let response;
+            try {
+                response = await until(test, fetch(path, body && {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)}));
+            } catch (error) {
+                if (test.ended || tries === 4) throw test.ended ? error : new Error('The other device cannot be reached.');
+                await until(test, sleep(tries * 500));
+                continue;
+            }
+            const answer = await response.json();
+            if (!response.ok) throw new Error(answer.reason);
+            return answer;
+        }
+    }
+
+    // openCamera asks for the picture that the scanner of the normal page has.
+    async function openCamera(test) {
+        const opened = navigator.mediaDevices.getUserMedia({video: {facingMode: 'environment', width: {ideal: 1920}, height: {ideal: 1080}}});
+        // the permission may come when the test is long over
+        opened.then(stream => { if (test.ended) stop(stream); }, () => {});
+        test.stream = await until(test, opened);
+        video.srcObject = test.stream;
+        video.hidden = false;
+        await until(test, video.play());
+        return test.stream.getVideoTracks()[0];
+    }
+    function stop(stream) {
+        for (const track of stream.getTracks()) track.stop();
+    }
+
+    function addDecoder(test) {
+        const decoder = {worker: new Worker('/run/scanner.js'), busy: false, loaded: false};
+        decoder.worker.onerror = event => {
+            event.preventDefault();
+            test.end('The decoder stopped: ' + (event.message || 'it did not load') + '.');
+        };
+        decoder.worker.onmessage = ({data}) => {
+            if (data.error) { test.end('The decoder stopped: ' + (data.detail || data.error)); return; }
+            const {step, ...frame} = decoder.busy;
+            decoder.busy = false;
+            decoder.loaded = true;
+            const read = Boolean(data.record.file_id);
+            if (read) test.read = data.record.file_id;
+            document.body.classList.toggle('reading', read);
+            if (step) test.records.push({step, ...frame, decode_ms: Math.round(data.ms), outcome: 'none', ...data.record});
+        };
+        test.decoders.push(decoder);
+    }
+
+    // watch gives each new picture of the camera to a decoder that is free. One
+    // that finds none is passed over, as a later one is worth more.
+    function watch(test) {
+        const canvas = document.createElement('canvas');
+        const context = canvas.getContext('2d', {willReadFrequently: true});
+        video.requestVideoFrameCallback(function next(now, picture) {
+            if (test.ended) return;
+            video.requestVideoFrameCallback(next);
+            if (test.step) test.pictures++;
+            const decoders = test.decoders.slice(0, test.use.in_flight);
+            const decoder = decoders.find(decoder => !decoder.busy);
+            if (!decoder || !video.videoWidth) return;
+            const scale = Math.min(1, test.use.decode_side / Math.max(video.videoWidth, video.videoHeight));
+            const width = Math.round(video.videoWidth * scale), height = Math.round(video.videoHeight * scale);
+            if (canvas.width !== width) canvas.width = width;
+            if (canvas.height !== height) canvas.height = height;
+            context.drawImage(video, 0, 0, width, height);
+            const {buffer} = context.getImageData(0, 0, width, height).data;
+            const clock = at => Math.round(performance.timeOrigin + at);
+            decoder.busy = {step: test.step, frame: picture.presentedFrames, capture_ms: clock(picture.captureTime ?? now),
+                decode_start_ms: clock(performance.now()), busy: decoders.filter(decoder => decoder.busy).length, width, height};
+            decoder.worker.postMessage({width, height, buffer, record: true}, [buffer]);
+        });
+    }
+
+    // measure takes the phone through one step.
+    async function measure(test, track, run, {step, seconds, phone}) {
+        const before = test.read, asked = performance.now();
+        const refused = {};
+        test.use = {...usual, ...phone};
+        while (test.decoders.length < test.use.in_flight) addDecoder(test);
+        if (phone.zoom !== undefined) {
+            await until(test, track.applyConstraints({advanced: [{zoom: phone.zoom}]}).catch(error => { refused.zoom = error.name; }));
+        }
+        // The still code before the step says that the phone points at the
+        // screen. A code that this phone cannot read must not hold up the run.
+        const patience = step === 1 ? 30000 : 2000;
+        while (test.decoders.some(decoder => !decoder.loaded) || test.read === before && performance.now() - asked < patience) {
+            if (performance.now() - asked > 45000) throw new Error('The decoder did not load in time.');
+            await until(test, sleep(50));
+        }
+        const {width, height, frameRate, zoom} = track.getSettings();
+        const begun = await ask(test, '/run/ready', {run, step, refused, in_use: {...test.use, camera_width: width, camera_height: height, camera_fps: frameRate, zoom}});
+        if (begun.skipped) return;
+        test.records = [];
+        test.pictures = 0;
+        test.step = step;
+        await until(test, sleep(seconds * 1000));
+        test.step = 0;
+        // what is still being decoded belongs to the step
+        for (let waited = 0; test.decoders.some(decoder => decoder.busy.step) && waited < 5000; waited += 20) await until(test, sleep(20));
+        const {records, pictures} = test;
+        let lost = 0;
+        if (records.length) {
+            const response = await until(test, fetch('/diag', {method: 'POST', body: records.map(record => JSON.stringify(record) + '\n').join('')})).catch(() => null);
+            if (!response?.ok) lost = records.length;
+        }
+        await ask(test, '/run/result', {run, step, records: {sent: records.length - lost, lost}, camera_frames: pictures});
+    }
+
+    // take joins a run and reads it to its end.
+    async function take(test) {
+        note.textContent = 'Starting the camera.';
+        const track = await openCamera(test);
+        watch(test);
+        addDecoder(test);
+        const model = await until(test, navigator.userAgentData?.getHighEntropyValues?.(['model']).then(found => found.model, () => undefined));
+        const {width, height, frameRate} = track.getSettings();
+        const range = track.getCapabilities?.().zoom;
+        const joined = await ask(test, '/run/join', {
+            app: 'browser', marked_tests: true, user_agent: navigator.userAgent, model,
+            screen: [Math.round(screen.width), Math.round(screen.height)], pixel_ratio: devicePixelRatio, cores: navigator.hardwareConcurrency,
+            camera: {label: track.label, width, height, fps: frameRate},
+            settings: {
+                in_flight: {min: 1, max: maxInFlight}, decode_side: {min: 320, max: 1920},
+                zoom: range?.max > range?.min ? {min: range.min, max: range.max} : undefined,
+            },
+        });
+        document.getElementById('hint').hidden = false;
+        for (let after = 0; ; after++) {
+            const next = await ask(test, '/run/step?run=' + encodeURIComponent(joined.run) + '&after=' + after);
+            if (next.end === 'done') return joined;
+            if (next.end) throw new Error('The test was ended: ' + next.end + '.');
+            note.textContent = 'Step ' + next.step + ' of ' + joined.steps;
+            await measure(test, track, joined.run, next);
+        }
+    }
+
+    button.addEventListener('click', async () => {
+        if (test) return;
+        const mine = test = {use: usual, decoders: [], records: [], step: 0, ended: false};
+        test.over = new Promise((_, fail) => { test.end = why => { mine.ended = true; fail(new Error(why)); }; });
+        test.over.catch(() => {}); // it may end while nothing waits
+        const limit = setTimeout(test.end, longest, 'The test took too long, so it was stopped.');
+        const lock = navigator.wakeLock?.request('screen').catch(() => {});
+        button.hidden = true;
+        document.getElementById('terms').hidden = true;
+        document.body.classList.add('running');
+        try {
+            const {number, of} = await take(test);
+            if (number < of) idle('Part ' + number + ' of ' + of + ' is done. Thank you!', 'Start part ' + (number + 1));
+            else idle('The test is over. Thank you! You can close this page.', '');
+        } catch (error) {
+            idle(error.message, 'Start again');
+            fetch('/log', {method: 'POST', headers: {'Content-Type': 'text/plain; charset=utf-8'}, body: 'scan test: ' + error.message}).catch(() => {});
+        } finally {
+            test.ended = true;
+            clearTimeout(limit);
+            if (test.stream) stop(test.stream);
+            video.srcObject = null;
+            for (const {worker} of test.decoders) worker.terminate();
+            lock?.then(lock => lock?.release());
+            test = null;
+        }
+    });
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) test?.end('The test stopped, as this page was left.');
+    });
+
+    if (!navigator.mediaDevices?.getUserMedia) idle(isSecureContext ? 'This browser gives no camera to a page.' : 'A page gets the camera only over HTTPS. Open this address with https.', '');
+    else if (!video.requestVideoFrameCallback) idle('This browser is too old for the test.', '');
+})();
+</script>
+</body>
+</html>

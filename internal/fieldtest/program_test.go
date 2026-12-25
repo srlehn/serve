@@ -23,28 +23,62 @@ import (
 const pageRunScript = `{"seconds": 6, "sender": {"colors": 8, "ecc": 3, "area": "61x45", "module": 2.5, "fps": 10}, "runs": [
 	{"name": "both", "sets": [{"sender.encoder": "page"}]}]}`
 
-func testEncoder(t *testing.T) *Encoder {
+func testPrograms(t *testing.T) (encoder, scanner *Program) {
 	t.Helper()
 	var program bytes.Buffer
 	w := gzip.NewWriter(&program)
 	w.Write([]byte(`program`))
 	w.Close()
-	assets, err := json.Marshal(webui.PageAssets{Loader: `// loader`, Modules: map[string]webui.PageModule{`send`: {Wasm: program.Bytes(), Worker: `// worker`}}})
+	assets, err := json.Marshal(webui.PageAssets{Loader: `// loader`, Modules: map[string]webui.PageModule{
+		`send`: {Wasm: program.Bytes(), Worker: `// worker`}, `jab`: {Wasm: program.Bytes(), Worker: `// scanner`}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	e, err := NewEncoder([]byte(`<script>const offlineAssets = ` + string(assets) + `; more()</script>`))
+	encoder, scanner, err = Programs([]byte(`<script>const offlineAssets = ` + string(assets) + `; more()</script>`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	return e
+	return encoder, scanner
 }
 
-func TestNewEncoderNeedsASender(t *testing.T) {
-	for _, page := range []string{``, `<html></html>`, `const offlineAssets = {`, `const offlineAssets = {"loader": "", "modules": {"jab": {}}};`} {
-		if _, err := NewEncoder([]byte(page)); err == nil {
-			t.Errorf("%q has a sender", page)
+func TestProgramsNeedsSenderAndScanner(t *testing.T) {
+	for _, page := range []string{``, `<html></html>`, `const offlineAssets = {`, `const offlineAssets = {"loader": "", "modules": {"jab": {}}};`, `const offlineAssets = {"loader": "", "modules": {"send": {}}};`} {
+		if _, _, err := Programs([]byte(page)); err == nil {
+			t.Errorf("%q has both", page)
 		}
+	}
+}
+
+// The page for a phone without the app is there only with a scanner for it.
+func TestScanPage(t *testing.T) {
+	_, packed := testPrograms(t)
+	for name, test := range map[string]struct {
+		scanner *Program
+		want    map[string]string // parts of the answers, or nothing for 404
+	}{
+		`none`:   {nil, map[string]string{`scan`: ``, `scanner.js`: ``, `scanner.wasm`: ``}},
+		`packed`: {packed, map[string]string{`scan`: `/run/scanner.js`, `scanner.js`: `// scanner`, `scanner.wasm`: `program`}},
+		`served`: {ServedScanner(`/jabworker.js`), map[string]string{`scan`: `/run/scanner.js`, `scanner.js`: `'/jabworker.js'`, `scanner.wasm`: ``}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rt := newRunTest(t, false, testRunLimits)
+			rt.runs.Scanner = test.scanner
+			mux := http.NewServeMux()
+			rt.runs.Register(mux)
+			ts := httptest.NewServer(mux)
+			defer ts.Close()
+			for path, want := range test.want {
+				resp, err := http.Get(ts.URL + `/run/` + path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				body, err := io.ReadAll(resp.Body)
+				resp.Body.Close()
+				if err != nil || (resp.StatusCode == http.StatusOK) != (want != ``) || !strings.Contains(string(body), want) {
+					t.Errorf("%s: %v, status %d, %.200s", path, err, resp.StatusCode, body)
+				}
+			}
+		})
 	}
 }
 
@@ -52,7 +86,7 @@ func TestNewEncoderNeedsASender(t *testing.T) {
 // code and for the codes, and the log is as for codes that serve makes.
 func TestPageMakesTheCodes(t *testing.T) {
 	rt := newRunTest(t, false, testRunLimits)
-	rt.runs.Encoder = testEncoder(t)
+	rt.runs.Encoder, _ = testPrograms(t)
 	mux := http.NewServeMux()
 	rt.runs.Register(mux)
 	ts := httptest.NewServer(mux)
