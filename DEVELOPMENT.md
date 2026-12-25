@@ -167,23 +167,17 @@ DIR`: `GET /run/lists` answers with each `DIR/NAME.json` as an entry `{"name":
 
 ### Over a USB cable
 
-An iPhone also reaches serve over its cable while its Personal Hotspot is on.
-Linux prefers a wired network, so the computer would then use the phone's mobile
-data for everything else too. Where NetworkManager runs, this prevents it. Enter
-it once, before turning the hotspot on:
+An app on an iPhone that has the package `usblink` in it reaches serve over the
+cable, also without a network. Nothing has to be set up or switched on: with
+`--decoder-diag` serve looks for such an app on every iPhone that `usbmuxd`
+lists, and logs when it finds one. `usbmuxd` runs where the computer can already
+work with an iPhone over the cable, and the phone has to trust the computer. If
+serve does not find the app, unlock the phone and plug it in again.
 
-```sh
-nmcli connection add type ethernet con-name phone-usb ifname '*' \
-  match.driver ipheth connection.autoconnect-priority 10 \
-  ipv4.never-default yes ipv4.ignore-auto-dns yes \
-  ipv6.never-default yes ipv6.ignore-auto-dns yes
-```
+serve opens the connections, as `usbmuxd` offers no other direction, and the app
+sends its requests on them. They are the same as over the network.
 
-The profile is for iPhones alone and leaves other networks as they are. With the
-hotspot on, `nmcli device` lists it as `phone-usb`, and `ip route show default`
-must not name the same device. `nmcli connection delete phone-usb` removes it.
-
-An Android phone with USB debugging needs no hotspot. After
+An Android phone with USB debugging needs no package. After
 `adb reverse tcp:8000 tcp:8000` it reaches serve at `http://127.0.0.1:8000/`
 until it is unplugged.
 

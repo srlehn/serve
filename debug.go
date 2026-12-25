@@ -14,6 +14,7 @@ import (
 
 	"github.com/spf13/pflag"
 	"github.com/srlehn/serve/internal/fieldtest"
+	"github.com/srlehn/serve/usblink"
 )
 
 // debugFeatures are what helps to develop serve and the receiving apps.
@@ -90,6 +91,14 @@ func (s *server) debugRoutes(mux *http.ServeMux) {
 	}
 	if s.runLists != `` {
 		mux.HandleFunc(`GET `+fieldtest.ListsPath, fieldtest.Lists(s.runLists, s.logger))
+	}
+}
+
+// debugServe takes the requests of an app that sends its records over the USB
+// cable too, for as long as serve runs.
+func (s *server) debugServe(handler http.Handler) {
+	if s.diag != nil {
+		go http.Serve(usblink.Listen(s.logger), handler)
 	}
 }
 

@@ -22,6 +22,8 @@ func debugTemplates(t *template.Template) (*template.Template, error) { return t
 
 func (*debugFeatures) debugRoutes(*http.ServeMux) {}
 
+func (*debugFeatures) debugServe(http.Handler) {}
+
 func (*debugFeatures) debugPage() any { return nil }
 
 func (*debugFeatures) worker(script []byte) http.HandlerFunc {
