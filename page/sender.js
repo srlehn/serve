@@ -94,7 +94,7 @@ function settle(control) {
 // An empty number field stands for a default, and steps from current,
 // the value in use. Browsers step it from its minimum instead.
 function steppedField(field, current, step) {
-    onWheelStep(field, step);
+    onWheelStep(field, step, () => !field.disabled);
     field.addEventListener('keydown', e => {
         if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
         e.preventDefault();
@@ -279,6 +279,12 @@ function clearCode() {
 // drawCode draws a code of internal/modulestream. A file that one symbol
 // completes comes as one still code.
 let stillCode = false;
+// One code has no rate, and its receiver gets the name with the file. The
+// settings stay in their places, as the code would change with the stage.
+function setStill(still) {
+    stillCode = still;
+    for (const field of [qrFPS, qrName, jabFPS, jabName]) if (field) field.disabled = still;
+}
 function drawCode(width, height, still, code) {
     const colors = code[0] + 1;
     const rgba = new Uint8Array(4 * colors).fill(255);
@@ -293,7 +299,7 @@ function drawCode(width, height, still, code) {
         stream.height = height;
     }
     streamContext.putImageData(image, 0, 0);
-    stillCode = still;
+    setStill(still);
     frameReady();
 }
 // Fit a whole number of physical pixels per module, including the quiet zone.
@@ -470,6 +476,7 @@ function closeSender() {
     endSenderPinch();
     activeBarcodeLink = null;
     clearCode();
+    setStill(false);
     setFullscreen(false);
     qrOptions.hidden = true;
     if (jabOptions) jabOptions.hidden = true;

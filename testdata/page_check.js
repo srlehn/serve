@@ -18,8 +18,11 @@
             const id = link.dataset.transportId;
             link.click();
             await until(id + ' sender shows a code', () => qrDialog.open && qrFrameShown());
+            const streamOnly = id === 'jab' ? [jabFPS, jabName] : [qrFPS, qrName];
+            check(id + ' sender of one code offers no rate and no early name', stillCode && streamOnly.every(field => field.disabled));
             const {signal} = streamRequest;
             closeSender();
+            check(id + ' sender offers both to the next file', streamOnly.every(field => !field.disabled));
             check(id + ' sender stops its stream', signal.aborted && !qrDialog.open && !qrFrameShown());
         }
         const fetchNow = window.fetch;
@@ -128,6 +131,7 @@
             openSender(link);
             look();
             await until(id + ' scanner reads the name before the file is there', () => seen.some(r => r.name === 'large.bin' && r.size === 65536 && !r.done));
+            check(id + ' sender of a stream offers the early name', !stillCode && !(id === 'jab' ? jabName : qrName).disabled);
             check(id + ' scanner starts without the name', seen[0]?.name === '' && seen[0]?.size === 0);
             worker.terminate();
             closeSender();
