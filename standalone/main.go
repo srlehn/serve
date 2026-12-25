@@ -43,7 +43,7 @@ type pageData struct {
 	Scanners      []webui.ScannerBackend
 	JABColors     []int
 	JABDefaultECC map[int]int
-	JABDefaultFPS map[int]float64
+	JABDefaultFPS map[string]map[int]float64 // by layout and color count
 	HTTPSURL      string
 }
 
@@ -170,7 +170,7 @@ func render(serve fs.FS, packed webui.PageAssets, onlyJAB bool) ([]byte, error) 
 		OfflineJS:     template.JS(string(parts[2]) + "\n" + string(parts[3])),
 		OfflineAssets: template.JS(encoded),
 		JABColors:     jabstream.SupportedColors(),
-		JABDefaultECC: jabstream.DefaultECC(), JABDefaultFPS: jabstream.DefaultFPS(),
+		JABDefaultECC: jabstream.DefaultECC(), JABDefaultFPS: webui.JABDefaultFPS(),
 		Scanners: []webui.ScannerBackend{webui.JABScannerBackend()},
 	}
 	if !onlyJAB {

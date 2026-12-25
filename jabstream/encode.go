@@ -91,21 +91,28 @@ func streamECC(colors int) int {
 
 // DefaultFPS returns the frames per second of a fountain stream whose
 // Options set none, by color count for each of SupportedColors, so that a
-// user interface can name them.
-func DefaultFPS() map[int]float64 {
+// user interface can name them: with codes that fill an area with docked
+// symbols, or with those of a single symbol.
+func DefaultFPS(docked bool) map[int]float64 {
 	out := make(map[int]float64)
 	for _, colors := range supportedColors() {
-		out[colors] = fountainFPS(colors)
+		out[colors] = fountainFPS(colors, docked)
 	}
 	return out
 }
 
 // fountainFPS may be more than a receiver decodes: it skips the frames that
-// come while it is busy, and the parts of any others replace theirs. At 20 a
-// second a camera that takes 30 still sees each frame at least once. More
+// come while it is busy, and the parts of any others replace theirs. More
 // colors take longer to decode, so that a faster stream gains less.
-func fountainFPS(colors int) float64 {
+//
+// Most cameras take 30 pictures a second. At that rate they can catch the
+// display in the middle of a change for a minute on end, in the same place in
+// every picture. That costs docked symbols one row, but a single one the whole
+// code. At 20 a second, some pictures of a change are followed by others.
+func fountainFPS(colors int, docked bool) float64 {
 	switch {
+	case colors == 8 && docked:
+		return 30
 	case colors == 8:
 		return 20
 	case colors >= 64:
@@ -184,7 +191,7 @@ type Options struct {
 	// adds, in modules per side; default 2.
 	MarginModules int
 	// FPS is frames per second for the motion stream. In fountain mode the
-	// default depends on the color count, see DefaultFPS. Otherwise it is
+	// default depends on the plan, see DefaultFPS. Otherwise it is
 	// 5, as a receiver that skips a frame of a sequential stream has to
 	// wait for the next loop.
 	FPS float64
@@ -226,7 +233,7 @@ func (o Options) withDefaults() (Options, error) {
 	if o.FPS == 0 {
 		o.FPS = 5
 		if o.Fountain {
-			o.FPS = fountainFPS(o.Plan.Colors)
+			o.FPS = fountainFPS(o.Plan.Colors, o.Plan.Area != (image.Point{}) && !o.Plan.Single)
 		}
 	}
 	if o.Redundancy == 0 {

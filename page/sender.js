@@ -127,7 +127,7 @@ if (jabModule) {
 const defaultQRRate = 2;
 // The rate that serve steers a stream to, where it does and tells.
 let steeredRate = 0;
-const defaultJABRate = () => steeredRate || tuned.rate || defaultFPS[jabColorCount()];
+const defaultJABRate = () => steeredRate || tuned.rate || defaultFPS[jabLayout.value === 'filled' ? 'docked' : 'single'][jabColorCount()];
 function nameDefaultRate() {
     jabFPS.placeholder = 'default (' + defaultJABRate() + ')';
 }

@@ -1113,8 +1113,8 @@ type pageData struct {
 	Files         []pageEntry
 	Backends      []transferBackend
 	JABColors     []int
-	JABDefaultECC map[int]int // by color count
-	JABDefaultFPS map[int]float64
+	JABDefaultECC map[int]int                // by color count
+	JABDefaultFPS map[string]map[int]float64 // by layout and color count
 	ArchiveURL    string
 	DirActions    []pageAction
 	UploadURL     string
@@ -1174,7 +1174,7 @@ func (s *server) senderPage(backends []transferBackend) pageData {
 		Backends:      backends,
 		JABColors:     jabstream.SupportedColors(),
 		JABDefaultECC: jabstream.DefaultECC(),
-		JABDefaultFPS: jabstream.DefaultFPS(),
+		JABDefaultFPS: webui.JABDefaultFPS(),
 		Scanner:       scanners[0],
 		Scanners:      scanners,
 		Debug:         s.debugPage(),

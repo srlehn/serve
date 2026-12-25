@@ -51,8 +51,15 @@
     // The empty rate field names the rate that serve then sends at.
     async function defaultRates() {
         openSender(document.querySelector('.barcode-transfer[data-transport-id="jab"][href*="file.txt"]'));
-        const named = () => until('the default rate of ' + jabColorCount() + ' colors', () => jabFPS.placeholder === 'default (' + defaultFPS[jabColorCount()] + ')');
+        const named = (layout = 'docked') => until('the default rate of ' + jabColorCount() + ' colors, ' + layout, () => jabFPS.placeholder === 'default (' + defaultFPS[layout][jabColorCount()] + ')');
         await named();
+        if (senderOptions()) {
+            for (const [value, layout] of [['symbol', 'single'], ['filled', 'docked']]) {
+                jabLayout.value = value;
+                jabLayout.dispatchEvent(new Event('change'));
+                await named(layout);
+            }
+        }
         // a build with two color counts has no menu for them
         for (const {value} of senderOptions() && jabColors ? [...jabColors.options].reverse() : []) {
             jabColors.value = value;

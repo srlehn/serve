@@ -1741,19 +1741,20 @@ func TestJABSenderFillsAnArea(t *testing.T) {
 		module   int
 		modules  image.Point
 		settings string
+		fps      int
 	}{
-		{`area=102x74`, 2, image.Pt(99, 71), `area=102x74`}, // 9 symbols
-		{`area=102x74&single=1`, 2, image.Pt(101, 73), `area=102x74 single=1`},
-		{`area=160x74&single=1`, 2, image.Pt(145, 73), `area=160x74 single=1`},
+		{`area=102x74`, 2, image.Pt(99, 71), `area=102x74`, 30}, // 9 symbols
+		{`area=102x74&single=1`, 2, image.Pt(101, 73), `area=102x74 single=1`, 20},
+		{`area=160x74&single=1`, 2, image.Pt(145, 73), `area=160x74 single=1`, 20},
 		// an area has no more than three of the largest symbols each way
-		{`area=65535x65535`, 1000, image.Pt(435, 435), `area=65535x65535`},
+		{`area=65535x65535`, 1000, image.Pt(435, 435), `area=65535x65535`, 30},
 	} {
 		logged.Reset()
 		size := barcodeStreamFirstFrame(t, srv.jab, fmt.Sprintf(`/jab/f.bin?module=%d&%s`, tt.module, tt.query))
 		if size != tt.modules {
 			t.Errorf("%s: frame = %v, want %v", tt.query, size, tt.modules)
 		}
-		if want := fmt.Sprintf(` colors=8 ecc=1 %s module=%d fps=20`, tt.settings, tt.module); !strings.Contains(logged.String(), want) {
+		if want := fmt.Sprintf(` colors=8 ecc=1 %s module=%d fps=%d`, tt.settings, tt.module, tt.fps); !strings.Contains(logged.String(), want) {
 			t.Errorf("%s: logged %q, want %q", tt.query, logged.String(), want)
 		}
 	}
@@ -1828,7 +1829,7 @@ func TestPageNamesTheDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rates, err := json.Marshal(jabstream.DefaultFPS())
+	rates, err := json.Marshal(webui.JABDefaultFPS())
 	if err != nil {
 		t.Fatal(err)
 	}

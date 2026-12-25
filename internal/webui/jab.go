@@ -97,3 +97,9 @@ func (s *JABStreams) log(id int64, first uint64, path string, st *jabstream.Stre
 	s.Logger.Printf(`jab stream start t=%d %s`, time.Now().UnixMilli(), stream)
 	return func() { s.Logger.Printf(`jab stream end t=%d %s`, time.Now().UnixMilli(), stream) }
 }
+
+// JABDefaultFPS returns the default rates by the layout of a code, "docked" or
+// "single", and by its color count, for the sender of the page.
+func JABDefaultFPS() map[string]map[int]float64 {
+	return map[string]map[int]float64{`docked`: jabstream.DefaultFPS(true), `single`: jabstream.DefaultFPS(false)}
+}

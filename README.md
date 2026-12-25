@@ -112,10 +112,10 @@ resizes. Use fullscreen if the code needs more room. For example,
   require (default `0`)
 - `module` pixels per module on the screen, from `1` to `20` or more where the
   default is larger; the default depends on the colors and the screen
-- `fps` symbols per second, `0.1` to `60` (default `20` with 8 colors, `10` from
-  64, and `15` otherwise); symbols are encoded on up to a quarter of the CPU
-  cores, and a rate beyond what those keep up with sends each symbol as soon as
-  it is ready
+- `fps` codes per second, `0.1` to `60` (default with 8 colors `30` for an `area`
+  of docked symbols and `20` for a single one, with other colors `15`, and `10`
+  from 64); codes are encoded on up to a quarter of the CPU cores, and a rate
+  beyond what those keep up with sends each code as soon as it is ready
 - `name` `0` sends the file's name and size only with the file itself. By
   default a stream also gives them from the start, in 0.2 % of its data, and a
   receiver shows them while it collects the file (default `1`)

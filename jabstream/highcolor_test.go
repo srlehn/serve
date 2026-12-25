@@ -26,8 +26,25 @@ func TestHighColorStreamDecode(t *testing.T) {
 // others need every frame.
 func TestDefaultFPSByColors(t *testing.T) {
 	want := map[int]float64{4: 15, 8: 20, 16: 15, 32: 15, 64: 10, 128: 10, 256: 10}
-	if got := DefaultFPS(); !maps.Equal(got, want) {
+	if got := DefaultFPS(false); !maps.Equal(got, want) {
 		t.Errorf("DefaultFPS = %v, want %v", got, want)
+	}
+	docked := maps.Clone(want)
+	docked[8] = 30
+	if got := DefaultFPS(true); !maps.Equal(got, docked) {
+		t.Errorf("DefaultFPS with docked symbols = %v, want %v", got, docked)
+	}
+	for _, tt := range []struct {
+		plan Plan
+		want float64
+	}{
+		{Plan{}, 20},
+		{Plan{Area: image.Pt(86, 66)}, 30},
+		{Plan{Area: image.Pt(86, 66), Single: true}, 20},
+	} {
+		if st, err := Encode(`f.bin`, []byte(`payload`), &Options{Plan: tt.plan, Fountain: true}); err != nil || st.Options().FPS != tt.want {
+			t.Errorf("%+v: %v frames a second, %v, want %v", tt.plan, st.Options().FPS, err, tt.want)
+		}
 	}
 	for colors, fps := range want {
 		for _, tt := range []struct {
