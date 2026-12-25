@@ -132,8 +132,8 @@ func parseRunScript(data []byte) ([]runPlan, error) {
 	inUse := make(map[string]bool) // the phone's settings that the script names
 	for _, run := range script.Runs {
 		fail := func(err error) ([]runPlan, error) { return nil, fmt.Errorf(`run %q: %w`, run.Name, err) }
-		if run.Name == `` || strings.Trim(run.Name, `abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.`) != `` {
-			return fail(errors.New(`a name needs letters, digits, "-", "_" or "."`))
+		if !validRunName(run.Name) {
+			return fail(errRunName)
 		}
 		plan := runPlan{name: run.Name, repeat: max(run.Repeat, 0)}
 		if plan.repeat == 0 {

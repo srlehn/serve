@@ -50,16 +50,17 @@ run: wasm
 # A session with all diagnostics on. Only a build with the serve_debug tag
 # has them, so it is a binary of its own beside the one of build. Each run
 # gets a directory of its own under $SERVE_RUN_DIR, and with
-# $SERVE_RUN_SCRIPT it leads hands-free runs. .env may set both, and the
+# $SERVE_RUN_SCRIPT it leads hands-free runs. It offers the scripts in
+# $SERVE_RUN_LISTS to an app that leads its own. .env may set all three, and the
 # environment wins. The run's mkdir goes without -p so that it fails on a
 # directory that exists, and no run writes into the files of another.
 serve: wasm
 	CGO_ENABLED=0 $(GO) build $(GOFLAGS_RELEASE) -tags=$(JAB_TAGS),serve_debug -o serve-debug .
-	@dir=$$SERVE_RUN_DIR; script=$$SERVE_RUN_SCRIPT; [ ! -f .env ] || . ./.env; \
-	SERVE_RUN_DIR=$${dir:-$$SERVE_RUN_DIR}; script=$${script:-$$SERVE_RUN_SCRIPT}; \
+	@dir=$$SERVE_RUN_DIR; script=$$SERVE_RUN_SCRIPT; lists=$$SERVE_RUN_LISTS; [ ! -f .env ] || . ./.env; \
+	SERVE_RUN_DIR=$${dir:-$$SERVE_RUN_DIR}; script=$${script:-$$SERVE_RUN_SCRIPT}; lists=$${lists:-$$SERVE_RUN_LISTS}; \
 	mkdir -p "$${SERVE_RUN_DIR:?must name the directory that takes the runs}" && \
 	time=$$(date +%Y.%m.%d_%T) && run="$$SERVE_RUN_DIR/$$time" && mkdir "$$run" && mkdir "$$run/log" && \
-	./serve-debug webui --browser-log --tls-key ~/.config/serve/tls/key.pem --tls-cert ~/.config/serve/tls/cert.pem --decoder-diag "$$run/diag/" --store-frames "$$run/frames/" $${script:+--run-script "$$script"} 2>&1 | tee "$$run/log/serve_session_$$time.log"
+	./serve-debug webui --browser-log --tls-key ~/.config/serve/tls/key.pem --tls-cert ~/.config/serve/tls/cert.pem --decoder-diag "$$run/diag/" --store-frames "$$run/frames/" $${script:+--run-script "$$script"} $${lists:+--run-lists "$$lists"} 2>&1 | tee "$$run/log/serve_session_$$time.log"
 
 test: wasm
 	$(GO) vet -tags=$(JAB_TAGS) ./...

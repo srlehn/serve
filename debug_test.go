@@ -176,3 +176,18 @@ func TestDebugPageInBrowser(t *testing.T) {
 		t.Error("no frame was stored")
 	}
 }
+
+func TestListsForAnApp(t *testing.T) {
+	lists := t.TempDir()
+	if err := os.WriteFile(filepath.Join(lists, `phone.json`), []byte(`{"runs": []}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for want, args := range map[int][]string{http.StatusOK: {`--run-lists`, lists}, http.StatusNotFound: nil} {
+		srv, _ := testServerWithDebug(t, log.New(io.Discard, ``, 0), args...)
+		rec := httptest.NewRecorder()
+		srv.mux().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, fieldtest.ListsPath, nil))
+		if rec.Code != want || want == http.StatusOK && !strings.Contains(rec.Body.String(), `"name":"phone"`) {
+			t.Errorf("with %q: %d %s", args, rec.Code, rec.Body)
+		}
+	}
+}

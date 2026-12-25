@@ -13,8 +13,9 @@ the runs, in the environment or in a `.env` file in the checkout, which git
 ignores. A relative path counts from the checkout. Each run gets a new directory
 there, named by its start time, with the session log in `log/`. `diag/` and
 `frames/` appear with the first record or frame. `SERVE_RUN_SCRIPT`, set in the
-same places, is the script for `--run-script`. The target expects a TLS key and
-certificate at `~/.config/serve/tls/key.pem` and `~/.config/serve/tls/cert.pem`.
+same places, is the script for `--run-script`, and `SERVE_RUN_LISTS` the
+directory for `--run-lists`. The target expects a TLS key and certificate at
+`~/.config/serve/tls/key.pem` and `~/.config/serve/tls/cert.pem`.
 
 ## Debug features
 
@@ -32,6 +33,8 @@ its flag is set. `make serve` builds such a binary, `serve-debug`; elsewhere add
   prefix as for `--store-frames`
 - `--run-script` lead hands-free test runs of a receiving app by a script, see
   [Hands-free runs](#hands-free-runs); needs `--decoder-diag`
+- `--run-lists` offer the scripts in a directory to an app that leads such runs
+  itself
 
 Browser diagnostics and frame storage require enabling Developer mode in the
 page settings as well as the corresponding server flag. The setting is stored
@@ -136,6 +139,10 @@ the phone that reads them does not make them as well. The log then has the time
 that each code took to make, but the display log has only the start and the end
 of such a stream: the code at place `n` begins with part `n` times `parts`. serve
 itself has no such page and leaves these steps out.
+
+Such an app can take scripts along from a serve with `--run-lists DIR`: `GET
+/run/lists` answers with each `DIR/NAME.json` as an entry `{"name": "NAME",
+"script": {...}}` of the array `lists`, read anew each time.
 
 ### Over a USB cable
 

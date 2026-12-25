@@ -25,6 +25,7 @@ type debugFeatures struct {
 	frameStore     *fieldtest.FrameStore // nil unless --store-frames is set
 	diag           *fieldtest.Diag       // nil unless --decoder-diag is set
 	runs           *fieldtest.Conductor  // nil unless --run-script is set
+	runLists       string                // empty unless --run-lists is set
 }
 
 // debugParts redefine the blocks that index.html.template leaves empty.
@@ -42,8 +43,10 @@ func debugFlags(flags *pflag.FlagSet) func(*server) error {
 	storeFrames := flags.String(`store-frames`, ``, "store scanned camera frames as PNGs with this filename `PREFIX`, plus a metadata log (trailing / stores into a directory)")
 	decoderDiag := flags.String(`decoder-diag`, ``, `take a receiving decoder's records at `+fieldtest.RecordsPath+", log each JAB symbol sent, and steer the rate of JAB streams that set none; the logs get this filename `PREFIX` (trailing / stores into a directory)")
 	runScript := flags.String(`run-script`, ``, `lead hands-free test runs of a receiver at `+fieldtest.RunPath+" by this script `FILE` (requires --decoder-diag)")
+	runLists := flags.String(`run-lists`, ``, `offer the scripts in this directory at `+fieldtest.ListsPath+" to an app that leads such runs itself; `DIR`/NAME.json is the list NAME")
 	return func(s *server) error {
 		s.browserLogging = *browserLogging
+		s.runLists = *runLists
 		if *storeFrames != `` {
 			s.frameStore = fieldtest.NewFrameStore(*storeFrames, s.logger)
 		}
@@ -83,6 +86,9 @@ func (s *server) debugRoutes(mux *http.ServeMux) {
 	}
 	if s.runs != nil {
 		s.runs.Register(mux)
+	}
+	if s.runLists != `` {
+		mux.HandleFunc(`GET `+fieldtest.ListsPath, fieldtest.Lists(s.runLists, s.logger))
 	}
 }
 
