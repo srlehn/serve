@@ -1,1 +1,9 @@
 .offline-main #localFile { flex: 1 1 200px; min-width: 0; max-width: 100%; }
+/* Two large buttons for people who see the page for the first time. */
+.only-jab #localFile { display: none; }
+.only-jab .toolbar { padding: max(12px, env(safe-area-inset-top, 0px)) 12px 12px; border: 0; background: none; }
+.only-jab .toolbar-actions { flex: 1; align-items: start; gap: 12px; margin: 0; }
+.only-jab :is(.offline-send, .camera-open) { flex: 1 1 240px; flex-direction: column; gap: 12px; min-height: 34vh; font-size: 24px; }
+.only-jab :is(.offline-send, .camera-open) svg { width: 56px; height: 56px; }
+.only-jab [data-open=settingsDialog] { margin-left: auto; }
+@media (orientation: portrait) { .only-jab :is(.offline-send, .camera-open) { flex-basis: 100%; } }

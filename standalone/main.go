@@ -22,6 +22,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 
 	"github.com/srlehn/serve/internal/gowasm"
 	"github.com/srlehn/serve/internal/icon"
@@ -41,7 +42,7 @@ type assets struct {
 }
 type pageData struct {
 	Offline       bool
-	OnlyJABSender bool
+	OnlyJAB       bool
 	OfflineIcon   template.URL
 	OfflineCSS    template.CSS
 	OfflineJS     template.JS
@@ -56,32 +57,32 @@ type pageData struct {
 
 func main() {
 	out := flag.String("o", "serve.html", "the `file` to write")
-	onlySender := flag.Bool("only-jab-sender", false, "write a page that only sends JAB Codes")
+	onlyJAB := flag.Bool("only-jab", false, "write a page that sends and receives JAB Codes only")
 	flag.Parse()
 	if flag.NArg() > 0 {
 		fmt.Fprintln(os.Stderr, "standalone: unexpected argument", flag.Arg(0))
 		os.Exit(2)
 	}
-	if err := build(*out, *onlySender); err != nil {
+	if err := build(*out, *onlyJAB); err != nil {
 		fmt.Fprintln(os.Stderr, "standalone:", err)
 		os.Exit(1)
 	}
 }
 
-func build(out string, onlySender bool) error {
+func build(out string, onlyJAB bool) error {
 	dir, err := gowasm.Output(`list`, `-m`, `-f`, `{{.Dir}}`, serveModule)
 	if err != nil {
 		return err
 	}
-	modules := []string{`send`}
-	if !onlySender {
-		modules = append(modules, `qr`, `jab`)
+	modules := []string{`send`, `jab`}
+	if !onlyJAB {
+		modules = append(modules, `qr`)
 	}
 	packed, err := pack(os.DirFS(dir), modules)
 	if err != nil {
 		return err
 	}
-	html, err := render(os.DirFS(dir), packed, onlySender)
+	html, err := render(os.DirFS(dir), packed, onlyJAB)
 	if err != nil {
 		return err
 	}
@@ -155,7 +156,7 @@ func findOptimizer() (string, error) {
 	return "", nil
 }
 
-func render(serve fs.FS, packed assets, onlySender bool) ([]byte, error) {
+func render(serve fs.FS, packed assets, onlyJAB bool) ([]byte, error) {
 	encoded, err := json.Marshal(packed) // escapes HTML-significant characters
 	if err != nil {
 		return nil, err
@@ -171,18 +172,19 @@ func render(serve fs.FS, packed assets, onlySender bool) ([]byte, error) {
 		return nil, err
 	}
 	data := pageData{
-		Offline: true, OnlyJABSender: onlySender,
+		Offline: true, OnlyJAB: onlyJAB,
 		OfflineIcon:   template.URL("data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString([]byte(icon.SVG()))),
 		OfflineCSS:    template.CSS(string(parts[0]) + "\n" + string(parts[1])),
 		OfflineJS:     template.JS(parts[2]),
 		OfflineAssets: template.JS(encoded),
 		JABColors:     jabstream.SupportedColors(),
 		JABDefaultECC: jabstream.DefaultECC(), JABDefaultFPS: jabstream.DefaultFPS(),
+		Scanners: []webui.ScannerBackend{webui.JABScannerBackend()},
 	}
-	if !onlySender {
-		data.Scanners = []webui.ScannerBackend{webui.QRScannerBackend(), webui.JABScannerBackend()}
-		data.Scanner = data.Scanners[0]
+	if !onlyJAB {
+		data.Scanners = slices.Insert(data.Scanners, 0, webui.QRScannerBackend())
 	}
+	data.Scanner = data.Scanners[0]
 	var html bytes.Buffer
 	err = t.Execute(&html, data)
 	return html.Bytes(), err

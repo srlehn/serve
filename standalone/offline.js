@@ -26,13 +26,15 @@ function storeFrame() {}
 const localFile = document.querySelector('#localFile');
 const sendButtons = [...document.querySelectorAll('.offline-send')];
 let sender, senderTimer, sendGeneration = 0;
+// With one way to send a file its button asks for the file, and there is
+// nothing left to choose after that.
+const oneWay = sendButtons.length === 1;
 function updateSendButtons() {
-    for (const button of sendButtons) button.disabled = !localFile.files.length;
+    for (const button of sendButtons) button.disabled = !oneWay && !localFile.files.length;
 }
 localFile.addEventListener('change', () => {
     updateSendButtons();
-    // with one way to send a file there is nothing left to choose
-    if (sendButtons.length === 1 && localFile.files.length) sendButtons[0].click();
+    if (oneWay && localFile.files.length) startOfflineSender(localFile.files[0], sendButtons[0]);
 });
 updateSendButtons();
 
@@ -114,7 +116,10 @@ async function startOfflineSender(file, button) {
     } catch (err) { fail(err.message); }
 }
 for (const button of sendButtons) button.addEventListener('click', () => {
-    if (localFile.files.length) startOfflineSender(localFile.files[0], button);
+    if (oneWay) {
+        localFile.value = ''; // the same file again is a change too
+        localFile.click();
+    } else if (localFile.files.length) startOfflineSender(localFile.files[0], button);
 });
 // The next frame the worker draws has the new settings and goes on where
 // the last one stopped. Settings that no code can have end the sender, and

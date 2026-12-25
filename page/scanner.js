@@ -360,7 +360,8 @@ function openScanner() {
         stage.hidden = false;
         cameraTitle.textContent = 'Receive ' + scannerBackend.transferLabel;
         camDialog.showModal();
-        camProgress.textContent = 'camera API unavailable in this browser';
+        camProgress.textContent = isSecureContext ? 'camera API unavailable in this browser'
+            : 'This page has no camera, as it was not opened with https.';
         return;
     }
     if (scannerButtons.length > 1) {

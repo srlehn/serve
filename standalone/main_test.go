@@ -47,8 +47,9 @@ func TestPages(t *testing.T) {
 	programs := map[string][]byte{"qr": {0, 97, 115, 109, 1, 0, 0, 0}, "jab": {0, 97, 115, 109, 1, 0, 0, 0, 0, 1, 0}, "send": {0, 97, 115, 109, 1, 0, 0, 0, 0, 2, 1, 's'}}
 	// a script must not end where its text says so
 	const loader = `// </script>`
-	receiving := []string{`Receive a file`, `Scan JAB Code`, `class="receive-files">Send a file`, `class="camera-open"`, `class="camera-dialog"`, `getUserMedia`, `data-transport-id="qr"`}
-	sending := []string{
+	choosing := []string{`Scan JAB Code`, `class="receive-files">Send a file`, `data-transport-id="qr"`, `data-scanner-id="qr"`}
+	both := []string{
+		`Receive a file`, `class="camera-open"`, `class="camera-dialog"`, `getUserMedia`, `/jabworker.js`,
 		`id="localFile"`, `class="offline-send" type="button" data-transport-id="jab"`,
 		`id="closeSenderButton"`, `class="qr-stage"`, `id="senderFullscreen"`,
 		`id="developerMode"`, `id="jabOptions" hidden`, `id="optionPicker"`,
@@ -62,13 +63,13 @@ func TestPages(t *testing.T) {
 	}
 	for _, test := range []struct {
 		name           string
-		onlySender     bool
+		onlyJAB        bool
 		modules        []string
 		scripts        int
 		want, unwanted []string
 	}{
-		{"whole", false, []string{"qr", "jab", "send"}, 2, append(receiving, sending...), served},
-		{"sender", true, []string{"send"}, 1, sending, append(receiving, served...)},
+		{"whole", false, []string{"qr", "jab", "send"}, 2, append(choosing, both...), served},
+		{"only JAB Code", true, []string{"jab", "send"}, 1, both, append(choosing, served...)},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			packed := assets{Loader: loader, Modules: map[string]module{}}
@@ -79,7 +80,7 @@ func TestPages(t *testing.T) {
 				}
 				packed.Modules[id] = module{Wasm: wasm, Worker: "// worker"}
 			}
-			raw, err := render(os.DirFS(".."), packed, test.onlySender)
+			raw, err := render(os.DirFS(".."), packed, test.onlyJAB)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -136,7 +137,7 @@ fetch('/file').then(r => r.arrayBuffer()).then(data => {
 	localFile.dispatchEvent(new Event('change'));
 });`
 
-// The page that only sends does so in a real browser: a file that is chosen
+// The page with only JAB Code sends in a real browser: a file that is chosen
 // there comes out of the codes that it draws. As it is with the test of the
 // served page, SERVE_TEST_BROWSER has the command of a Chromium.
 func TestSenderInBrowser(t *testing.T) {
@@ -145,7 +146,7 @@ func TestSenderInBrowser(t *testing.T) {
 		t.Skip(`SERVE_TEST_BROWSER names no browser`)
 	}
 	t.Setenv("WASM_OPT", "none")
-	packed, err := pack(os.DirFS(".."), []string{"send"})
+	packed, err := pack(os.DirFS(".."), []string{"send", "jab"})
 	if err != nil {
 		t.Fatal(err)
 	}

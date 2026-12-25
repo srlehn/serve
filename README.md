@@ -96,22 +96,23 @@ local HTML files. HTTP file browsing, uploads, directory archives and frame
 storage are not part of this offline mode.
 
 An app can carry the page for devices that do not have the app. In a module
-that requires serve, this writes a page that only sends JAB Codes, without QR
-codes and without a scanner:
+that requires serve, this writes a page that sends and receives JAB Codes only:
 
 ```sh
 go run -tags=jabcode_non_iso_encode,jabcode_high_color \
-  github.com/srlehn/serve/standalone -only-jab-sender -o sender.html
+  github.com/srlehn/serve/standalone -only-jab -o jab.html
 ```
 
-Such a page starts to send as soon as a file is chosen. Serve it over HTTPS,
-because a browser keeps the screen on only for a secure page.
+Such a page starts to send as soon as a file is chosen, and goes on without its
+server. Serve it over HTTPS, because a browser grants the camera and keeps the
+screen on only for a secure page.
 
 The Go WASM modules are gzip-compressed and Base64-embedded; the browser
 uses its native `DecompressionStream`. If Binaryen's `wasm-opt` is on PATH,
 the packer first optimizes temporary copies with `-Oz`. No optimizer is
-downloaded automatically. Use `make static-html WASM_OPT=none` to disable it,
-or `WASM_OPT=/path/to/wasm-opt` to select an installed optimizer.
+downloaded automatically. Use `make static-html WASM_OPT=none` to skip it, which
+is faster and makes the page slightly larger, or `WASM_OPT=/path/to/wasm-opt` to
+select an installed optimizer.
 
 ## QR streams
 
