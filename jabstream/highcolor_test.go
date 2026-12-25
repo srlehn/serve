@@ -25,7 +25,7 @@ func TestHighColorStreamDecode(t *testing.T) {
 // Only a fountain stream goes faster than a receiver may read: the
 // others need every frame.
 func TestDefaultFPSByColors(t *testing.T) {
-	want := map[int]float64{4: 15, 8: 15, 16: 15, 32: 15, 64: 10, 128: 10, 256: 10}
+	want := map[int]float64{4: 15, 8: 20, 16: 15, 32: 15, 64: 10, 128: 10, 256: 10}
 	if got := DefaultFPS(); !maps.Equal(got, want) {
 		t.Errorf("DefaultFPS = %v, want %v", got, want)
 	}
@@ -51,7 +51,7 @@ func TestDefaultFPSByColors(t *testing.T) {
 }
 
 func TestDefaultECCByColors(t *testing.T) {
-	want := map[int]int{4: 3, 8: 3, 16: 3, 32: 3, 64: 3, 128: 4, 256: 4}
+	want := map[int]int{4: 3, 8: 1, 16: 1, 32: 3, 64: 3, 128: 4, 256: 4}
 	if got := DefaultECC(); !maps.Equal(got, want) {
 		t.Errorf("DefaultECC = %v, want %v", got, want)
 	}
@@ -81,7 +81,7 @@ func TestHighColorSupported(t *testing.T) {
 	}{
 		// per mode at version 20 and the stream's default ECC, minus 4
 		// envelope bytes
-		{Plan{Colors: 16, Version: 20}, 2511},
+		{Plan{Colors: 16, Version: 20}, 2826},
 		{Plan{Colors: 32, Version: 20}, 3131},
 		{Plan{Colors: 64, Version: 20}, 3733},
 		{Plan{Colors: 128, Version: 20}, 3920},

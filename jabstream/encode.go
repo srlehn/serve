@@ -76,8 +76,14 @@ func DefaultECC() map[int]int {
 	return out
 }
 
+// streamECC is low where phones read almost every symbol whole: there a higher
+// level only takes room from the data, and a symbol that is lost costs little,
+// as the parts of any other replace its own.
 func streamECC(colors int) int {
-	if colors >= 128 {
+	switch {
+	case colors == 8, colors == 16:
+		return 1
+	case colors >= 128:
 		return 4
 	}
 	return 3
@@ -95,19 +101,21 @@ func DefaultFPS() map[int]float64 {
 }
 
 // fountainFPS may be more than a receiver decodes: it skips the frames that
-// come while it is busy, and the parts of any others replace theirs. At 15 a
-// second a camera that takes 30 still sees each frame twice, once of them
-// away from the change to the next. Many colors take longer to decode, so
-// that a faster stream gains less.
+// come while it is busy, and the parts of any others replace theirs. At 20 a
+// second a camera that takes 30 still sees each frame at least once. More
+// colors take longer to decode, so that a faster stream gains less.
 func fountainFPS(colors int) float64 {
-	if colors >= 64 {
+	switch {
+	case colors == 8:
+		return 20
+	case colors >= 64:
 		return 10
 	}
 	return 15
 }
 
 // The zero value selects the measured default: 8 colors at version
-// 20x20 carry 1890 raw bytes per symbol in a 97-module square, which
+// 20x20 carry 2123 raw bytes per symbol in a 97-module square, which
 // still leaves over 10 camera pixels per module on a 1024-pixel
 // scanner frame. 4 colors at the same geometry carry only 1258 bytes
 // with no decode-time advantage on clean frames, so they stay an

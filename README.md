@@ -152,8 +152,9 @@ resizes. Use fullscreen if the code needs more room. For example,
 
 - `colors` module colors, `4` or `8` (default `8`); builds with the tag
   `jabcode_non_iso_encode` add `16` to `256`
-- `ecc` error correction level, `1` to `10` (serve's default is `3`, and `4`
-  from 128 colors on); a higher level repairs more and carries less per symbol
+- `ecc` error correction level, `1` to `10` (serve's default is `1` with 8 and 16
+  colors, `4` from 128, and `3` otherwise); a higher level repairs more and
+  carries less per symbol
 - `version` symbol size, `1` to `32` (default `20`); a lower version has fewer
   modules, which are larger at the same size on screen
 - `area` a width and height in modules, such as `239x135`, for one code that
@@ -166,9 +167,10 @@ resizes. Use fullscreen if the code needs more room. For example,
   require (default `0`)
 - `module` pixels per module on the screen, from `1` to `20` or more where the
   default is larger; the default depends on the colors and the screen
-- `fps` symbols per second, `0.1` to `60` (default `15`, and `10` from 64
-  colors on); symbols are encoded on up to a quarter of the CPU cores, and a rate
-  beyond what those keep up with sends each symbol as soon as it is ready
+- `fps` symbols per second, `0.1` to `60` (default `20` with 8 colors, `10` from
+  64, and `15` otherwise); symbols are encoded on up to a quarter of the CPU
+  cores, and a rate beyond what those keep up with sends each symbol as soon as
+  it is ready
 - `name` `0` sends the file's name and size only with the file itself. By
   default a stream also gives them from the start, in 0.2 % of its data, and a
   receiver shows them while it collects the file (default `1`)

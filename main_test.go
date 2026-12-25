@@ -1694,15 +1694,15 @@ func TestJABSenderSettings(t *testing.T) {
 		size     int // side in modules
 		settings string
 	}{
-		{``, 97, `colors=8 ecc=3 version=20 module=8 fps=15`},
-		{`?ecc=&version=&module=&fps=`, 97, `colors=8 ecc=3 version=20 module=8 fps=15`},
-		{`?ecc=10`, 97, `colors=8 ecc=10 version=20 module=8 fps=15`},
-		{`?version=8`, 49, `colors=8 ecc=3 version=8 module=8 fps=15`},
-		{`?module=3`, 97, `colors=8 ecc=3 version=20 module=3 fps=15`},
-		{`?quiet=1`, 97 + 4, `colors=8 ecc=3 version=20 quiet=1 module=8 fps=15`},
-		{`?quiet=0`, 97, `colors=8 ecc=3 version=20 module=8 fps=15`},
-		{`?name=0`, 97, `colors=8 ecc=3 version=20 name=0 module=8 fps=15`},
-		{`?fps=0.5`, 97, `colors=8 ecc=3 version=20 module=8 fps=0.5`},
+		{``, 97, `colors=8 ecc=1 version=20 module=8 fps=20`},
+		{`?ecc=&version=&module=&fps=`, 97, `colors=8 ecc=1 version=20 module=8 fps=20`},
+		{`?ecc=10`, 97, `colors=8 ecc=10 version=20 module=8 fps=20`},
+		{`?version=8`, 49, `colors=8 ecc=1 version=8 module=8 fps=20`},
+		{`?module=3`, 97, `colors=8 ecc=1 version=20 module=3 fps=20`},
+		{`?quiet=1`, 97 + 4, `colors=8 ecc=1 version=20 quiet=1 module=8 fps=20`},
+		{`?quiet=0`, 97, `colors=8 ecc=1 version=20 module=8 fps=20`},
+		{`?name=0`, 97, `colors=8 ecc=1 version=20 name=0 module=8 fps=20`},
+		{`?fps=0.5`, 97, `colors=8 ecc=1 version=20 module=8 fps=0.5`},
 		{`?colors=4&ecc=6&version=12&module=16&fps=10`, 65, `colors=4 ecc=6 version=12 module=16 fps=10`},
 	} {
 		logged.Reset()
@@ -1753,7 +1753,7 @@ func TestJABSenderFillsAnArea(t *testing.T) {
 		if size != tt.modules {
 			t.Errorf("%s: frame = %v, want %v", tt.query, size, tt.modules)
 		}
-		if want := fmt.Sprintf(` colors=8 ecc=3 %s module=%d fps=15`, tt.settings, tt.module); !strings.Contains(logged.String(), want) {
+		if want := fmt.Sprintf(` colors=8 ecc=1 %s module=%d fps=20`, tt.settings, tt.module); !strings.Contains(logged.String(), want) {
 			t.Errorf("%s: logged %q, want %q", tt.query, logged.String(), want)
 		}
 	}

@@ -20,11 +20,11 @@ func TestCapacity(t *testing.T) {
 		plan Plan
 		want int
 	}{
-		{Plan{Colors: 8, Version: 20}, 1886}, // measured default, minus 4 envelope bytes
+		{Plan{Colors: 8, Version: 20}, 2119}, // measured default, minus 4 envelope bytes
 		{Plan{Colors: 4, Version: 20}, 1254},
-		{Plan{Colors: 8, Version: 8}, 466},
+		{Plan{Colors: 8, Version: 8}, 521},
 		{Plan{Colors: 4, Version: 1}, 39},
-		{Plan{}, 1886},                    // the defaults, as in Encode
+		{Plan{}, 2119},                    // the defaults, as in Encode
 		{Plan{Colors: 3, Version: 20}, 0}, // not a supported color count in any build
 		{Plan{Colors: 5, Version: 20}, 0},
 		{Plan{Colors: 8, Version: 33}, 0},
@@ -309,7 +309,7 @@ func TestOptionsAreResolved(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Options{Plan: Plan{Colors: 8, Version: 20, ECC: 3}, ModulePx: 8, MarginModules: 2, FPS: 5, Redundancy: 2}
+	want := Options{Plan: Plan{Colors: 8, Version: 20, ECC: 1}, ModulePx: 8, MarginModules: 2, FPS: 5, Redundancy: 2}
 	if got := st.Options(); got != want {
 		t.Errorf("default options = %+v, want %+v", got, want)
 	}

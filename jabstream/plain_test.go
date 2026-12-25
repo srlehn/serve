@@ -88,7 +88,7 @@ func TestPlainSymbol(t *testing.T) {
 
 // What cannot go as an ordinary code is refused, not sent in another form.
 func TestPlainRefuses(t *testing.T) {
-	small := Plan{Version: 8}
+	small := Plan{Version: 8, ECC: 3}
 	room := Capacity(small) + 4
 	if _, err := Plain(strings.Repeat(`x`, room), &Options{Plan: small}); err != nil {
 		t.Errorf("a text of the full %d bytes: %v", room, err)
