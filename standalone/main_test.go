@@ -255,6 +255,25 @@ CanvasRenderingContext2D.prototype.putImageData = function(...image) {
 };
 </script>`
 
+// tellReplaced changes the size of a page that shows a code and is replaced by
+// another, and posts what is visible of it then.
+const tellReplaced = `<script>
+addEventListener('DOMContentLoaded', () => {
+	const note = document.getElementById('note'), panel = document.getElementById('panel'), canvas = document.querySelector('canvas');
+	const visible = () => (panel.hidden ? '' : ' text') + (canvas.style.visibility === 'visible' ? ' code' : '');
+	let before = '';
+	const watch = setInterval(() => {
+		if (!note.textContent.startsWith('Another page')) {
+			before = visible();
+			return;
+		}
+		clearInterval(watch);
+		dispatchEvent(new Event('resize'));
+		fetch('/replaced', {method: 'POST', body: 'before:' + before + ', after:' + visible()});
+	}, 20);
+});
+</script>`
+
 // The page of a hands-free run makes the codes of two steps in a real browser,
 // with the sender of the one-file page, and they are of the files that the run's
 // log names.
@@ -284,12 +303,13 @@ func TestRunInBrowser(t *testing.T) {
 	}
 	defer runs.Close()
 	codes := make(chan image.Image, 100)
+	replaced := make(chan string, 1)
 	mux := http.NewServeMux()
 	mux.Handle(`/`, runs)
 	mux.HandleFunc(`/run/{$}`, func(w http.ResponseWriter, req *http.Request) {
 		page := httptest.NewRecorder()
 		runs.ServeHTTP(page, req)
-		w.Write(bytes.Replace(page.Body.Bytes(), []byte(`<body>`), []byte(`<body>`+postDrawn), 1))
+		w.Write(bytes.Replace(page.Body.Bytes(), []byte(`<body>`), []byte(`<body>`+postDrawn+tellReplaced), 1))
 	})
 	mux.HandleFunc(`/code`, func(_ http.ResponseWriter, req *http.Request) {
 		if code, err := png.Decode(req.Body); err != nil {
@@ -297,6 +317,10 @@ func TestRunInBrowser(t *testing.T) {
 		} else {
 			codes <- code
 		}
+	})
+	mux.HandleFunc(`/replaced`, func(_ http.ResponseWriter, req *http.Request) {
+		text, _ := io.ReadAll(req.Body)
+		replaced <- string(text)
 	})
 	ts := httptest.NewServer(mux)
 	defer ts.Close()
@@ -385,6 +409,23 @@ func TestRunInBrowser(t *testing.T) {
 	// the page draws a still code before each step
 	if len(shown) != 4 || begun != 2 || timed < 10 {
 		t.Errorf("codes of the files %v in %d steps, %d with a time", shown, begun, timed)
+	}
+
+	// the code of a run must not come back over the text of a page that another
+	// one replaced
+	if status, answer := post(`/run/join`, `{}`); status != http.StatusOK {
+		t.Fatalf("join: %d %v", status, answer)
+	}
+	<-codes
+	time.Sleep(200 * time.Millisecond)
+	post(`/run/display`, `{"page": "another", "width": 1000, "height": 1000, "fullscreen": true}`)
+	select {
+	case got := <-replaced:
+		if want := `before: code, after: text`; got != want {
+			t.Errorf("visible is %s, want %s", got, want)
+		}
+	case <-time.After(30 * time.Second):
+		t.Error(`the page does not tell that it was replaced`)
 	}
 }
 

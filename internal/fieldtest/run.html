@@ -70,12 +70,25 @@ button { font: inherit; padding: 10px 20px; border: 1px solid #888; border-radiu
     function screenSize() {
         return [Math.floor(innerWidth * devicePixelRatio), Math.floor(innerHeight * devicePixelRatio)];
     }
+    // The code and the text are never visible both. The code can come back when
+    // the size of the page changes, but only as long as it is current: until
+    // serve or the page has something else to say.
+    let current = false;
     function say(text) {
+        current = false;
+        showText(text);
+    }
+    function showText(text) {
         note.textContent = text;
         address.classList.remove('enlarged'); // it would cover the note
         panel.hidden = false;
         canvas.style.visibility = 'hidden';
         document.body.classList.remove('running');
+    }
+    function showCode() {
+        panel.hidden = true;
+        canvas.style.visibility = 'visible';
+        document.body.classList.add('running');
     }
 
     // Serve leaves out the steps whose codes do not fit, so it is told of
@@ -99,7 +112,7 @@ button { font: inherit; padding: 10px 20px; border: 1px solid #888; border-radiu
         reportTimer = setTimeout(reportDisplay, 200);
     }
     function displayChanged() {
-        if (running) fit(); // it would bring back the last code of a run
+        if (current) fit();
         reportSoon();
     }
     addEventListener('resize', displayChanged);
@@ -199,20 +212,20 @@ button { font: inherit; padding: 10px 20px; border: 1px solid #888; border-radiu
     }
 
     // fit draws each module with module pixels of the screen a side, of
-    // which a fraction makes some modules a pixel wider, and reports whether
-    // the code has room.
+    // which a fraction makes some modules a pixel wider, and shows the code if
+    // it has room, which it reports.
     function fit() {
         const [width, height] = screenSize();
         const w = Math.ceil(canvas.width * module), h = Math.ceil(canvas.height * module);
-        if (canvas.width === 1 || w > width || h > height) {
-            canvas.style.visibility = 'hidden';
+        if (w > width || h > height) {
+            showText('The code does not fit.' + (isFullscreen() ? '' : ' Make this page fullscreen.'));
             return false;
         }
         const x = Math.floor((width - w) / 2) / devicePixelRatio, y = Math.floor((height - h) / 2) / devicePixelRatio;
         canvas.style.width = canvas.width + 'px';
         canvas.style.height = canvas.height + 'px';
         canvas.style.transform = 'translate(' + x + 'px,' + y + 'px) scale(' + module / devicePixelRatio + ')';
-        canvas.style.visibility = 'visible';
+        showCode();
         return true;
     }
     // draw draws a code of internal/modulestream.
@@ -229,6 +242,7 @@ button { font: inherit; padding: 10px 20px; border: 1px solid #888; border-radiu
             canvas.height = height;
         }
         context.putImageData(image, 0, 0);
+        current = true;
         return fit();
     }
 
@@ -251,9 +265,7 @@ button { font: inherit; padding: 10px 20px; border: 1px solid #888; border-radiu
         return {
             // ms is the time that the page took to make the code, if it did
             draw(n, at, width, height, code, ms) {
-                if (!draw(width, height, code)) { say('The code does not fit.' + (isFullscreen() ? '' : ' Make this page fullscreen.')); return; }
-                panel.hidden = true;
-                document.body.classList.add('running');
+                if (!draw(width, height, code)) return;
                 codes.push([n, tenth(performance.timeOrigin + at)]);
                 if (ms !== undefined) took.push(tenth(ms));
                 if (n === 0) send();
