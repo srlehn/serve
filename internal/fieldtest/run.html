@@ -18,7 +18,7 @@ canvas { position: absolute; top: 0; left: 0; transform-origin: top left; image-
 @media (max-height: 480px) {
     #panel { grid-template-columns: auto minmax(0, 24em); gap: 8px 20px; font-size: 16px; line-height: 1.35; }
     #panel > * { grid-column: 2; }
-    #panel > #address { grid-area: 1 / 1 / span 4; align-self: center; }
+    #panel > #address { grid-area: 1 / 1 / span 5; align-self: center; }
     #note { font-size: 20px; }
 }
 button { font: inherit; padding: 10px 20px; border: 1px solid #888; border-radius: 4px; background: #2a2a2a; color: #fff; cursor: pointer; }
@@ -31,8 +31,9 @@ button { font: inherit; padding: 10px 20px; border: 1px solid #888; border-radiu
     <p id="note" role="status">Connecting</p>
     <button id="fullscreen" type="button">Fullscreen</button>
     <img id="address" src="/qrurl?path=/" alt="QR code of the address of this serve" title="Tap to enlarge or shrink">
-    <p id="how">Make this page fullscreen, scan this address in the app, then start the run there and point the phone at the screen. Hold it so that the whole code is in the picture, with some room on every side.</p>
+    <p id="how"></p>
     <p id="screen"></p>
+    <p id="awake"></p>
 </div>
 <script>
 (() => {
@@ -44,14 +45,17 @@ button { font: inherit; padding: 10px 20px; border: 1px solid #888; border-radiu
     let replaced = false;
     let module = 1;
     let hz = 0;
-    // In the web view of an app the page has the whole screen, but no
-    // fullscreen mode to ask for.
+    // The web view of an app and the browser of an iPhone have no fullscreen
+    // mode to ask for, so there the page has all the room it can get.
     const embedded = new URLSearchParams(location.search).has('embedded');
-    if (embedded) {
-        document.getElementById('how').textContent = 'Scan this address in the app on another phone, then start the run there and point that phone at this screen. Hold it so that the whole code is in the picture, with some room on every side.';
-    }
+    const canFullscreen = !embedded && !!document.documentElement.requestFullscreen;
     function isFullscreen() {
-        return embedded || !!document.fullscreenElement;
+        return !canFullscreen || !!document.fullscreenElement;
+    }
+    function explain() {
+        const scan = address.hidden ? 'start the run in the app on the other phone' : 'scan this address in the app on the other phone, start the run there';
+        const steps = (canFullscreen ? 'make this page fullscreen, ' : '') + scan + ' and point that phone at this screen.';
+        document.getElementById('how').textContent = steps[0].toUpperCase() + steps.slice(1) + ' Hold it so that the whole code is in the picture, with some room on every side.';
     }
 
     function post(path, body) {
@@ -76,7 +80,7 @@ button { font: inherit; padding: 10px 20px; border: 1px solid #888; border-radiu
         const [width, height] = screenSize();
         const fullscreen = isFullscreen();
         document.getElementById('screen').textContent = width + ' x ' + height + ' pixels' + (hz ? ', ' + hz + ' Hz' : '') + (fullscreen ? '' : ', not fullscreen');
-        document.getElementById('fullscreen').hidden = fullscreen || !document.documentElement.requestFullscreen;
+        document.getElementById('fullscreen').hidden = fullscreen;
         await post('/run/display', {page, width, height, pixel_ratio: devicePixelRatio, hz, fullscreen,
             visible: document.visibilityState === 'visible', user_agent: navigator.userAgent}).catch(() => {});
     }
@@ -90,13 +94,39 @@ button { font: inherit; padding: 10px 20px; border: 1px solid #888; border-radiu
     document.addEventListener('visibilitychange', displayChanged);
     // Serve knows no address to scan without a network.
     const address = document.getElementById('address');
-    address.addEventListener('error', () => { address.hidden = true; });
+    address.addEventListener('error', () => { address.hidden = true; explain(); });
     address.addEventListener('click', () => address.classList.toggle('enlarged'));
     if (address.complete && !address.naturalWidth) address.hidden = true;
+    explain();
     document.getElementById('fullscreen').addEventListener('click', () => {
         document.documentElement.requestFullscreen().catch(() => {});
-        navigator.wakeLock?.request('screen').catch(() => {});
     });
+
+    // A phone would turn its screen off in the middle of a run. Some browsers
+    // allow the lock only after a tap, and all drop it while the page is
+    // hidden. An app keeps the screen of its web view on by itself.
+    let screenLock;
+    function tellAwake() {
+        document.getElementById('awake').textContent = embedded || (screenLock && !screenLock.released) ? ''
+            : navigator.wakeLock ? 'Tap this page once, so that its screen stays on.'
+            : 'This page cannot keep its screen on. Open it over HTTPS, or turn off the automatic lock of this device for the run.';
+    }
+    async function keepScreenOn() {
+        if (navigator.wakeLock && !document.hidden && (!screenLock || screenLock.released)) {
+            try {
+                screenLock = await navigator.wakeLock.request('screen');
+                screenLock.addEventListener('release', tellAwake);
+            } catch {}
+        }
+        tellAwake();
+    }
+    document.addEventListener('visibilitychange', keepScreenOn);
+    // Safari on an iPhone sends no click for a tap beside a button. Both are
+    // taken before the button gets them, whose request uses up the tap.
+    document.addEventListener('touchend', keepScreenOn, true);
+    document.addEventListener('click', keepScreenOn, true);
+    keepScreenOn();
+
     function measureRate() {
         return new Promise(done => {
             const times = [];

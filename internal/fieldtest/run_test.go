@@ -541,3 +541,23 @@ func TestRunPageSaysWhatIsLeft(t *testing.T) {
 		}
 	}
 }
+
+// A browser that has no fullscreen mode counts as fullscreen, so nobody is
+// sent to look for one there.
+func TestCodeWithoutRoom(t *testing.T) {
+	for _, tt := range []struct {
+		width, height int
+		fullscreen    bool
+		want          string
+	}{
+		{1000, 500, true, ``},
+		{900, 400, false, `the code needs 1000x500 pixels and the page has 900x400, as it is not fullscreen`},
+		{900, 400, true, `the code needs 1000x500 pixels and the page has 900x400`},
+		{500, 1000, true, `the code needs 1000x500 pixels and the page has 500x1000, it may fit with the screen turned`},
+	} {
+		c := runCase{Needs: [2]int{1000, 500}}
+		if got := c.missing(runPhone{}, runDisplay{Width: tt.width, Height: tt.height, Fullscreen: tt.fullscreen}, false); got != tt.want {
+			t.Errorf("%dx%d fullscreen=%t: %q, want %q", tt.width, tt.height, tt.fullscreen, got, tt.want)
+		}
+	}
+}

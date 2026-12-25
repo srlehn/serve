@@ -29,7 +29,8 @@ type Options struct {
 
 // Conductor serves the page that shows the codes, at /run/, and takes what
 // the joining phone sends. In an app's web view the page is /run/?embedded,
-// which counts as fullscreen.
+// which counts as fullscreen and leaves it to the app to keep the screen on.
+// A browser on another device opens /run/.
 type Conductor struct {
 	mux  *http.ServeMux
 	runs *fieldtest.Conductor

@@ -362,6 +362,8 @@ func (c *runCase) missing(phone runPhone, display runDisplay, frameStore bool) s
 		reason := fmt.Sprintf(`the code needs %dx%d pixels and the page has %dx%d`, c.Needs[0], c.Needs[1], display.Width, display.Height)
 		if !display.Fullscreen {
 			reason += `, as it is not fullscreen`
+		} else if c.Needs[0] <= display.Height && c.Needs[1] <= display.Width {
+			reason += `, it may fit with the screen turned`
 		}
 		return reason
 	}
@@ -375,9 +377,10 @@ type runDisplay struct {
 	Height     int     `json:"height"`
 	PixelRatio float64 `json:"pixel_ratio"`
 	Hz         float64 `json:"hz"`
-	Fullscreen bool    `json:"fullscreen"`
-	Visible    bool    `json:"visible"`
-	UserAgent  string  `json:"user_agent"`
+	// Fullscreen is also set where the browser has no such mode.
+	Fullscreen bool   `json:"fullscreen"`
+	Visible    bool   `json:"visible"`
+	UserAgent  string `json:"user_agent"`
 }
 
 type runStep struct {
