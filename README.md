@@ -275,6 +275,24 @@ step sends random bytes of its own, so the file ID in a record names the step.
 An app can lead such runs too, with the package `handsfree`: it serves the page
 and takes what the joining phone sends, and it needs no build tag.
 
+### Over a USB cable
+
+An iPhone also reaches serve over its cable while its Personal Hotspot is on.
+Linux prefers a wired network, so the computer would then use the phone's mobile
+data for everything else too. Where NetworkManager runs, this prevents it. Enter
+it once, before turning the hotspot on:
+
+```sh
+nmcli connection add type ethernet con-name phone-usb ifname '*' \
+  match.driver ipheth connection.autoconnect-priority 10 \
+  ipv4.never-default yes ipv4.ignore-auto-dns yes \
+  ipv6.never-default yes ipv6.ignore-auto-dns yes
+```
+
+The profile is for iPhones alone and leaves other networks as they are. With the
+hotspot on, `nmcli device` lists it as `phone-usb`, and `ip route show default`
+must not name the same device. `nmcli connection delete phone-usb` removes it.
+
 ## License
 
 [MIT](LICENSE), Copyright (c) 2022, 2026 Simon Robin Lehn
