@@ -344,7 +344,7 @@ function frameReady() {
 // count and not on the window: a smaller one holds fewer modules, as
 // smaller modules would be harder to read. The defaults are rough and
 // meant to be tuned.
-const defaultModuleSizes = {4: 6, 8: 6, 16: 6, 32: 8, 64: 9, 128: 11, 256: 12};
+const defaultModuleSizes = {4: 6, 8: 6, 16: 7, 32: 8, 64: 9, 128: 11, 256: 12};
 const smallestSymbol = 21;
 // quietZone returns the modules the white margin takes of each side of
 // the stage, half of them at each edge.
