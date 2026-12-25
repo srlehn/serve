@@ -52,7 +52,6 @@ function jabSettings() {
 
 async function startOfflineSender(file, button) {
     stopSending();
-    stopQrPreparing();
     clearCode();
     const generation = sendGeneration;
     const backend = button.dataset.transportId;
@@ -66,12 +65,7 @@ async function startOfflineSender(file, button) {
         qrDialog.showModal();
         keepScreenOn();
     }
-    qrPrepareTimer = setTimeout(() => {
-        if (!qrFrameShown()) {
-            qrStatus.textContent = 'preparing ' + file.name;
-            qrStatus.hidden = false;
-        }
-    }, 150);
+    showPreparing();
 
     function fail(message) {
         if (generation !== sendGeneration) return;

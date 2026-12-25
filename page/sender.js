@@ -411,8 +411,8 @@ function jabGeometry() {
     return senderOptions() && jabLayout.value === 'symbol' ? {area: modules, single: true} : {area: modules};
 }
 // A code is laid out again once the window has kept a new size for a
-// moment. Until the first frame the status line can take some of the
-// stage, which then says nothing about the window.
+// moment. Before the first code it waits for that code, as another start
+// would compress the file all over again.
 let shownGeometry = '', relayoutJAB = () => {}, stageTimer;
 function nameDefaults() {
     if (!jabModule) return;
@@ -439,6 +439,17 @@ function followStage() {
 if (window.ResizeObserver) new ResizeObserver(followStage).observe(senderStage);
 if (window.ResizeObserver) new ResizeObserver(frameReady).observe(senderStage);
 window.addEventListener('resize', frameReady);
+// A folder or a large file is compressed before its first code, and the stage
+// says so. Most files are ready before one could read that, and the text would
+// only flash.
+function showPreparing() {
+    stopQrPreparing();
+    qrPrepareTimer = setTimeout(() => {
+        if (qrFrameShown()) return;
+        qrStatus.textContent = 'Compressing ' + caption.textContent + ' ...';
+        qrStatus.hidden = false;
+    }, 400);
+}
 function stopQrPreparing() {
     clearTimeout(qrPrepareTimer);
     qrStatus.hidden = true;

@@ -24,21 +24,12 @@ function barcodeURL(link) {
     return target.href;
 }
 function openSender(link) {
-    const name = link.dataset.name;
     clearCode();
-    caption.textContent = name;
+    caption.textContent = link.dataset.name;
     activeBarcodeLink = link;
     senderTitle.textContent = link.dataset.transportId === 'jab' ? 'Send JAB Code' : 'Send QR';
     qrOptions.hidden = !senderOptions() || link.dataset.transportId !== 'qr';
     if (jabOptions) jabOptions.hidden = !senderOptions() || link.dataset.transportId !== 'jab';
-    /* Preparation status is separate from the symbol stage. */
-    stopQrPreparing();
-    qrPrepareTimer = setTimeout(() => {
-        if (!qrFrameShown()) {
-            qrStatus.textContent = 'preparing ' + name;
-            qrStatus.hidden = false;
-        }
-    }, 150);
     qrDialog.showModal();
     keepScreenOn();
     startStream(link);
@@ -52,7 +43,6 @@ for (const link of document.querySelectorAll('.barcode-transfer')) {
 }
 function restartStream(backend) {
     if (!activeBarcodeLink || activeBarcodeLink.dataset.transportId !== backend || !qrDialog.open) return;
-    stopQrPreparing();
     clearCode();
     startStream(activeBarcodeLink);
 }
@@ -78,6 +68,7 @@ async function startStream(link) {
     streamRequest?.abort();
     const {signal} = streamRequest = new AbortController();
     watchDefaultRate(link);
+    showPreparing();
     try {
         const response = await fetch(barcodeURL(link), {cache: 'no-store', signal});
         if (!response.ok) throw new Error(response.statusText);

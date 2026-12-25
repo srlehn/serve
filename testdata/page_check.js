@@ -22,6 +22,22 @@
             closeSender();
             check(id + ' sender stops its stream', signal.aborted && !qrDialog.open && !qrFrameShown());
         }
+        const fetchNow = window.fetch;
+        window.fetch = async (...request) => {
+            await new Promise(r => setTimeout(r, 800));
+            return fetchNow(...request);
+        };
+        const said = () => {
+            const text = qrStatus.getBoundingClientRect(), stage = senderStage.getBoundingClientRect();
+            return !qrStatus.hidden && qrStatus.textContent === 'Compressing file.txt ...' && text.width === stage.width && text.height === stage.height;
+        };
+        document.querySelector('.barcode-transfer[data-transport-id="jab"][href*="file.txt"]').click();
+        await until('a slow start says what it waits for', said);
+        await until('its first code takes the place of that', () => qrFrameShown() && qrStatus.hidden);
+        restartJABStream();
+        await until('so does a slow start with other settings', said);
+        window.fetch = fetchNow;
+        closeSender();
         const missing = document.querySelector('.barcode-transfer[href*="file.txt"]').cloneNode();
         missing.href = missing.href.replace('file.txt', 'missing.txt');
         openSender(missing);
