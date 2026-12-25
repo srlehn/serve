@@ -118,6 +118,11 @@ go on. `<prefix><start>-run.jsonl` beside the decoder's records logs the steps
 with all settings, what the phone reports, and when each code was drawn. Each
 step sends random bytes of its own, so the file ID in a record names the step.
 
+The page keeps its screen on for a run and lets it turn off again once all parts
+are done or none has begun for a while. It stores nothing on its device, and the
+log has what the browser tells of that: the size of the screen, its colors, HDR
+and the number of processor cores.
+
 An app can lead such runs too, with the package `handsfree`: it serves the page
 and takes what the joining phone sends, and it needs no build tag.
 

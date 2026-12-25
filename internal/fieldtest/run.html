@@ -82,7 +82,10 @@ button { font: inherit; padding: 10px 20px; border: 1px solid #888; border-radiu
         document.getElementById('screen').textContent = width + ' x ' + height + ' pixels' + (hz ? ', ' + hz + ' Hz' : '') + (fullscreen ? '' : ', not fullscreen');
         document.getElementById('fullscreen').hidden = fullscreen;
         await post('/run/display', {page, width, height, pixel_ratio: devicePixelRatio, hz, fullscreen,
-            visible: document.visibilityState === 'visible', user_agent: navigator.userAgent}).catch(() => {});
+            visible: document.visibilityState === 'visible', user_agent: navigator.userAgent,
+            screen: [Math.round(screen.width), Math.round(screen.height)], cores: navigator.hardwareConcurrency,
+            color_gamut: ['rec2020', 'p3', 'srgb'].find(gamut => matchMedia('(color-gamut: ' + gamut + ')').matches),
+            hdr: matchMedia('(dynamic-range: high)').matches}).catch(() => {});
     }
     function displayChanged() {
         fit();
@@ -102,29 +105,61 @@ button { font: inherit; padding: 10px 20px; border: 1px solid #888; border-radiu
         document.documentElement.requestFullscreen().catch(() => {});
     });
 
-    // A phone would turn its screen off in the middle of a run. Some browsers
-    // allow the lock only after a tap, and all drop it while the page is
-    // hidden. An app keeps the screen of its web view on by itself.
-    let screenLock;
+    // A phone would turn its screen off in the middle of a run, but one that
+    // is left lying must be able to, or its battery drains. So the page holds
+    // the lock for a run and for restAfter around it. Some browsers allow
+    // the lock only after a tap, and all drop it while the page is hidden. An
+    // app keeps the screen of its web view on by itself.
+    const restAfter = 5 * 60 * 1000;
+    const locks = new Set();
+    let resting = ''; // why the page let go of the lock
+    let running = false, ran = false;
+    let restTimer;
     function tellAwake() {
-        document.getElementById('awake').textContent = embedded || (screenLock && !screenLock.released) ? ''
+        document.getElementById('awake').textContent = embedded || replaced || resting === 'lost' ? ''
+            : resting === 'over' ? 'The test is over. You can close this page.'
+            : locks.size ? ''
             : navigator.wakeLock ? 'Tap this page once, so that its screen stays on.'
             : 'This page cannot keep its screen on. Open it over HTTPS, or turn off the automatic lock of this device for the run.';
     }
+    function rest(why) {
+        resting = why;
+        clearTimeout(restTimer);
+        for (const lock of locks) lock.release().catch(() => {});
+        tellAwake();
+    }
+    function restSoon() {
+        clearTimeout(restTimer);
+        if (!running) restTimer = setTimeout(rest, restAfter, 'idle');
+    }
     async function keepScreenOn() {
-        if (navigator.wakeLock && !document.hidden && (!screenLock || screenLock.released)) {
+        if (replaced) return;
+        resting = '';
+        restSoon();
+        if (navigator.wakeLock && !document.hidden && !locks.size) {
             try {
-                screenLock = await navigator.wakeLock.request('screen');
-                screenLock.addEventListener('release', tellAwake);
+                const lock = await navigator.wakeLock.request('screen');
+                locks.add(lock);
+                lock.addEventListener('release', () => { locks.delete(lock); tellAwake(); });
+                if (resting) await lock.release();
             } catch {}
         }
         tellAwake();
     }
-    document.addEventListener('visibilitychange', keepScreenOn);
+    let retry = () => {}; // asks serve again at once after a lost connection
+    function tapped() {
+        retry();
+        keepScreenOn();
+    }
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) return;
+        retry();
+        if (!resting) keepScreenOn();
+    });
     // Safari on an iPhone sends no click for a tap beside a button. Both are
     // taken before the button gets them, whose request uses up the tap.
-    document.addEventListener('touchend', keepScreenOn, true);
-    document.addEventListener('click', keepScreenOn, true);
+    document.addEventListener('touchend', tapped, true);
+    document.addEventListener('click', tapped, true);
     keepScreenOn();
 
     function measureRate() {
@@ -178,6 +213,8 @@ button { font: inherit; padding: 10px 20px; border: 1px solid #888; border-radiu
     // the code is visible one refresh later. A code that the next one
     // overtakes is not drawn and has no time.
     async function show(response, number) {
+        running = ran = true;
+        keepScreenOn();
         const [width, height] = response.headers.get('Code-Size').split('x').map(Number);
         const stream = Number(response.headers.get('Run-Stream'));
         module = Number(response.headers.get('Run-Module'));
@@ -220,28 +257,40 @@ button { font: inherit; padding: 10px 20px; border: 1px solid #888; border-radiu
     }
 
     async function follow() {
-        let after = 0, known = true;
+        let after = 0, known = true, lost = 0;
         while (true) {
             try {
                 const response = await fetch('/run/codes?page=' + page + '&after=' + after, {cache: 'no-store'});
                 if (response.status === 409) {
                     // another page, or a serve started again, which knows none
-                    if (known) { replaced = true; say('Another page shows the runs now. Reload this one to use it.'); return; }
+                    if (known) { replaced = true; rest('idle'); say('Another page shows the runs now. Reload this one to use it.'); return; }
                     known = true;
                     after = 0;
                     await reportDisplay();
                     continue;
                 }
                 if (!response.ok) throw new Error(response.statusText);
+                lost = 0;
+                if (resting === 'lost') keepScreenOn();
                 const number = Number(response.headers.get('Run-Show'));
                 if (!number) continue;
                 after = number;
-                if (response.status === 204) say(decodeURIComponent(response.headers.get('Run-Note')));
-                else await show(response, number);
+                if (response.status !== 204) {
+                    await show(response, number);
+                    continue;
+                }
+                running = false;
+                if (ran && response.headers.has('Run-Finished')) rest('over');
+                else restSoon();
+                say(decodeURIComponent(response.headers.get('Run-Note')));
             } catch {
-                known = false;
-                say('No connection to serve');
-                await new Promise(done => setTimeout(done, 1000));
+                // Serve may be back in a moment, or its app closed for good.
+                known = running = false;
+                const rarely = ++lost > 60;
+                if (lost === 1) restSoon();
+                if (lost === 61) rest('lost');
+                say('No connection to serve' + (rarely ? '. If the test is over, you can close this page.' : ''));
+                await new Promise(done => { retry = done; setTimeout(done, rarely ? 30000 : 1000); });
             }
         }
     }

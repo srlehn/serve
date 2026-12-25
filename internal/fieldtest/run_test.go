@@ -513,6 +513,10 @@ func TestRunPageSaysWhatIsLeft(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// only then does the page let the screen of its device turn off
+		if finished, want := resp.Header.Get(`Run-Finished`) != ``, strings.Contains(note, `All parts are done`); finished != want {
+			t.Errorf("finished %t with the note %q", finished, note)
+		}
 		return end, note
 	}
 	for _, tt := range []struct {

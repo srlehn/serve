@@ -381,6 +381,11 @@ type runDisplay struct {
 	Fullscreen bool   `json:"fullscreen"`
 	Visible    bool   `json:"visible"`
 	UserAgent  string `json:"user_agent"`
+	// These narrow down the model of the device, which few browsers name.
+	Screen     [2]int `json:"screen"` // all of it, in CSS pixels
+	Cores      int    `json:"cores"`
+	ColorGamut string `json:"color_gamut"`
+	HDR        bool   `json:"hdr"`
 }
 
 type runStep struct {
@@ -429,6 +434,9 @@ type runShow struct {
 	still  bool
 	path   string
 	note   string
+	// finished tells the page that nothing follows, so that it lets the
+	// screen of its device turn off.
+	finished bool
 
 	over     context.Context
 	end      context.CancelFunc
@@ -562,11 +570,15 @@ func (c *Conductor) note(event string, fields map[string]any) {
 // not yet shared.
 func (c *Conductor) invitation() string {
 	next := c.nextPlan()
-	if next == 0 && c.finished == c.plans[len(c.plans)-1].name {
+	if c.allDone() {
 		return fmt.Sprintf(`All parts are done, %d of %d. Another start repeats them from %s.`, len(c.plans), len(c.plans), c.plans[0].name)
 	}
 	return fmt.Sprintf(`Next part, %d of %d: %s`, next+1, len(c.plans), c.plans[next].name)
 }
+
+// allDone reports whether the last run of the script reached its end. c.mu is
+// held, or c not yet shared.
+func (c *Conductor) allDone() bool { return c.finished == c.plans[len(c.plans)-1].name }
 
 // setShow changes what the page shows. c.mu is held, or c not yet shared.
 func (c *Conductor) setShow(show *runShow) {
@@ -620,7 +632,7 @@ func (c *Conductor) endRun(how string) {
 	if c.run.hot {
 		note += `The phone is hot: let it cool down before the next part. `
 	}
-	c.setShow(&runShow{note: note + c.invitation()})
+	c.setShow(&runShow{note: note + c.invitation(), finished: how == runDone && c.allDone()})
 	c.run = nil
 }
 
@@ -949,6 +961,9 @@ func (c *Conductor) codes(w http.ResponseWriter, req *http.Request) {
 	header.Set(`Cache-Control`, `no-store`)
 	header.Set(`Run-Show`, strconv.Itoa(show.number))
 	header.Set(`Run-Note`, url.PathEscape(show.note))
+	if show.finished {
+		header.Set(`Run-Finished`, `1`)
+	}
 	if show.stream == nil {
 		w.WriteHeader(http.StatusNoContent)
 		return
