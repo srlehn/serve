@@ -18,11 +18,10 @@
 // A code of docked symbols carries a frame in every symbol, in docking
 // order, with zero bytes between a frame and the next symbol. Only the
 // first names the stream; the docked ones leave out what follows from
-// it. No docked symbol reads without the first, whose content describes
-// where they are, so every code still stands alone. A caller passes the
-// content of a code it read whole like that of a single symbol, and of
-// a code it read in part the content of the symbols it has, joined in
-// docking order.
+// it. A caller passes the content of a code it read whole like that of a
+// single symbol, and of a code it read in part the content of the symbols
+// it has, joined in docking order. Those of a code whose first symbol did
+// not read count for a Receiver, or once a Sequence completed them.
 package receive
 
 import (
@@ -108,25 +107,32 @@ func OpenFrame(sealed []byte) ([]byte, error) {
 	if len(sealed) < minSealedLen {
 		return nil, ErrFrameTooShort
 	}
-	for frame := range frames(sealed) {
-		return frame, nil
+	for f := range walk(sealed, nil) {
+		return f.raw, nil
 	}
 	return nil, ErrFrameChecksum
 }
 
-// frames yields the raw frames that verify in the content of a code,
-// those of docked symbols with the header they leave out.
-func frames(content []byte) iter.Seq[[]byte] {
-	return func(yield func([]byte) bool) {
+// frame is one that verified in the content of a code.
+type frame struct {
+	raw       []byte // with the header, which a docked one leaves out
+	offset    int    // of its first part from that of its code
+	completed bool   // with a header that is not from this content
+}
+
+// walk yields the frames that verify in the content of a code. With a sequence
+// they include docked ones of the codes near the last one it knows.
+func walk(content []byte, sequence *Sequence) iter.Seq[frame] {
+	return func(yield func(frame) bool) {
 		if n := len(content) - SealLen; n > 0 && sealedBy(content[:n], content[n:]) {
-			yield(content[:n])
+			yield(frame{raw: content[:n]})
 			return
 		}
 		var first []byte // the last frame with a header of its own
 		next := 0        // where its code goes on, in parts from first's
 		lost := 0        // bytes passed over since a frame verified
 		for starts := 0; starts < maxStarts && len(content) >= minDockedLen; {
-			var frame []byte
+			var f frame
 			size := 0
 			offset := int(binary.BigEndian.Uint16(content))
 			switch {
@@ -134,24 +140,39 @@ func frames(content []byte) iter.Seq[[]byte] {
 				starts++
 				offset = 0
 				if n := partsLen(content[headerLen:], content[:headerLen], lost > 0); n > 0 {
-					frame, size = content[:headerLen+n], headerLen+n+SealLen
-					first = frame
+					f.raw, size = content[:headerLen+n], headerLen+n+SealLen
+					first = f.raw
 				}
-			case first != nil && offset&docked != 0:
+			case offset&docked != 0:
 				offset &^= docked
+				if offset < next {
+					break
+				}
 				// Between two frames that verify, symbols may be missing.
 				// After a damaged one, the parts it held must explain the
-				// offset, or most of its bytes would pass for a start.
-				if offset < next || lost > 0 && offset > next+lost/barcodestream.PartLen {
+				// offset, or most of its bytes would pass for a start. A
+				// sequence knows the offsets that there are.
+				near := first != nil && (lost == 0 || offset <= next+lost/barcodestream.PartLen)
+				known := sequence != nil && sequence.parts[offset] > 0
+				if !near && !known {
 					break
 				}
 				starts++
-				header := barcodestream.HeaderAfter(first, offset)
-				if n := partsLen(content[dockedHeaderLen:], header, lost > 0); n > 0 {
-					frame, size = append(header, content[dockedHeaderLen:dockedHeaderLen+n]...), dockedHeaderLen+n+SealLen
+				var header []byte
+				n := 0
+				if near {
+					header = barcodestream.HeaderAfter(first, offset)
+					n = partsLen(content[dockedHeaderLen:], header, lost > 0)
+				}
+				if n == 0 && known {
+					header, n = sequence.header(offset, content[dockedHeaderLen:])
+					f.completed = true
+				}
+				if n > 0 {
+					f.raw, size = append(header, content[dockedHeaderLen:dockedHeaderLen+n]...), dockedHeaderLen+n+SealLen
 				}
 			}
-			if frame == nil {
+			if f.raw == nil {
 				// a damaged frame, or zero bytes before the next symbol
 				if lost > 0 || content[0] != 0 {
 					lost++
@@ -159,10 +180,11 @@ func frames(content []byte) iter.Seq[[]byte] {
 				content = content[1:]
 				continue
 			}
-			if !yield(frame) {
+			f.offset = offset
+			if !yield(f) {
 				return
 			}
-			next, lost = offset+barcodestream.FrameParts(frame), 0
+			next, lost = offset+barcodestream.FrameParts(f.raw), 0
 			content = content[size:]
 		}
 	}
@@ -223,9 +245,9 @@ type Parts struct {
 // symbols it has, and tell how much of what it read is new.
 func FrameParts(content []byte) []Parts {
 	var parts []Parts
-	for frame := range frames(content) {
-		if first, ok := barcodestream.FrameSeq(frame); ok {
-			parts = append(parts, Parts{First: first, Count: barcodestream.FrameParts(frame)})
+	for f := range walk(content, nil) {
+		if first, ok := barcodestream.FrameSeq(f.raw); ok {
+			parts = append(parts, Parts{First: first, Count: barcodestream.FrameParts(f.raw)})
 		}
 	}
 	return parts

@@ -53,7 +53,8 @@ type ReceiverOptions struct {
 // codes repeat, and transfers can outlast the app. It is safe for concurrent
 // use.
 type Receiver struct {
-	files sync.Mutex // held while Save runs, and taken before mu
+	files    sync.Mutex // held while Save runs, and taken before mu
+	sequence Sequence
 
 	mu        sync.Mutex
 	collector *Collector
@@ -127,12 +128,15 @@ func NewReceiver(options ReceiverOptions) (*Receiver, error) {
 }
 
 // Add takes the content of a code, or of the symbols read of it, joined in
-// docking order, and when the camera took it. An error is ErrForeign, one of
-// OpenFrame for a misread code, ErrTest, or ErrRefused. With ErrRefused the
-// update tells the transfer.
+// docking order, and when the camera took it. Docked symbols count without the
+// first one of their code, once a code of the same sender was read shortly
+// before. An error is ErrForeign, one of OpenFrame for a misread code, ErrTest,
+// or ErrRefused. With ErrRefused the update tells the transfer.
 func (r *Receiver) Add(content []byte, captured time.Time) (Update, error) {
+	content = r.sequence.Complete(content)
 	if _, err := OpenFrame(content); err != nil {
-		if !Framed(content) {
+		// a docked symbol without its first one starts like no text in UTF-8
+		if !Framed(content) && (len(content) == 0 || content[0]>>6 != docked>>14) {
 			err = ErrForeign
 		}
 		return Update{}, err

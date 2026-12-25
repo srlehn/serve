@@ -44,8 +44,8 @@ func (c *Collector) AddBytes(sealed []byte) (Progress, error) {
 		return Progress{}, err
 	}
 	var progress Progress
-	for frame := range frames(sealed) {
-		p, err := c.core.AddBytes(frame)
+	for f := range walk(sealed, nil) {
+		p, err := c.core.AddBytes(f.raw)
 		p.New += progress.New
 		progress = p
 		if err != nil {

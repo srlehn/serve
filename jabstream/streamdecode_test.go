@@ -59,7 +59,8 @@ func decodeLoop(t *testing.T, options Options) {
 }
 
 // A receiver that never sees one corner of a docked code finishes the
-// file from the other symbols.
+// file from the other symbols, also if it has no primary but those of
+// the first codes.
 func TestCoveredSymbolCostsOnlyItsParts(t *testing.T) {
 	data := make([]byte, 4000)
 	rand.NewChaCha8([32]byte{2}).Read(data)
@@ -69,6 +70,7 @@ func TestCoveredSymbolCostsOnlyItsParts(t *testing.T) {
 	}
 	decoder := jabcode.NewStream()
 	c := receive.NewCollector(receive.Limits{})
+	var sequence receive.Sequence
 	frames := 0
 	for img, err := range st.Frames() {
 		if err != nil {
@@ -93,9 +95,11 @@ func TestCoveredSymbolCostsOnlyItsParts(t *testing.T) {
 			if !ok {
 				t.Errorf("frame %d, position %d: no whole bytes", frames, part.Position)
 			}
-			content = append(content, data...)
+			if part.Position > 0 || frames <= 2 {
+				content = append(content, data...)
+			}
 		}
-		if _, err := c.AddBytes(content); err != nil {
+		if _, err := c.AddBytes(sequence.Complete(content)); err != nil {
 			t.Errorf("frame %d: %v", frames, err)
 		}
 		if c.Done() {

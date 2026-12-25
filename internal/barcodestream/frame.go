@@ -73,6 +73,12 @@ func HeaderAfter(frame []byte, parts int) []byte {
 	return raw
 }
 
+// SameStream tells whether the headers of two frames differ in nothing but the
+// first part.
+func SameStream(a, b []byte) bool {
+	return bytes.Equal(a[:7], b[:7]) && bytes.Equal(a[11:headerLen], b[11:headerLen])
+}
+
 // FrameID returns the stream fileID in a raw frame's header without
 // collecting it, so a receiver can skip a frame whose stream it has
 // already finished. ok is false if raw is not a qrstream frame.

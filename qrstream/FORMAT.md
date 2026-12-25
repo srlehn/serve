@@ -28,11 +28,16 @@ offset length field
               primary's header with that part index, then the parts
 ```
 
-A docked symbol does not read without the primary, whose content
-describes where it is, so the stream needs naming only once and every
-code still stands alone. The parts of a code follow one another from
-symbol to symbol in docking order, and none is on the far side of a
-loop's end.
+The primary names the stream for the whole code, so every code still
+stands alone. The parts of a code follow one another from symbol to
+symbol in docking order, and none is on the far side of a loop's end.
+
+A picture of a changing display can hold docked symbols of two codes
+that follow one another, or lack the primary. A receiver that has read
+a code of the stream may then try the primary's headers of the codes
+near it: the codes of a loop have the same number of parts, up to the
+loop's end, and each goes on where the one before it ends. The checksum
+tells which header is the right one.
 
 The content of a code is that of its symbols in docking order, with
 zero bytes from the end of each frame to the start of the next symbol.

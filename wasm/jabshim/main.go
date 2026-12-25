@@ -52,6 +52,7 @@ const maxFramePixels = 4096 * 4096
 func main() {
 	decoder := jabcode.NewStream()
 	c := receive.NewCollector(receive.Limits{})
+	var sequence receive.Sequence
 	var curID uint32 // stream currently being assembled
 	var collecting bool
 	var lastID uint32 // most recently completed stream
@@ -103,7 +104,8 @@ func main() {
 			content = nil
 			if errors.As(err, &partial) {
 				// each docked symbol carries a frame of its own, so
-				// those that read count without the others
+				// those that read count without the others, and the
+				// sequence knows the header if the primary is missing
 				for _, part := range partial.Parts {
 					if data, ok := part.Bytes(); ok {
 						content = append(content, data...)
@@ -111,6 +113,7 @@ func main() {
 				}
 			}
 		}
+		content = sequence.Complete(content)
 		if imageData.Get(`record`).Truthy() {
 			return record(content, partial != nil, err)
 		}
