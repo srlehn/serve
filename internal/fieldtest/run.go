@@ -502,9 +502,6 @@ type Conductor struct {
 	// Scanner, if set before Register, lets a phone without the app read a run
 	// with the page at /run/scan.
 	Scanner *Program
-	// Ended, if set before Register, is called after each run with its name in
-	// the log and how it ended, which is "done" for one that reached its end.
-	Ended func(run, how string)
 
 	script   func() ([]byte, error)
 	diag     *Diag
@@ -704,9 +701,6 @@ func (c *Conductor) endRun(how string) {
 		c.finished = c.run.name
 	}
 	c.note(`end`, map[string]any{`run`: c.run.id, `end`: how})
-	if c.Ended != nil {
-		go c.Ended(c.run.id, how)
-	}
 	c.diag.logger.Printf(`run %s end: %s`, c.run.id, how)
 	note := fmt.Sprintf(`%s: %s. %s`, c.run.id, how, c.run.leftOut)
 	if how == runDone && c.run.refused > 0 {

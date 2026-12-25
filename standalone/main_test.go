@@ -449,14 +449,13 @@ func TestScanInBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	ended := make(chan string, 10)
 	runs, err := handsfree.New(handsfree.Options{
 		Script: func() ([]byte, error) {
 			return []byte(`{"seconds": 2, "sender": {"module": 2, "area": "61x45", "fps": 5}, "runs": [
 				{"name": "workers", "vary": {"phone.in_flight": [1, 2]}},
 				{"name": "sizes", "sets": [{"phone.decode_side": 800}, {"phone.focus": "held"}]}]}`), nil
 		},
-		Dir: dir, Address: func() string { return `` }, Page: page, Ended: func(_, how string) { ended <- how },
+		Dir: dir, Address: func() string { return `` }, Page: page,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -510,10 +509,7 @@ func TestScanInBrowser(t *testing.T) {
 			read[key{record.FileID, record.Step}]++
 		}
 	}
-	var ends, wasTold []string
-	for range 3 {
-		wasTold = append(wasTold, <-ended)
-	}
+	var ends []string
 	begun, results := 0, 0
 	for line := range bytes.Lines(readLog(t, dir, `run`)) {
 		var event struct {
@@ -548,8 +544,8 @@ func TestScanInBrowser(t *testing.T) {
 			ends = append(ends, event.End)
 		}
 	}
-	if want := []string{`a phone joined anew`, `done`, `done`}; !slices.Equal(ends, want) || !slices.Equal(wasTold, want) || begun != 3 || results != 3 {
-		t.Errorf("%d steps, %d results and the ends %q, told as %q, want 3, 3 and %q", begun, results, ends, wasTold, want)
+	if want := []string{`a phone joined anew`, `done`, `done`}; !slices.Equal(ends, want) || begun != 3 || results != 3 {
+		t.Errorf("%d steps, %d results and the ends %q, want 3, 3 and %q", begun, results, ends, want)
 	}
 }
 

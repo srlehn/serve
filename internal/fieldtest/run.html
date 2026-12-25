@@ -50,12 +50,16 @@ button { font: inherit; padding: 10px 20px; border: 1px solid #888; border-radiu
     // The web view of an app and the browser of an iPhone have no fullscreen
     // mode to ask for, so there the page has all the room it can get.
     const embedded = new URLSearchParams(location.search).has('embedded');
+    // The phone that reads has no app and opens /run/scan.
+    const browser = new URLSearchParams(location.search).has('browser');
     const canFullscreen = !embedded && !!document.documentElement.requestFullscreen;
     function isFullscreen() {
         return !canFullscreen || !!document.fullscreenElement;
     }
     function explain() {
-        const scan = address.hidden ? 'start the run in the app on the other phone' : 'scan this address in the app on the other phone, start the run there';
+        const scan = address.hidden ? 'start the run ' + (browser ? 'in the browser of' : 'in the app on') + ' the other phone'
+            : browser ? 'scan this address with the camera of the other phone, start the test there'
+            : 'scan this address in the app on the other phone, start the run there';
         const steps = (canFullscreen ? 'make this page fullscreen, ' : '') + scan + ' and point that phone at this screen.';
         document.getElementById('how').textContent = steps[0].toUpperCase() + steps.slice(1) + ' Hold it so that the whole code is in the picture, with some room on every side.';
     }
@@ -105,7 +109,8 @@ button { font: inherit; padding: 10px 20px; border: 1px solid #888; border-radiu
     const address = document.getElementById('address');
     address.addEventListener('error', () => { address.hidden = true; explain(); });
     address.addEventListener('click', () => address.classList.toggle('enlarged'));
-    if (address.complete && !address.naturalWidth) address.hidden = true;
+    if (browser) address.src = '/qrurl?path=/run/scan';
+    else if (address.complete && !address.naturalWidth) address.hidden = true;
     explain();
     document.getElementById('fullscreen').addEventListener('click', () => {
         document.documentElement.requestFullscreen().catch(() => {});

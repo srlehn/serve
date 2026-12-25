@@ -140,13 +140,15 @@ that each code took to make, but the display log has only the start and the end
 of such a stream: the code at place `n` begins with part `n` times `parts`. serve
 itself has no such page and leaves these steps out.
 
-A phone without the app can be the one that reads: its browser opens `/run/scan`,
-over HTTPS as it needs the camera, and joins the run by itself. It reads with the
-WebAssembly scanner of the normal page, here with that of the one-file page if an
-app leads the run, and sends the decoder's records like an app. It is meant for
-anyone's phone: it says first what it does, sends no picture and stores nothing,
-and turns the camera off when the run is over, when the page is left, and after
-ten minutes in any case. A script can set for it, under `phone`:
+A phone without the app can be the one that reads: its browser opens
+`/run/scan`, over HTTPS as it needs the camera, and joins the run by itself. The
+page that shows the codes has the QR code of that address if it is opened as
+`/run/?browser`, also over HTTPS. The phone reads with the WebAssembly scanner
+of the normal page, here with that of the one-file page if an app leads the run,
+and sends the decoder's records like an app. It is meant for anyone's phone: it
+says first what it does, sends no picture and stores nothing, and turns the
+camera off when the run is over, when the page is left, and after ten minutes in
+any case. A script can set for it, under `phone`:
 
 - `in_flight`: how many pictures are decoded at once, 1 or 2. Without it 1, as in
   the normal page.
