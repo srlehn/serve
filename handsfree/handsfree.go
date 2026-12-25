@@ -15,8 +15,8 @@ import (
 )
 
 type Options struct {
-	// Script returns the script of the runs, as the README of serve describes
-	// it. It is asked for again before each run.
+	// Script returns the script of the runs, which DEVELOPMENT.md of serve
+	// describes. It is asked for again before each run.
 	Script func() ([]byte, error)
 	// Dir takes all files of the session, in the layout of a run of
 	// "make serve". Each session needs a directory of its own.

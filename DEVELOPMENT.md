@@ -1,0 +1,168 @@
+# Developing serve
+
+The [README](README.md) describes how to use serve.
+
+## Build and test
+
+`make test` runs the tests. They also try the page in a real browser if
+`SERVE_TEST_BROWSER` has the command of a Chromium, such as `chromium`.
+
+`make serve` builds and runs serve with all its [debug
+features](#debug-features) on. Set `SERVE_RUN_DIR` to the directory that takes
+the runs, in the environment or in a `.env` file in the checkout, which git
+ignores. A relative path counts from the checkout. Each run gets a new directory
+there, named by its start time, with the session log in `log/`. `diag/` and
+`frames/` appear with the first record or frame. `SERVE_RUN_SCRIPT`, set in the
+same places, is the script for `--run-script`. The target expects a TLS key and
+certificate at `~/.config/serve/tls/key.pem` and `~/.config/serve/tls/cert.pem`.
+
+## Debug features
+
+Only a build with the `serve_debug` tag has these flags, and their addresses and
+parts of the page. Each stores or shows what a transfer does, and is off until
+its flag is set. `make serve` builds such a binary, `serve-debug`; elsewhere add
+`serve_debug` to the tags of the build.
+
+- `--browser-log` log browser scanner diagnostics
+- `--store-frames` store scanned camera frames as lossless PNGs plus a
+  `frames.jsonl` metadata log; the value is a filename prefix (trailing `/` for
+  a directory)
+- `--decoder-diag` take a receiving decoder's records and steer JAB streams,
+  see [Decoder diagnostics](#decoder-diagnostics); the value is a filename
+  prefix as for `--store-frames`
+- `--run-script` lead hands-free test runs of a receiving app by a script, see
+  [Hands-free runs](#hands-free-runs); needs `--decoder-diag`
+
+Browser diagnostics and frame storage require enabling Developer mode in the
+page settings as well as the corresponding server flag. The setting is stored
+per browser origin.
+
+## Decoder diagnostics
+
+With `--decoder-diag`, a receiver posts its decoder's records to `/diag` in a
+debug session: JSON lines, one object per camera frame tried, gzip-compressed
+with `Content-Encoding: gzip` if it likes. A batch with a malformed record is
+refused whole. Serve stores the records as sent in `<prefix><start>-decoder.jsonl`
+and reads these keys:
+
+- `file_id` and `seq`, the stream's file ID as 8 lowercase hex digits and the
+  index of the code's first part, on a read code
+- `seqs`, on a code of docked symbols that read only in part, the index of the
+  first part of each symbol that did, so that only their parts are counted
+- `capture_ms`, the camera frame's time in Unix milliseconds
+- `outcome`, on a frame that was not read, where its decode stopped
+
+Beside them, `<prefix><start>-display.jsonl` logs every JAB stream's `start`
+with its settings, each `symbol` with the index of its first part as it goes
+out, each `rate` change and the `end`, all with the time `t` in Unix
+milliseconds.
+
+Serve matches the reads to the symbols it sent and logs for each stream, per
+measured window, the symbols shown, the reads, the new parts read a second and
+in KiB/s, where unread frames stopped, and `offset_ms`, the least capture time
+minus send time: the receiver's clock against serve's, plus the delay to the
+screen.
+
+A JAB stream whose request sets no `fps` is steered: it starts at the default
+rate and rises while the new parts read a second rise, or falls if already the
+first rise brings fewer, then settles on the best rate and logs it as its limit.
+A window in which the receiver stopped capturing for a while does not set the
+limit. In the page's developer settings an empty Symbols/s field leaves the rate
+to serve and shows the rate on screen beside `default`. The page reads it once a
+second from `/diag/rate?path=<path>`, with the stream's escaped path, as
+`{"fps":6.25}`.
+
+## Hands-free runs
+
+With `--run-script FILE` serve leads a phone through test runs, to find the
+settings that read best. Open `/run/` on the display, make it fullscreen and
+start the run in the app. The phone is then only held at the screen: serve tells
+it the settings of each step, waits until it has them, and shows the step's
+codes. Between the steps one still code of the next step's kind lets the camera
+settle.
+
+```json
+{
+  "seconds": 6, "repeat": 2, "order": "mirror",
+  "sender": {"colors": 32, "module": 8, "area": "236x131", "fps": 10},
+  "phone": {"focus": "held"},
+  "runs": [
+    {"name": "rate", "vary": {"sender.fps": [8, 10, 12]}},
+    {"name": "colors", "sets": [
+      {"sender.colors": 16, "sender.module": 9, "sender.area": "209x115"},
+      {"sender.colors": 32}
+    ]}
+  ]
+}
+```
+
+- `sender` takes the settings of a `/jab/` request. `module`, `fps` and either
+  `area` or `version` are required, as nothing may depend on the window. Unlike
+  there, `module` may have a fraction, such as 5.5.
+- `phone` takes whatever settings the app offers. A step that the phone or the
+  screen cannot do is left out, and the run's log says why.
+- `optional` lists settings of the phone, such as `["white_balance"]`, that a
+  step goes on without if the phone does not offer or refuses them.
+- `vary` shows every combination of its values, `sets` lists the combinations. A
+  run may replace every value that the script sets for all.
+- Each step is shown `repeat` times, in shuffled order. With `"order": "mirror"`
+  every second pass goes the other way.
+- `"capture": {"frames": 20}` asks the phone for pictures; needs
+  `--store-frames`.
+
+The script is read again before each run. Every join offers the next run, and
+one that did not reach its end, or whose every step the phone refused, is
+offered again. Between them the page, which calls them parts, says which one is
+next and when all are done, what the phone refused, and whether it is too hot to
+go on. `<prefix><start>-run.jsonl` beside the decoder's records logs the steps
+with all settings, what the phone reports, and when each code was drawn. Each
+step sends random bytes of its own, so the file ID in a record names the step.
+
+An app can lead such runs too, with the package `handsfree`: it serves the page
+and takes what the joining phone sends, and it needs no build tag.
+
+### Over a USB cable
+
+An iPhone also reaches serve over its cable while its Personal Hotspot is on.
+Linux prefers a wired network, so the computer would then use the phone's mobile
+data for everything else too. Where NetworkManager runs, this prevents it. Enter
+it once, before turning the hotspot on:
+
+```sh
+nmcli connection add type ethernet con-name phone-usb ifname '*' \
+  match.driver ipheth connection.autoconnect-priority 10 \
+  ipv4.never-default yes ipv4.ignore-auto-dns yes \
+  ipv6.never-default yes ipv6.ignore-auto-dns yes
+```
+
+The profile is for iPhones alone and leaves other networks as they are. With the
+hotspot on, `nmcli device` lists it as `phone-usb`, and `ip route show default`
+must not name the same device. `nmcli connection delete phone-usb` removes it.
+
+An Android phone with USB debugging needs no hotspot. After
+`adb reverse tcp:8000 tcp:8000` it reaches serve at `http://127.0.0.1:8000/`
+until it is unplugged.
+
+## The page in an app
+
+An app can carry the page for devices that do not have the app. In a module
+that requires serve, this writes a page that sends and receives JAB Codes only:
+
+```sh
+go run -tags=jabcode_non_iso_encode,jabcode_high_color \
+  github.com/srlehn/serve/standalone -only-jab -o jab.html
+```
+
+Such a page starts to send as soon as a file is chosen, and goes on without its
+server. Serve it over HTTPS, because a browser grants the camera and keeps the
+screen on only for a secure page.
+
+The app can also tell the page how well it reads the codes on the screen. The
+page then asks for `/reading?file_id=99f204ba` while it sends JAB Codes, tries
+other settings, and stays with the best. Settings that the user has chosen stay
+as they are. The answer is about the last two seconds: how many codes of this
+file the app has read `whole`, how many in part, and what they held:
+
+```json
+{"whole": 35, "partial": 2, "kib_per_s": 146.2}
+```
