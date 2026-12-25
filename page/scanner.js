@@ -57,6 +57,8 @@ function applyZoom() {
 camDialog.querySelector('#zoomOut').addEventListener('click', () => { camZoom /= 1.25; applyZoom(); });
 camDialog.querySelector('#zoomIn').addEventListener('click', () => { camZoom *= 1.25; applyZoom(); });
 const stage = camDialog.querySelector('.camera-stage');
+video.addEventListener('playing', () => stage.classList.add('live'));
+video.addEventListener('emptied', () => stage.classList.remove('live'));
 // The preview uses object-fit: contain. Keep the square guide inside
 // the actual video, including when a phone rotates.
 function fitGuide() {

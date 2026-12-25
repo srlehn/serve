@@ -96,7 +96,7 @@ button:not(:disabled):hover { background: var(--hover); }
 .row-actions a:hover, .row-actions a:focus-visible { background: var(--page-bg); box-shadow: inset 0 0 0 1px var(--border); }
 .row-actions svg { width: 20px; height: 20px; }
 .file-entry[data-directory="0"] .jab-transfer svg { background: #fff; }
-.empty { margin: 0; padding: 8px 12px; color: var(--muted); overflow-wrap: anywhere; }
+.empty { margin: 0; padding: 30vh 12px; text-align: center; color: var(--muted); overflow-wrap: anywhere; }
 .archive-notices {
     position: fixed;
     right: max(8px, env(safe-area-inset-right, 0px));
@@ -312,6 +312,8 @@ html:not(.receive-start) .camera-dialog:has(.scanner-choice:not([hidden])) .came
 .camera-status { position: absolute; right: 8px; bottom: 8px; left: 8px; color: #fff; pointer-events: none; text-align: center; }
 .camera-status p { display: inline-block; margin: 0; padding: 4px 8px; background: #000b; overflow-wrap: anywhere; }
 .camera-status p:empty { display: none; }
+/* Without a picture there is nothing that the text could cover. */
+.camera-stage:not(.live) .camera-status { inset: 8px; display: grid; place-content: center; }
 .frame-progress { display: block; width: 100%; height: 6px; margin-top: 4px; accent-color: #5cb8ff; }
 .camera-actions { grid-row: 3; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; padding: 8px; }
 .camera-actions .save { font-weight: 600; }
