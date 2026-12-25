@@ -31,7 +31,7 @@ button { font: inherit; padding: 10px 20px; border: 1px solid #888; border-radiu
     <p id="note" role="status">Connecting</p>
     <button id="fullscreen" type="button">Fullscreen</button>
     <img id="address" src="/qrurl?path=/" alt="QR code of the address of this serve" title="Tap to enlarge or shrink">
-    <p id="how">Make this page fullscreen, scan this address in the app, then start the run there and point the phone at the screen. Hold it so close that the code nearly fills the picture, with all its edges in it.</p>
+    <p id="how">Make this page fullscreen, scan this address in the app, then start the run there and point the phone at the screen. Hold it so that the whole code is in the picture, with some room on every side.</p>
     <p id="screen"></p>
 </div>
 <script>
@@ -48,7 +48,7 @@ button { font: inherit; padding: 10px 20px; border: 1px solid #888; border-radiu
     // fullscreen mode to ask for.
     const embedded = new URLSearchParams(location.search).has('embedded');
     if (embedded) {
-        document.getElementById('how').textContent = 'Scan this address in the app on another phone, then start the run there and point that phone at this screen. Hold it so close that the code nearly fills the picture, with all its edges in it.';
+        document.getElementById('how').textContent = 'Scan this address in the app on another phone, then start the run there and point that phone at this screen. Hold it so that the whole code is in the picture, with some room on every side.';
     }
     function isFullscreen() {
         return embedded || !!document.fullscreenElement;
