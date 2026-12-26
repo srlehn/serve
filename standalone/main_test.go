@@ -8,6 +8,7 @@ import (
 	"image"
 	"image/png"
 	"io"
+	"maps"
 	"math"
 	"math/rand/v2"
 	"net/http"
@@ -19,6 +20,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -306,6 +308,26 @@ func TestRunInBrowser(t *testing.T) {
 	replaced := make(chan string, 1)
 	mux := http.NewServeMux()
 	mux.Handle(`/`, runs)
+	// the job of each step breaks off once on its way, and the page has to ask
+	// for it again
+	var broken sync.Map
+	mux.HandleFunc(`/run/codes`, func(w http.ResponseWriter, req *http.Request) {
+		answer := httptest.NewRecorder()
+		runs.ServeHTTP(answer, req)
+		maps.Copy(w.Header(), answer.Header())
+		var job struct{ Still bool }
+		if json.Unmarshal(answer.Body.Bytes(), &job) == nil && !job.Still {
+			if _, again := broken.LoadOrStore(answer.Header().Get(`Run-Show`), true); !again {
+				w.Header().Set(`Content-Length`, strconv.Itoa(answer.Body.Len()))
+				w.Write(answer.Body.Bytes()[:answer.Body.Len()/2])
+				// a browser asks again by itself if nothing arrived
+				w.(http.Flusher).Flush()
+				panic(http.ErrAbortHandler)
+			}
+		}
+		w.WriteHeader(answer.Code)
+		w.Write(answer.Body.Bytes())
+	})
 	mux.HandleFunc(`/run/{$}`, func(w http.ResponseWriter, req *http.Request) {
 		page := httptest.NewRecorder()
 		runs.ServeHTTP(page, req)
@@ -430,7 +452,8 @@ func TestRunInBrowser(t *testing.T) {
 }
 
 // filmRun stands in for the person with the phone and for its camera, which
-// films the page that shows the run. It leaves the page once during the test.
+// films the page that shows the run. The camera passes over a zoom above 3, as
+// a browser may. The person leaves the page once, while an answer hangs.
 const filmRun = `<script>
 addEventListener('DOMContentLoaded', () => {
 	const display = document.createElement('iframe');
@@ -449,15 +472,27 @@ addEventListener('DOMContentLoaded', () => {
 	}, 30);
 	const opened = [];
 	navigator.mediaDevices.getUserMedia = async () => {
-		const stream = film.captureStream();
-		opened.push(...stream.getTracks());
+		const stream = film.captureStream(), [track] = stream.getTracks();
+		const settings = track.getSettings.bind(track);
+		let zoom = 1;
+		track.getCapabilities = () => ({zoom: {min: 1, max: 5, step: 0.5}});
+		track.getSettings = () => ({...settings(), zoom});
+		track.applyConstraints = async ({advanced: [wanted]}) => { if (wanted.zoom <= 3) zoom = wanted.zoom; };
+		opened.push(track);
 		return stream;
+	};
+	const ask = fetch;
+	let hangs = false;
+	window.fetch = async (path, ...options) => {
+		const answer = await ask(path, ...options);
+		if (path === '/run/ready') hangs = true;
+		return answer;
 	};
 	const note = document.getElementById('note'), button = document.getElementById('start');
 	let left = false;
 	const person = setInterval(() => {
 		const text = note.textContent;
-		if (!left && text.startsWith('Step')) {
+		if (!left && hangs) {
 			left = true;
 			Object.defineProperty(document, 'hidden', {value: true, configurable: true});
 			document.dispatchEvent(new Event('visibilitychange'));
@@ -494,7 +529,8 @@ func TestScanInBrowser(t *testing.T) {
 		Script: func() ([]byte, error) {
 			return []byte(`{"seconds": 2, "sender": {"module": 2, "area": "61x45", "fps": 5}, "runs": [
 				{"name": "workers", "vary": {"phone.in_flight": [1, 2]}},
-				{"name": "sizes", "sets": [{"phone.decode_side": 800}, {"phone.focus": "held"}]}]}`), nil
+				{"name": "sizes", "sets": [{"phone.decode_side": 800}, {"phone.focus": "held"}]},
+				{"name": "zoom", "repeat": 2, "order": "mirror", "sets": [{"phone.zoom": 2}, {"phone.in_flight": 1}, {"phone.zoom": 4}]}]}`), nil
 		},
 		Dir: dir, Address: func() string { return `` }, Page: page,
 	})
@@ -510,6 +546,17 @@ func TestScanInBrowser(t *testing.T) {
 		runs.ServeHTTP(page, req)
 		w.Write(bytes.Replace(page.Body.Bytes(), []byte(`<body>`), []byte(`<body>`+filmRun), 1))
 	})
+	// the first answer that a step is on screen stops behind its headers
+	var stalled atomic.Bool
+	mux.HandleFunc(`/run/ready`, func(w http.ResponseWriter, req *http.Request) {
+		if stalled.Swap(true) {
+			runs.ServeHTTP(w, req)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		w.(http.Flusher).Flush()
+		<-req.Context().Done()
+	})
 	mux.HandleFunc(`/told`, func(_ http.ResponseWriter, req *http.Request) {
 		text, _ := io.ReadAll(req.Body)
 		told <- string(text)
@@ -519,7 +566,7 @@ func TestScanInBrowser(t *testing.T) {
 	defer startBrowser(t, command, ts.URL+`/run/scan`)()
 	select {
 	case got := <-told:
-		if want := `The test is over. Thank you! You can close this page. ended,ended,ended`; got != want {
+		if want := `The test is over. Thank you! You can close this page. ended,ended,ended,ended`; got != want {
 			t.Errorf("the page says %q, want %q", got, want)
 		}
 	case <-time.After(2 * time.Minute):
@@ -552,6 +599,8 @@ func TestScanInBrowser(t *testing.T) {
 	}
 	var ends []string
 	begun, results := 0, 0
+	zooms := make(map[string]int) // steps by the zoom asked for and in use
+	var asked map[int]float64
 	for line := range bytes.Lines(readLog(t, dir, `run`)) {
 		var event struct {
 			Event, End string
@@ -560,6 +609,12 @@ func TestScanInBrowser(t *testing.T) {
 			Phone      struct {
 				UserAgent string `json:"user_agent"`
 				Records   struct{ Sent, Lost int }
+				InUse     struct{ Zoom float64 } `json:"in_use"`
+				Refused   map[string]string
+			}
+			Steps []struct {
+				Step  int
+				Phone map[string]float64
 			}
 			Skipped []any
 		}
@@ -571,6 +626,16 @@ func TestScanInBrowser(t *testing.T) {
 			if event.Phone.UserAgent == `` {
 				t.Errorf("the page did not tell its browser: %s", line)
 			}
+			asked = make(map[int]float64)
+			for _, step := range event.Steps {
+				asked[step.Step] = step.Phone[`zoom`]
+			}
+		case `ready`:
+			used := fmt.Sprint(event.Phone.InUse.Zoom)
+			if event.Phone.Refused[`zoom`] != `` {
+				used = `refused`
+			}
+			zooms[fmt.Sprintf(`%g: %s`, asked[event.Step], used)]++
 		case `begin`:
 			begun++
 			// two seconds at 5 codes a second, on a computer that may be busy
@@ -585,8 +650,12 @@ func TestScanInBrowser(t *testing.T) {
 			ends = append(ends, event.End)
 		}
 	}
-	if want := []string{`a phone joined anew`, `done`, `done`}; !slices.Equal(ends, want) || begun != 3 || results != 3 {
-		t.Errorf("%d steps, %d results and the ends %q, want 3, 3 and %q", begun, results, ends, want)
+	if want := []string{`a phone joined anew`, `done`, `done`, `done`}; !slices.Equal(ends, want) || begun != 7 || results != 7 {
+		t.Errorf("%d steps, %d results and the ends %q, want 7, 7 and %q", begun, results, ends, want)
+	}
+	// a step that sets no zoom has that of the start, whatever came before
+	if want := map[string]int{`0: 1`: 5, `2: 2`: 2, `4: refused`: 2}; !maps.Equal(zooms, want) {
+		t.Errorf("steps by their zoom: %v, want %v", zooms, want)
 	}
 }
 

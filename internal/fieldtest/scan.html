@@ -64,15 +64,15 @@ button { font: inherit; padding: 12px 28px; border: 1px solid #888; border-radiu
     // answers the same one twice.
     async function ask(test, path, body) {
         for (let tries = 1; ; tries++) {
-            let response;
+            let response, answer;
             try {
                 response = await until(test, fetch(path, body && {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)}));
+                answer = await until(test, response.json());
             } catch (error) {
                 if (test.ended || tries === 4) throw test.ended ? error : new Error('The other device cannot be reached.');
                 await until(test, sleep(tries * 500));
                 continue;
             }
-            const answer = await response.json();
             if (!response.ok) throw new Error(answer.reason);
             return answer;
         }
@@ -143,8 +143,16 @@ button { font: inherit; padding: 12px 28px; border: 1px solid #888; border-radiu
         const refused = {};
         test.use = {...usual, ...phone};
         while (test.decoders.length < test.use.in_flight) addDecoder(test);
-        if (phone.zoom !== undefined) {
-            await until(test, track.applyConstraints({advanced: [{zoom: phone.zoom}]}).catch(error => { refused.zoom = error.name; }));
+        // without a word of the script the zoom is that of the start, and not
+        // what the step before left
+        const wanted = phone.zoom ?? test.zoom;
+        if (wanted !== undefined && track.getSettings().zoom !== wanted) {
+            let failed;
+            await until(test, track.applyConstraints({advanced: [{zoom: wanted}]}).catch(error => { failed = error.name; }));
+            // a browser may pass over such a constraint without an error
+            const zoom = track.getSettings().zoom, step = track.getCapabilities().zoom.step || 0.1;
+            if (!failed && !(Math.abs(zoom - wanted) <= step)) failed = 'the camera has ' + zoom;
+            if (failed && phone.zoom !== undefined) refused.zoom = failed;
         }
         // The still code before the step says that the phone points at the
         // screen. A code that this phone cannot read must not hold up the run.
@@ -181,6 +189,7 @@ button { font: inherit; padding: 12px 28px; border: 1px solid #888; border-radiu
         const model = await until(test, navigator.userAgentData?.getHighEntropyValues?.(['model']).then(found => found.model, () => undefined));
         const {width, height, frameRate} = track.getSettings();
         const range = track.getCapabilities?.().zoom;
+        if (range?.max > range?.min) test.zoom = track.getSettings().zoom;
         const joined = await ask(test, '/run/join', {
             app: 'browser', marked_tests: true, user_agent: navigator.userAgent, model,
             screen: [Math.round(screen.width), Math.round(screen.height)], pixel_ratio: devicePixelRatio, cores: navigator.hardwareConcurrency,

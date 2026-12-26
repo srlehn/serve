@@ -255,7 +255,7 @@ button { font: inherit; padding: 10px 20px; border: 1px solid #888; border-radiu
         const stream = Number(response.headers.get('Run-Stream'));
         module = Number(response.headers.get('Run-Module'));
         const tenth = ms => Math.round(ms * 10) / 10;
-        let codes = [], took = [];
+        let codes = [], took = [], seen = false;
         const send = () => {
             if (codes.length) post('/run/shown', {show: number, stream, codes, encode_ms: took.length ? took : undefined}).catch(() => {});
             codes = [];
@@ -268,7 +268,10 @@ button { font: inherit; padding: 10px 20px; border: 1px solid #888; border-radiu
                 if (!draw(width, height, code)) return;
                 codes.push([n, tenth(performance.timeOrigin + at)]);
                 if (ms !== undefined) took.push(tenth(ms));
-                if (n === 0) send();
+                // the phone waits for this; the first codes may arrive together,
+                // and then the first one drawn is a later one
+                if (!seen) send();
+                seen = true;
             },
             end() {
                 clearInterval(sending);
@@ -412,6 +415,7 @@ button { font: inherit; padding: 10px 20px; border: 1px solid #888; border-radiu
                 }
                 if (!response.ok) throw new Error(response.statusText);
                 lost = 0;
+                known = true; // or a page that replaces this one would lose the runs to it again
                 if (resting === 'lost') keepScreenOn();
                 const number = Number(response.headers.get('Run-Show'));
                 if (!number) continue;
@@ -432,7 +436,9 @@ button { font: inherit; padding: 10px 20px; border: 1px solid #888; border-radiu
                 say(decodeURIComponent(response.headers.get('Run-Note')));
             } catch {
                 // Serve may be back in a moment, or its app closed for good.
+                // What it was showing did not arrive whole, so ask for it again.
                 stopPlaying();
+                after = 0;
                 known = running = false;
                 const rarely = ++lost > 60;
                 if (lost === 1) restSoon();
