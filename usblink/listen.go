@@ -143,30 +143,32 @@ func (l *listener) offer(ctx context.Context, conn net.Conn) error {
 }
 
 // awaitRequest exchanges signs of life with the phone until the first byte of a
-// request is there to read.
+// request is there to read. The first one waits for a pause too: an app may take
+// the greeting for that of a stranger if more comes with it.
 func awaitRequest(conn net.Conn, from *bufio.Reader) error {
-	for {
-		conn.SetWriteDeadline(time.Now().Add(patience))
-		if _, err := conn.Write([]byte{sign}); err != nil {
-			return err
+	for asked := false; ; {
+		wait := pause
+		if asked {
+			wait = patience
 		}
-		for wait := patience; ; {
-			conn.SetReadDeadline(time.Now().Add(wait))
-			next, err := from.Peek(1)
-			if errors.Is(err, os.ErrDeadlineExceeded) {
-				if wait == patience {
-					return errSilent
-				}
-				break
-			}
-			if err != nil {
+		conn.SetReadDeadline(time.Now().Add(wait))
+		next, err := from.Peek(1)
+		switch {
+		case errors.Is(err, os.ErrDeadlineExceeded) && asked:
+			return errSilent
+		case errors.Is(err, os.ErrDeadlineExceeded):
+			conn.SetWriteDeadline(time.Now().Add(patience))
+			if _, err := conn.Write([]byte{sign}); err != nil {
 				return err
 			}
-			if next[0] != sign {
-				return conn.SetDeadline(time.Time{})
-			}
+			asked = true
+		case err != nil:
+			return err
+		case next[0] != sign:
+			return conn.SetDeadline(time.Time{})
+		default:
 			from.Discard(1)
-			wait = pause
+			asked = false
 		}
 	}
 }

@@ -134,10 +134,14 @@ func (m *muxer) serve(conn net.Conn) {
 			return
 		}
 		defer phone.Close()
-		answer(`<key>MessageType</key><string>Result</string><key>Number</key><integer>0</integer>`)
 		m.mu.Lock()
+		if m.unplugged { // since the look above
+			m.mu.Unlock()
+			return
+		}
 		m.conns = append(m.conns, conn, phone)
 		m.mu.Unlock()
+		answer(`<key>MessageType</key><string>Result</string><key>Number</key><integer>0</integer>`)
 		go func() {
 			m.carry(phone, conn)
 			phone.Close()
@@ -405,6 +409,25 @@ func TestStrangersOnThePhone(t *testing.T) {
 	if _, ok := phone.Computer(); !ok {
 		t.Error(`a request without the secret took the connection`)
 	}
+}
+
+// The greeting and the first sign of life can come as one, as the cable joins
+// what serve writes.
+func TestGreetingWithSign(t *testing.T) {
+	port := freePort(t)
+	phone := startPhone(t, port)
+	conn, err := net.Dial(`tcp`, net.JoinHostPort(`127.0.0.1`, strconv.Itoa(port)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	io.WriteString(conn, greeting+"the desk\n"+string(sign))
+	conn.SetReadDeadline(time.Now().Add(patience))
+	answer := make([]byte, 1)
+	if _, err := io.ReadFull(conn, answer); err != nil || answer[0] != sign {
+		t.Errorf("the phone answers %q, %v", answer, err)
+	}
+	waitFor(t, phone, true)
 }
 
 func TestAnswersOfUsbmuxd(t *testing.T) {

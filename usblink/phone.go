@@ -1,11 +1,11 @@
 package usblink
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -77,16 +77,23 @@ func newPhone(port int) (*Phone, error) {
 		links: make(map[*link]struct{}),
 	}
 	p.transport = &http.Transport{DialContext: p.dial, MaxIdleConnsPerHost: idle}
+	proxy := &httputil.ReverseProxy{
+		// the name is never looked up, as dial connects to nothing else
+		Rewrite:   func(r *httputil.ProxyRequest) { r.SetURL(&url.URL{Scheme: `http`, Host: `localhost`}) },
+		Transport: p.transport,
+		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
+			http.Error(w, `the cable: `+err.Error(), http.StatusBadGateway)
+		},
+	}
 	p.server = &http.Server{
 		ReadHeaderTimeout: patience,
-		Handler: http.StripPrefix(secret, &httputil.ReverseProxy{
-			// the name is never looked up, as dial connects to nothing else
-			Rewrite:   func(r *httputil.ProxyRequest) { r.SetURL(&url.URL{Scheme: `http`, Host: `localhost`}) },
-			Transport: p.transport,
-			ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
-				http.Error(w, `the cable: `+err.Error(), http.StatusBadGateway)
-			},
-		}),
+		Handler: http.StripPrefix(secret, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			// Without it the server closes the body of the request once the
+			// answer begins. The transport may still look for its end then,
+			// takes that for a failure, and cuts the answer off.
+			http.NewResponseController(w).EnableFullDuplex()
+			proxy.ServeHTTP(w, req)
+		})),
 	}
 	go p.server.Serve(app)
 	go func() {
@@ -269,16 +276,22 @@ func (l *link) Close() error {
 }
 
 // readGreeting returns the computer's name for a connection of serve, and an
-// error for that of any other program.
+// error for that of any other program. It reads no further than the greeting, as
+// what follows is for the watch over the connection.
 func readGreeting(conn net.Conn) (name string, err error) {
 	conn.SetReadDeadline(time.Now().Add(patience))
-	from := bufio.NewReaderSize(conn, maxGreeting)
-	line, err := from.ReadSlice('\n')
-	if err != nil {
-		return ``, err
+	line := make([]byte, 0, maxGreeting)
+	for !bytes.HasSuffix(line, []byte{'\n'}) {
+		if len(line) == maxGreeting {
+			return ``, errors.New(`usblink: the greeting has no end`)
+		}
+		if _, err := io.ReadFull(conn, line[len(line):len(line)+1]); err != nil {
+			return ``, err
+		}
+		line = line[:len(line)+1]
 	}
 	name, ok := strings.CutPrefix(string(line), greeting)
-	if !ok || from.Buffered() > 0 {
+	if !ok {
 		return ``, errors.New(`usblink: the connection is not one of serve`)
 	}
 	name = strings.Map(func(c rune) rune {
