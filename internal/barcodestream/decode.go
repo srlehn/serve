@@ -143,8 +143,12 @@ func (p *partial) progress(fileID uint32, added int) Progress {
 }
 
 // frameSpan names a frame by its parts: a sender of any symbol plan
-// sends each span of parts once per loop.
-type frameSpan struct{ part, parts uint32 }
+// sends each span of parts once per loop. With the early name some of
+// them are others than without.
+type frameSpan struct {
+	part, parts uint32
+	info        bool
+}
 
 // collectBlock holds the coded parts of one source block until they
 // solve it.
@@ -155,6 +159,7 @@ type collectBlock struct {
 	parts []byte
 	out   []byte // the block's message parts once solved
 	next  int    // parts held at which to try solving next
+	tried int    // parts held at the last try
 }
 
 // NewCollector returns a collector bounded by limits. Call Forget after
@@ -183,6 +188,18 @@ func (c *Collector) AddBytes(raw []byte) (Progress, error) {
 		if p, err = c.open(h); err != nil {
 			return Progress{FileID: h.fileID, Total: h.k}, err
 		}
+	} else if p.k == h.k && (p.flags^h.flags)&^flagInfo == flagFountain {
+		// The sender now sends the file the other way, or another one does.
+		// Their parts do not go together, and those held would block the
+		// file for good. They stay only if there is no room for the new.
+		delete(c.streams, h.fileID)
+		c.collectedBytes -= p.bytes
+		held := p
+		if p, err = c.open(h); err != nil {
+			c.streams[h.fileID] = held
+			c.collectedBytes += held.bytes
+			return held.progress(h.fileID, 0), err
+		}
 	} else if p.k != h.k || (p.flags^h.flags)&^flagInfo != 0 {
 		return p.progress(h.fileID, 0), fmt.Errorf("qrstream: frame of %d parts inconsistent with stream %08x", h.k, h.fileID)
 	}
@@ -202,7 +219,7 @@ func (c *Collector) AddBytes(raw []byte) (Progress, error) {
 	}
 	// a camera reads each symbol several times in a row, which recent
 	// skips without going through the parts held
-	span := frameSpan{h.part, uint32(n)}
+	span := frameSpan{h.part, uint32(n), h.flags&flagInfo != 0}
 	if p.solved < len(p.blocks) && !slices.Contains(p.recent[:], span) {
 		p.recent[p.slot] = span
 		p.slot = (p.slot + 1) % len(p.recent)
@@ -230,6 +247,8 @@ func (c *Collector) AddBytes(raw []byte) (Progress, error) {
 				c.solve(p, b)
 			}
 		}
+		// no other frame may follow, if the sender shows a single code
+		c.settle(p)
 	}
 	return p.progress(h.fileID, added), nil
 }
@@ -269,6 +288,7 @@ func (c *Collector) open(h header) (*partial, error) {
 // enough independent parts it waits for a few more before the next try,
 // so that the tries stay a small multiple of one decode.
 func (c *Collector) solve(p *partial, b *collectBlock) {
+	b.tried = len(b.index)
 	b.sort()
 	parts := make([][]byte, len(b.index))
 	for i := range parts {
@@ -434,10 +454,10 @@ func (c *Collector) File() (name string, data []byte, err error) {
 
 // settle tries to solve the blocks of a fountain stream that hold
 // enough parts but wait for more before their next try, since the end
-// of a recording brings no more.
+// of a frame or of a recording may bring no more.
 func (c *Collector) settle(p *partial) {
 	for _, b := range p.blocks {
-		if b.out == nil && len(b.index) >= b.k {
+		if b.out == nil && len(b.index) >= b.k && len(b.index) > b.tried {
 			c.solve(p, b)
 		}
 	}

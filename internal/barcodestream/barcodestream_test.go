@@ -259,6 +259,75 @@ func TestFirstParts(t *testing.T) {
 	}
 }
 
+// A code that is shown still has to complete its file in one reading, as no
+// other follows. A block of so many parts is not tried after each of them.
+func TestStillCodeCompletesALargerFile(t *testing.T) {
+	for size := 8184; size < 24<<10; size += 1237 {
+		data := make([]byte, size)
+		rand.New(rand.NewSource(int64(size))).Read(data)
+		for _, options := range [][]Option{{WithFountain(math.MaxFloat64)}, {WithFountain(math.MaxFloat64), WithEarlyName()}} {
+			stream, err := Encode("f.bin", data, options...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			first, ok := stream.FirstParts(4000)
+			if !ok {
+				t.Fatalf("%d bytes: 4000 parts are not enough", size)
+			}
+			for n := first; n < first+3; n++ {
+				if progress, err := NewCollector(Limits{}).AddBytes(stream.Frame(0, n)); err != nil || !progress.Done {
+					t.Errorf("%d bytes in %d parts, a code of %d: %+v, %v", size, stream.Parts(), n, progress, err)
+				}
+			}
+		}
+	}
+}
+
+// A file may come from a live sender and then from an exported animation,
+// which differ in how they send it, but not in its ID. The receiver goes along
+// with the one that is on screen.
+func TestCollectorFollowsAnotherWayOfSending(t *testing.T) {
+	data := make([]byte, 3000)
+	rand.New(rand.NewSource(14)).Read(data)
+	fountain, err := Encode("f.bin", data, WithFountain(math.MaxFloat64))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sequential, err := Encode("f.bin", data)
+	if err != nil || sequential.FileID() != fountain.FileID() {
+		t.Fatalf("not one file: %v", err)
+	}
+	for _, streams := range [][2]*Stream{{fountain, sequential}, {sequential, fountain}} {
+		collector := NewCollector(Limits{})
+		if progress, err := collector.AddBytes(streams[0].Frame(0, 100)); err != nil || progress.Have != 100 {
+			t.Fatalf("%+v, %v", progress, err)
+		}
+		n, _ := streams[1].FirstParts(1000)
+		progress, err := collector.AddBytes(streams[1].Frame(0, n))
+		if err != nil || !progress.Done {
+			t.Fatalf("the other way: %+v, %v", progress, err)
+		}
+		if _, got, err := collector.FileByID(progress.FileID); err != nil || !bytes.Equal(got, data) {
+			t.Errorf("%d bytes, %v", len(got), err)
+		}
+		collector.Forget(progress.FileID)
+		if collector.collectedBytes != 0 {
+			t.Errorf("%d bytes stay reserved", collector.collectedBytes)
+		}
+	}
+	// without room for the other way, what is held stays
+	collector := NewCollector(Limits{CollectedBytes: collectCost(sequential.Parts(), false)})
+	if _, err := collector.AddBytes(sequential.Frame(0, 100)); err != nil {
+		t.Fatal(err)
+	}
+	if progress, err := collector.AddBytes(fountain.Frame(0, 100)); err == nil || progress.Have != 100 {
+		t.Errorf("without room: %+v, %v", progress, err)
+	}
+	if progress, err := collector.AddBytes(sequential.Frame(100, 1)); err != nil || progress.Have != 101 {
+		t.Errorf("without room, later: %+v, %v", progress, err)
+	}
+}
+
 // A message of several source blocks is whole once every block is
 // solved; frames of many parts feed all blocks alike, so they finish
 // together.

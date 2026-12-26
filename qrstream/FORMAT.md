@@ -85,7 +85,9 @@ positive multiple of 8, or whose parts pass index 2^32 - 1, and in
 sequential mode index K - 1. fileID is the stream key: frames with
 different fileIDs belong to different streams; frames with the same
 fileID but conflicting K or flags are corrupt, but for bit 2, which a
-sender may change within a stream.
+sender may change within a stream, and for bit 0: a file that was sent
+in one mode may come in the other. The parts of the two do not go
+together, so the receiver starts the file over.
 
 Parts do not depend on the symbol: a frame of any version, level or
 JAB plan carries the same part under the same index. A sender may so

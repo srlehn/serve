@@ -82,6 +82,35 @@ func TestEarlyNameChangesWithinATransfer(t *testing.T) {
 	}
 }
 
+// The same parts of a stream with the name and of one without it are not the
+// same frame.
+func TestEarlyNameInTheSameParts(t *testing.T) {
+	data := make([]byte, 100<<10)
+	rand.New(rand.NewSource(33)).Read(data)
+	with, without := infoStream(t, "f.bin", data, WithEarlyName()), infoStream(t, "f.bin", data)
+	const part = infoStride - 1
+	collector := NewCollector(Limits{})
+	if _, err := collector.AddBytes(with.Frame(part, 1)); err != nil {
+		t.Fatal(err)
+	}
+	if progress, err := collector.AddBytes(without.Frame(part, 1)); err != nil || progress.New != 1 {
+		t.Errorf("the coded part after the name: %+v, %v", progress, err)
+	}
+	collector = NewCollector(Limits{})
+	var progress Progress
+	for _, stream := range []*Stream{without, with} {
+		for i := range uint64(maxInfoPieces) {
+			var err error
+			if progress, err = collector.AddBytes(stream.Frame(i*infoStride+part, 1)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if progress.Name != "f.bin" {
+		t.Errorf("the name after the coded parts: %+v", progress)
+	}
+}
+
 func TestEarlyNameIsOptional(t *testing.T) {
 	for name, want := range map[string]bool{
 		"":                         false,
