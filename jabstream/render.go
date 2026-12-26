@@ -7,6 +7,8 @@ import (
 	"image/color"
 	"iter"
 	"slices"
+
+	"github.com/srlehn/jabcode/jabenc"
 )
 
 // Frames yields the symbols of one loop iteration in order, encoded a
@@ -61,6 +63,13 @@ func (s *Stream) modules(img image.Image) (*image.Paletted, error) {
 		return nil, fmt.Errorf(`jabstream: the encoder drew a %T without a palette`, img)
 	}
 	return withMargin(code, s.margin())
+}
+
+// SymbolPlan returns the plan that Modules encodes with, for an encoder that
+// takes the processor's place, as that of jabcode's jabenc/gpu. The quiet zone is
+// not in it.
+func (s *Stream) SymbolPlan() *jabenc.OpaquePlan {
+	return s.plan
 }
 
 // ImageDimensions returns the fixed pixel size every rendered frame

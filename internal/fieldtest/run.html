@@ -39,8 +39,7 @@ button { font: inherit; padding: 10px 20px; border: 1px solid #888; border-radiu
 </div>
 <script>
 (() => {
-    const canvas = document.querySelector('canvas');
-    const context = canvas.getContext('2d', {alpha: false});
+    let canvas = document.querySelector('canvas');
     const panel = document.getElementById('panel');
     const note = document.getElementById('note');
     const page = Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, '0')).join('');
@@ -230,8 +229,35 @@ button { font: inherit; padding: 10px 20px; border: 1px solid #888; border-radiu
         showCode();
         return true;
     }
-    // draw draws a code of internal/modulestream.
+    // A canvas keeps its first way of drawing for good, so another one takes its
+    // place for the other way.
+    let context, way;
+    function drawBy(wanted) {
+        if (way === wanted) return;
+        if (way) {
+            const fresh = canvas.cloneNode();
+            canvas.replaceWith(fresh);
+            canvas = fresh;
+        }
+        way = wanted;
+        context = canvas.getContext(way, {alpha: false});
+    }
+    function size(width, height) {
+        if (canvas.width === width && canvas.height === height) return;
+        canvas.width = width;
+        canvas.height = height;
+    }
+    // draw draws a code of internal/modulestream, or a picture of this page's
+    // own encoder.
     function draw(width, height, code) {
+        current = true;
+        if (code instanceof ImageBitmap) {
+            drawBy('bitmaprenderer');
+            size(width, height);
+            context.transferFromImageBitmap(code);
+            return fit();
+        }
+        drawBy('2d');
         const colors = code[0] + 1;
         const rgba = new Uint8Array(4 * colors).fill(255);
         for (let i = 0; i < colors; i++) rgba.set(code.subarray(1 + 3 * i, 4 + 3 * i), 4 * i);
@@ -239,12 +265,8 @@ button { font: inherit; padding: 10px 20px; border: 1px solid #888; border-radiu
         const image = context.createImageData(width, height);
         const pixels = new Uint32Array(image.data.buffer);
         for (let i = 0, at = 1 + 3 * colors; i < pixels.length; i++) pixels[i] = palette[code[at + i]];
-        if (canvas.width !== width || canvas.height !== height) {
-            canvas.width = width;
-            canvas.height = height;
-        }
+        size(width, height);
         context.putImageData(image, 0, 0);
-        current = true;
         return fit();
     }
 
@@ -257,19 +279,21 @@ button { font: inherit; padding: 10px 20px; border: 1px solid #888; border-radiu
         const stream = Number(response.headers.get('Run-Stream'));
         module = Number(response.headers.get('Run-Module'));
         const tenth = ms => Math.round(ms * 10) / 10;
-        let codes = [], took = [], seen = false;
+        let codes = [], took = [], without, seen = false;
         const send = () => {
-            if (codes.length) post('/run/shown', {show: number, stream, codes, encode_ms: took.length ? took : undefined}).catch(() => {});
+            if (codes.length) post('/run/shown', {show: number, stream, codes, encode_ms: took.length ? took : undefined, no_gpu: without}).catch(() => {});
             codes = [];
             took = [];
         };
         const sending = setInterval(send, 1000);
         return {
-            // ms is the time that the page took to make the code, if it did
-            draw(n, at, width, height, code, ms) {
+            // ms is the time that the page took to make the code, if it did,
+            // and noGPU why it made it without the GPU
+            draw(n, at, width, height, code, ms, noGPU) {
                 if (!draw(width, height, code)) return;
                 codes.push([n, tenth(performance.timeOrigin + at)]);
                 if (ms !== undefined) took.push(tenth(ms));
+                without = noGPU;
                 // the phone waits for this; the first codes may arrive together,
                 // and then the first one drawn is a later one
                 if (!seen) send();
@@ -346,7 +370,7 @@ button { font: inherit; padding: 10px 20px; border: 1px solid #888; border-radiu
             if (data.ready) preparing--;
             if (preparing) return; // this was of a stream no longer wanted
             made.asked = false;
-            if (data.frame) made.codes.push(data);
+            if (data.frame) made.codes.push(data.frame);
             makeMore();
         };
     }
@@ -384,11 +408,11 @@ button { font: inherit; padding: 10px 20px; border: 1px solid #888; border-radiu
             frame = requestAnimationFrame(tick);
             // the frame of the screen that is nearest to the code's time
             if (preparing || !made.codes.length || at + 500 / (hz || 60) < due) return;
-            const {frame: code, ms} = made.codes.shift();
-            if (job.file_id && code.fileID !== job.file_id) { encoderFailed('it made another file than serve'); return; }
+            const {image, fileID, ms, noGPU} = made.codes.shift();
+            if (job.file_id && fileID !== job.file_id) { encoderFailed('it made another file than serve'); return; }
             // codes that come late are not followed by a burst
             due = (at - due > period ? at : due) + period;
-            shown.draw(made.drawn++, at, code.width, code.height, code.code, ms);
+            shown.draw(made.drawn++, at, image.width, image.height, image, ms, noGPU);
             if (!job.still) { makeMore(); return; }
             cancelAnimationFrame(frame);
             if (job.then) make(job.then);

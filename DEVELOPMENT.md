@@ -159,9 +159,10 @@ page of the command `standalone`, the steps with `"encoder": "page"` use the
 sender in it: the page gets the seed of the step's file in place of codes, and
 makes the codes on its own device. So none has to cross the network in time, and
 the phone that reads them does not make them as well. The log then has the time
-that each code took to make, but the display log has only the start and the end
-of such a stream: the code at place `n` begins with part `n` times `parts`. serve
-itself has no such page and leaves these steps out.
+that each code took to make, and in `no_gpu` why the processor made them, which
+is empty if the GPU did. The display log has only the start and the end of such a
+stream: the code at place `n` begins with part `n` times `parts`. serve itself
+has no such page and leaves these steps out.
 
 A phone without the app can be the one that reads: its browser opens
 `/run/scan`, over HTTPS as it needs the camera, and joins the run by itself. The
@@ -236,8 +237,9 @@ go run -tags=jabcode_non_iso_encode,jabcode_high_color \
 ```
 
 Such a page starts to send as soon as a file is chosen, and goes on without its
-server. Serve it over HTTPS, because a browser grants the camera and keeps the
-screen on only for a secure page.
+server. It makes JAB Codes on the GPU if the browser has WebGPU, and on the
+processor otherwise. Serve it over HTTPS, because a browser grants the camera
+and keeps the screen on only for a secure page.
 
 The app can also tell the page how well it reads the codes on the screen. The
 page then asks for `/reading?file_id=99f204ba` while it sends JAB Codes, tries

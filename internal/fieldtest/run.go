@@ -1065,13 +1065,15 @@ func (c *Conductor) setDisplay(body json.RawMessage, browser string) (int, any) 
 
 // shown takes the times at which codes went on screen: pairs of a code's
 // place in its stream and the page's clock in Unix milliseconds. For codes that
-// the page made, encode_ms has the time that each took.
+// the page made, encode_ms has the time that each took, and no_gpu why the
+// processor made the last ones, if it did.
 func (c *Conductor) shown(body json.RawMessage, _ string) (int, any) {
 	var report struct {
 		Show   int          `json:"show"`
 		Stream int64        `json:"stream"`
 		Codes  [][2]float64 `json:"codes"`
 		Encode []float64    `json:"encode_ms"`
+		NoGPU  string       `json:"no_gpu"`
 	}
 	if err := json.Unmarshal(body, &report); err != nil || len(report.Codes) == 0 {
 		return http.StatusBadRequest, runReason(`the times cannot be read`)
@@ -1085,7 +1087,7 @@ func (c *Conductor) shown(body json.RawMessage, _ string) (int, any) {
 	if report.Stream != 0 {
 		fields := map[string]any{`stream`: report.Stream, `codes`: report.Codes}
 		if len(report.Encode) > 0 {
-			fields[`encode_ms`] = report.Encode
+			fields[`encode_ms`], fields[`no_gpu`] = report.Encode, report.NoGPU
 		}
 		c.note(`shown`, fields)
 	}

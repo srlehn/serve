@@ -315,14 +315,16 @@ func TestSenderInBrowser(t *testing.T) {
 
 // postDrawn posts each code of a run as the page puts it on its canvas.
 const postDrawn = `<script>
-const put = CanvasRenderingContext2D.prototype.putImageData;
-CanvasRenderingContext2D.prototype.putImageData = function(...image) {
-	put.apply(this, image);
-	const copy = new OffscreenCanvas(6 * this.canvas.width, 6 * this.canvas.height), context = copy.getContext('2d');
-	context.imageSmoothingEnabled = false;
-	context.drawImage(this.canvas, 0, 0, copy.width, copy.height);
-	copy.convertToBlob().then(body => fetch('/code', {method: 'POST', body}));
-};
+for (const [{prototype}, way] of [[CanvasRenderingContext2D, 'putImageData'], [ImageBitmapRenderingContext, 'transferFromImageBitmap']]) {
+	const put = prototype[way];
+	prototype[way] = function(...image) {
+		put.apply(this, image);
+		const copy = new OffscreenCanvas(6 * this.canvas.width, 6 * this.canvas.height), context = copy.getContext('2d');
+		context.imageSmoothingEnabled = false;
+		context.drawImage(this.canvas, 0, 0, copy.width, copy.height);
+		copy.convertToBlob().then(body => fetch('/code', {method: 'POST', body}));
+	};
+}
 </script>`
 
 // tellReplaced changes the size of a page that shows a code and is replaced by

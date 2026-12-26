@@ -8,7 +8,9 @@ const ready = (async () => {
 onmessage = async e => {
     try {
         await ready;
-        if (e.data.type === 'prepare') {
+        if (e.data.type === 'warm') {
+            serveWarm();
+        } else if (e.data.type === 'prepare') {
             const err = servePrepare(e.data);
             if (err) throw new Error(err);
             postMessage({ready: true});
@@ -16,12 +18,9 @@ onmessage = async e => {
             const err = serveChange(e.data);
             if (err) throw new Error(err);
         } else {
-            const from = performance.now();
-            const frame = serveFrame();
-            const ms = performance.now() - from; // for the test runs
-            if (typeof frame === 'string') throw new Error(frame);
+            const frame = await serveFrame();
             // null while the still code drawn last stays
-            postMessage({frame, ms}, frame ? [frame.code.buffer] : []);
+            postMessage({frame}, frame ? [frame.image] : []);
         }
     } catch (err) {
         postMessage({error: err.message || String(err)});

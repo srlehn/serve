@@ -26,6 +26,19 @@ function storeFrame() {}
 const localFile = document.querySelector('#localFile');
 const sendButtons = [...document.querySelectorAll('.offline-send')];
 let sender, senderTimer, sendGeneration = 0;
+// The sender's program and the GPU take long to start. A choice of files takes
+// longer, so they start with it, and not already for one who only looks at the
+// page.
+let spare;
+localFile.addEventListener('click', () => {
+    if (spare) return;
+    spare = offlineWorker('send');
+    spare.postMessage({type: 'warm'});
+});
+localFile.addEventListener('cancel', () => {
+    spare?.terminate();
+    spare = null;
+});
 // With one way to send a file its button asks for the file, and there is
 // nothing left to choose after that.
 const oneWay = sendButtons.length === 1;
@@ -112,6 +125,15 @@ window.addEventListener('drop', e => {
     if (entries.length) sendDropped(entries);
 });
 
+// The worker sends each code as a picture of one pixel per module, which can lie
+// on the GPU. This way of showing it never copies it.
+const streamContext = stream.getContext('bitmaprenderer', {alpha: false});
+function drawCode({image, still}) {
+    sizeCode(image.width, image.height);
+    streamContext.transferFromImageBitmap(image);
+    codeDrawn(still);
+}
+
 function stopSending() {
     sendGeneration++;
     clearTimeout(senderTimer);
@@ -155,7 +177,8 @@ async function startOfflineSender(file, button) {
         const files = await Promise.all((file.files || [{file}]).map(async ({path, file}) => (
             {path, buffer: await file?.arrayBuffer(), modified: file?.lastModified})));
         if (generation !== sendGeneration) return;
-        const worker = sender = offlineWorker('send');
+        const worker = sender = spare || offlineWorker('send');
+        spare = null;
         worker.onerror = e => fail(e.message || 'sender worker failed');
         worker.onmessageerror = () => fail('sender returned an unreadable frame');
         // The rates of the served page, as time on screen. No reception assumed.
@@ -164,9 +187,14 @@ async function startOfflineSender(file, button) {
         const after = (ms, then) => {
             senderTimer = setTimeout(() => { if (generation === sendGeneration) then(); }, ms);
         };
-        // The worker makes each code while the one before it is on screen, so
+        // The worker makes the codes while those before them are on screen, so
         // that its work does not slow the stream down. due is when the time of
-        // the code on screen is over.
+        // the code on screen is over. A page that is hidden gets no frames of the
+        // screen, so it asks for no more codes and the worker rests.
+        // A code goes on the frame that is nearest to its time. By the first
+        // frame after it, codes would take turns at being a frame early and late
+        // whenever their times lie close to the frames.
+        const halfFrame = 8;
         let due = 0;
         worker.onmessage = e => {
             if (generation !== sendGeneration) return;
@@ -175,13 +203,15 @@ async function startOfflineSender(file, button) {
             // A still code stays until a setting changes it.
             if (e.data.frame === null) { after(displayTime(), () => worker.postMessage({type: 'frame'})); return; }
             if (!e.data.frame) { fail('sender returned no frame'); return; }
-            const {width, height, still, code, fileID} = e.data.frame;
-            after(due - performance.now(), () => {
-                drawCode(width, height, still, code);
+            const {still, fileID} = e.data.frame;
+            after(due - performance.now() - 4 * halfFrame, () => requestAnimationFrame(function show(at) {
+                if (generation !== sendGeneration) return;
+                if (at + halfFrame < due) { requestAnimationFrame(show); return; }
+                drawCode(e.data.frame);
                 if (fileID && !still && !calibration) startCalibration(fileID);
-                due = Math.max(due + displayTime(), performance.now());
+                due = Math.max(due + displayTime(), at);
                 worker.postMessage({type: 'frame'});
-            });
+            }));
         };
         const settings = backend === 'jab' ? jabSettings() : {ecc: developerMode && qrECC.value || 'Q'};
         settings.noEarlyName = developerMode && !(backend === 'jab' ? jabName : qrName).checked;

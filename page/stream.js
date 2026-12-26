@@ -62,6 +62,20 @@ for (const [field, backend] of [[qrFPS, 'qr'], [jabFPS, 'jab']]) {
         }, settleDelay);
     });
 }
+const streamContext = stream.getContext('2d', {alpha: false});
+// drawCode draws a code of internal/modulestream.
+function drawCode(width, height, still, code) {
+    const colors = code[0] + 1;
+    const rgba = new Uint8Array(4 * colors).fill(255);
+    for (let i = 0; i < colors; i++) rgba.set(code.subarray(1 + 3 * i, 4 + 3 * i), 4 * i);
+    const palette = new Uint32Array(rgba.buffer);
+    const image = streamContext.createImageData(width, height);
+    const pixels = new Uint32Array(image.data.buffer);
+    for (let i = 0, at = 1 + 3 * colors; i < pixels.length; i++) pixels[i] = palette[code[at + i]];
+    sizeCode(width, height);
+    streamContext.putImageData(image, 0, 0);
+    codeDrawn(still);
+}
 // The response stays open and brings one code after the other, each at
 // the moment it is to be shown.
 let streamRequest;

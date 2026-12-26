@@ -187,7 +187,7 @@ func TestPageMakesTheCodes(t *testing.T) {
 	if id := fmt.Sprintf(`%08x`, made.FileID()); id != codes.FileID {
 		t.Errorf("the page makes the file %s, serve %s", id, codes.FileID)
 	}
-	rt.post(`/run/shown`, fmt.Sprintf(`{"show": %s, "stream": %s, "codes": [[0, 1.5]], "encode_ms": [7.5]}`, show, stream))
+	rt.post(`/run/shown`, fmt.Sprintf(`{"show": %s, "stream": %s, "codes": [[0, 1.5]], "encode_ms": [7.5], "no_gpu": "none"}`, show, stream))
 	if status := <-begun; status != http.StatusOK {
 		t.Errorf("ready: status %d", status)
 	}
@@ -198,10 +198,10 @@ func TestPageMakesTheCodes(t *testing.T) {
 		case `begin`:
 			logged = append(logged, fmt.Sprintf(`begin %v %v`, event[`file_id`], event[`on_screen`]))
 		case `shown`:
-			logged = append(logged, fmt.Sprintf(`shown %v %v`, event[`stream`], event[`encode_ms`]))
+			logged = append(logged, fmt.Sprintf(`shown %v %v %v`, event[`stream`], event[`encode_ms`], event[`no_gpu`]))
 		}
 	}
-	if want := []string{`shown ` + stream + ` [7.5]`, `begin ` + codes.FileID + ` true`}; fmt.Sprint(logged) != fmt.Sprint(want) {
+	if want := []string{`shown ` + stream + ` [7.5] none`, `begin ` + codes.FileID + ` true`}; fmt.Sprint(logged) != fmt.Sprint(want) {
 		t.Errorf("the run's log has %q, want %q", logged, want)
 	}
 	rt.runs.Close()

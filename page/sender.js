@@ -1,6 +1,5 @@
 const qrDialog = document.querySelector('.qr-dialog');
 const stream = qrDialog.querySelector('canvas');
-const streamContext = stream.getContext('2d', {alpha: false});
 const caption = qrDialog.querySelector('.qr-caption');
 const qrStatus = qrDialog.querySelector('.qr-status');
 const directSender = qrDialog.querySelector('#directSender');
@@ -290,8 +289,7 @@ function clearCode() {
     stream.style.visibility = 'hidden';
     lastFit = '';
 }
-// drawCode draws a code of internal/modulestream. A file that one symbol
-// completes comes as one still code.
+// A file that one symbol completes comes as one still code.
 let stillCode = false;
 // One code has no rate, and its receiver gets the name with the file. The
 // settings stay in their places, as the code would change with the stage.
@@ -299,20 +297,14 @@ function setStill(still) {
     stillCode = still;
     for (const field of [qrFPS, qrName, jabFPS, jabName]) if (field) field.disabled = still;
 }
-function drawCode(width, height, still, code) {
-    const colors = code[0] + 1;
-    const rgba = new Uint8Array(4 * colors).fill(255);
-    for (let i = 0; i < colors; i++) rgba.set(code.subarray(1 + 3 * i, 4 + 3 * i), 4 * i);
-    const palette = new Uint32Array(rgba.buffer);
-    const image = streamContext.createImageData(width, height);
-    const pixels = new Uint32Array(image.data.buffer);
-    for (let i = 0, at = 1 + 3 * colors; i < pixels.length; i++) pixels[i] = palette[code[at + i]];
+// Each page draws in its own way. sizeCode comes before that and codeDrawn after.
+function sizeCode(width, height) {
     // a new size empties the canvas, also where it is the old one
-    if (stream.width !== width || stream.height !== height) {
-        stream.width = width;
-        stream.height = height;
-    }
-    streamContext.putImageData(image, 0, 0);
+    if (stream.width === width && stream.height === height) return;
+    stream.width = width;
+    stream.height = height;
+}
+function codeDrawn(still) {
     setStill(still);
     frameReady();
 }
