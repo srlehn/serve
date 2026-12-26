@@ -17,6 +17,9 @@ const (
 	// none to pass the checksum, so they are no more than that takes.
 	codesBefore = 8
 	codesAfter  = 64
+	// Of the codes that one sees of a sender, no two may follow one another
+	// directly. This is how far apart the closest of them may be.
+	codesApart = 8
 )
 
 // Sequence follows the codes of a sender, so that docked symbols count without
@@ -35,7 +38,7 @@ type Sequence struct {
 	first uint32 // the first part of that code
 	// parts counts those of each frame in a code, by the frame's offset
 	parts map[int]int
-	// apart is a multiple of the parts from one code to the next: the
+	// apart is a multiple of the parts from one code to the next, the
 	// greatest common divisor of the steps seen, 0 before the first.
 	apart int
 }
@@ -87,18 +90,22 @@ func (s *Sequence) follow(f frame) {
 	s.parts[f.offset] = n
 }
 
-// step returns the number of parts from one code to the next.
-func (s *Sequence) step() int {
+// steps returns how many parts one code may be after another.
+func (s *Sequence) steps() []int {
 	end := 0
 	for offset, n := range s.parts {
 		end = max(end, offset+n)
 	}
+	steps := []int{end}
 	// The last symbols may be out of the picture all the time. Then the codes
-	// are further apart than those seen reach, and their steps tell how far.
-	if s.apart > end && s.apart%end != 0 {
-		return s.apart
+	// are further apart than those seen reach. Their steps tell how far, but
+	// only as a multiple if none was seen right after another.
+	for n := 1; n <= codesApart && s.apart/n > end; n++ {
+		if step := s.apart / n; s.apart%n == 0 && step%end != 0 {
+			steps = append(steps, step)
+		}
 	}
-	return end
+	return steps
 }
 
 // header returns the header for a docked frame, of which content has the parts
@@ -109,12 +116,13 @@ func (s *Sequence) header(offset int, content []byte) (header []byte, size int) 
 	if size == 0 || size+SealLen > len(content) {
 		return nil, 0
 	}
-	step := s.step()
 	sum := binary.BigEndian.Uint32(content[size:])
-	for i := -codesBefore; i <= codesAfter; i++ {
-		header = barcodestream.HeaderAfter(s.code, i*step+offset)
-		if crc32.Update(crc32.Checksum(header, crcTable), crcTable, content[:size]) == sum {
-			return header, size
+	for _, step := range s.steps() {
+		for i := -codesBefore; i <= codesAfter; i++ {
+			header = barcodestream.HeaderAfter(s.code, i*step+offset)
+			if crc32.Update(crc32.Checksum(header, crcTable), crcTable, content[:size]) == sum {
+				return header, size
+			}
 		}
 	}
 	return nil, 0
