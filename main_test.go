@@ -574,15 +574,21 @@ func TestUploadLogNamesEachFile(t *testing.T) {
 
 func TestDirectoryListingEscapesFileURLs(t *testing.T) {
 	srv, dir := testServer(t)
-	name := `what?# %.txt`
-	if err := os.WriteFile(filepath.Join(dir, name), []byte(`content`), 0o644); err != nil {
+	// the last two would be links to another scheme
+	for _, name := range []string{`what?# %.txt`, `report:2026.txt`, `mailto:notes`} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(`content`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(dir, `tel:1`), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	rec := httptest.NewRecorder()
 	srv.page(rec, httptest.NewRequest(http.MethodGet, `/f/`, nil))
-	want := `href="` + url.PathEscape(name) + `"`
-	if !strings.Contains(rec.Body.String(), want) {
-		t.Fatalf("listing does not contain %q: %q", want, rec.Body.String())
+	for _, want := range []string{`./what%3F%23%20%25.txt`, `./report:2026.txt`, `./mailto:notes`, `./tel:1/`} {
+		if !strings.Contains(rec.Body.String(), `href="`+want+`"`) {
+			t.Errorf("listing does not link to %q: %q", want, rec.Body.String())
+		}
 	}
 }
 
@@ -673,10 +679,10 @@ func TestFilesDoNotCollideWithServe(t *testing.T) {
 			t.Fatal(err)
 		}
 		folder, file := path.Split(name)
-		if folder != `` && !strings.Contains(get(`/f/`).Body.String(), `href="`+folder+`"`) {
+		if folder != `` && !strings.Contains(get(`/f/`).Body.String(), `href="./`+folder+`"`) {
 			t.Errorf("the listing has no link to %s", folder)
 		}
-		if !strings.Contains(get(`/f/`+folder).Body.String(), `href="`+file+`"`) {
+		if !strings.Contains(get(`/f/`+folder).Body.String(), `href="./`+file+`"`) {
 			t.Errorf("the listing has no link to %s", name)
 		}
 		if rec := get(`/f/` + name); rec.Code != http.StatusOK || rec.Body.String() != `mine` {
@@ -826,7 +832,7 @@ func TestDirectoryListingSortsFoldersBeforeFiles(t *testing.T) {
 		}
 		last = index
 	}
-	if strings.Contains(body, `href="n-linked-folder`) {
+	if strings.Contains(body, `href="./n-linked-folder`) {
 		t.Error("directory symlink is navigable")
 	}
 }
@@ -895,7 +901,7 @@ func TestResponsiveDirectoryPage(t *testing.T) {
 		`<html lang="en">`,
 		`href="/f/a%20&amp;%20b/" aria-current="page">a &amp; b`,
 		`id="uploadTitle">Upload to /a &amp; b/`,
-		`href="test.txt" download`,
+		`href="./test.txt" download`,
 		`data-size="1536"`,
 		`title="1536 bytes">1.5 KiB`,
 		`id="sortSize"`,

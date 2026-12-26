@@ -262,9 +262,9 @@ func ReadDir(files fs.FS, name string) ([]Entry, error) {
 		switch {
 		case entry.Err != nil:
 		case entry.IsDir() && !entry.Symlink:
-			entry.Href = url.PathEscape(entry.Name) + `/`
+			entry.Href = childHref(entry.Name) + `/`
 		case entry.IsRegular():
-			entry.Href = url.PathEscape(entry.Name)
+			entry.Href = childHref(entry.Name)
 		}
 		entries = append(entries, entry)
 	}
@@ -276,6 +276,10 @@ func ReadDir(files fs.FS, name string) ([]Entry, error) {
 	})
 	return entries, nil
 }
+
+// childHref returns the link from a folder to an entry. Without the dot, a name
+// with a colon would be a link with a scheme, such as mailto.
+func childHref(name string) string { return `./` + url.PathEscape(name) }
 
 func (h *Handler) requestName(urlPath string) (string, error) {
 	name, ok := strings.CutPrefix(urlPath, h.prefix)

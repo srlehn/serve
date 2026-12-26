@@ -48,7 +48,7 @@ func TestNewHandlerNeedsOnlyFS(t *testing.T) {
 		t.Fatalf("default listing status = %d", rec.Code)
 	}
 	body := rec.Body.String()
-	for _, want := range []string{`href="folder/"`, `>folder/</a>`, `href="file.txt"`, `>file.txt</a>`} {
+	for _, want := range []string{`href="./folder/"`, `>folder/</a>`, `href="./file.txt"`, `>file.txt</a>`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("default listing does not contain %q", want)
 		}
