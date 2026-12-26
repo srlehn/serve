@@ -177,6 +177,50 @@ func TestDebugPageInBrowser(t *testing.T) {
 	}
 }
 
+// An app on the cable leads runs and sends records, but gets no files.
+func TestCableHasNoFiles(t *testing.T) {
+	script := filepath.Join(t.TempDir(), `runs.json`)
+	if err := os.WriteFile(script, []byte(`{"seconds": 1, "sender": {"module": 2, "area": "61x45", "fps": 10}, "runs": [{"name": "one"}]}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	data, lists := t.TempDir()+`/`, t.TempDir()
+	if err := os.WriteFile(filepath.Join(lists, `phone.json`), []byte(`{"runs": []}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	srv, dir := testServerWithDebug(t, log.New(io.Discard, ``, 0), `--browser-log`, `--decoder-diag`, data,
+		`--store-frames`, data, `--run-script`, script, `--run-lists`, lists)
+	if err := os.WriteFile(filepath.Join(dir, `f.txt`), []byte(`text`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		req   *http.Request
+		there bool
+	}{
+		{httptest.NewRequest(http.MethodGet, `/run/step?run=x&after=0`, nil), true},
+		{httptest.NewRequest(http.MethodPost, `/run/join`, strings.NewReader(`{}`)), true},
+		{httptest.NewRequest(http.MethodGet, fieldtest.ListsPath, nil), true},
+		{httptest.NewRequest(http.MethodPost, fieldtest.LogPath, strings.NewReader(`x`)), true},
+		{httptest.NewRequest(http.MethodPost, fieldtest.RecordsPath, strings.NewReader(`{}`)), true},
+		{httptest.NewRequest(http.MethodPost, fieldtest.FramesPath, nil), true},
+		{httptest.NewRequest(http.MethodGet, `/`, nil), false},
+		{httptest.NewRequest(http.MethodGet, `/f/`, nil), false},
+		{httptest.NewRequest(http.MethodGet, `/f/f.txt`, nil), false},
+		{httptest.NewRequest(http.MethodGet, `/jab/f.txt`, nil), false},
+		{httptest.NewRequest(http.MethodGet, `/qr/f.txt`, nil), false},
+		{httptest.NewRequest(http.MethodGet, `/.serve/archive?path=.`, nil), false},
+		{uploadRequest(t, `/upload`, `new.txt`, []byte(`text`)), false},
+	} {
+		rec := httptest.NewRecorder()
+		srv.cableHandler().ServeHTTP(rec, tt.req)
+		if there := rec.Code != http.StatusNotFound; there != tt.there {
+			t.Errorf("%s %s over the cable: %d", tt.req.Method, tt.req.URL.Path, rec.Code)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, `new.txt`)); err == nil {
+		t.Error("a file was uploaded over the cable")
+	}
+}
+
 func TestListsForAnApp(t *testing.T) {
 	lists := t.TempDir()
 	if err := os.WriteFile(filepath.Join(lists, `phone.json`), []byte(`{"runs": []}`), 0o644); err != nil {

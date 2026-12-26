@@ -96,10 +96,19 @@ func (s *server) debugRoutes(mux *http.ServeMux) {
 
 // debugServe takes the requests of an app that sends its records over the USB
 // cable too, for as long as serve runs.
-func (s *server) debugServe(handler http.Handler) {
+func (s *server) debugServe() {
 	if s.diag != nil {
-		go http.Serve(usblink.Listen(s.logger), handler)
+		go http.Serve(usblink.Listen(s.logger), s.cableHandler())
 	}
+}
+
+// cableHandler has only what a run and its records need. Any app on the phone
+// can take the port that serve looks for, also while the computer is in no
+// network, so the files and the upload stay out of its reach.
+func (s *server) cableHandler() http.Handler {
+	mux := http.NewServeMux()
+	s.debugRoutes(mux)
+	return mux
 }
 
 // debugPageData is what the page's debug parts read.

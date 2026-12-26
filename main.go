@@ -281,7 +281,7 @@ func runWebUI(args []string, output io.Writer) error {
 	serverErrors := make(chan error, 1)
 	go func() { serverErrors <- http.Serve(lnTLS, mux) }()
 	go func() { serverErrors <- http.Serve(ln, mux) }()
-	srv.debugServe(mux)
+	srv.debugServe()
 	return <-serverErrors
 }
 
