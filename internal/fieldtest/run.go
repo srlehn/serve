@@ -677,6 +677,9 @@ func (c *Conductor) setShow(show *runShow) {
 	}
 	show.over, show.end = context.WithCancel(context.Background())
 	show.onScreen = make(chan struct{})
+	if show.stream != nil {
+		c.diag.showsInRun(show.stream.FileID())
+	}
 	c.show = show
 	close(c.changed)
 	c.changed = make(chan struct{})

@@ -58,6 +58,9 @@ and reads these keys:
   can be of two codes, if the display changed while the picture was taken
 - `capture_ms`, the camera frame's time in Unix milliseconds
 - `outcome`, on a frame that was not read, where its decode stopped
+- `step`, in a hands-free run. If a record with it names a file that no run has
+  shown, the code was of somebody else. Then serve stores only `step`,
+  `capture_ms` and the outcome `foreign`
 
 Beside them, `<prefix><start>-display.jsonl` logs every JAB stream's `start`
 with its settings, each `symbol` with the index of its first part as it goes

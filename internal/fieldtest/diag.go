@@ -66,6 +66,8 @@ type Diag struct {
 	// lastRead is the stream the receiver read last; its unread
 	// frames carry no file ID and are counted there.
 	lastRead *liveStream
+	// ofRuns has the file IDs of all codes that hands-free runs showed.
+	ofRuns map[uint32]bool
 }
 
 // NewDiag returns diagnostics whose files begin with prefix.
@@ -77,6 +79,7 @@ func NewDiag(prefix string, logger *log.Logger) *Diag {
 		runPath:     prefix + start + `-run.jsonl`,
 		logger:      logger,
 		streams:     make(map[uint32][]*liveStream),
+		ofRuns:      make(map[uint32]bool),
 	}
 }
 
@@ -96,6 +99,35 @@ type decoderRecord struct {
 	CaptureMS int64 `json:"capture_ms"`
 	// Outcome says where the decode of an unread frame stopped.
 	Outcome string `json:"outcome"`
+	// Step is set in a hands-free run.
+	Step int64 `json:"step"`
+}
+
+// strangeRecord is what remains of the record of a hands-free run in which the
+// camera saw a code that is not of the runs. That code may be of anybody around,
+// and its file ID would let whoever has the file recognize it.
+type strangeRecord struct {
+	Step      int64  `json:"step"`
+	CaptureMS int64  `json:"capture_ms,omitempty"`
+	Outcome   string `json:"outcome"`
+}
+
+// strange tells whether a record is one for strangeRecord.
+func (d *Diag) strange(r decoderRecord) bool {
+	if r.Step == 0 || r.FileID == `` {
+		return false
+	}
+	id, _ := strconv.ParseUint(r.FileID, 16, 32)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return !d.ofRuns[uint32(id)]
+}
+
+// showsInRun notes that a hands-free run shows a file.
+func (d *Diag) showsInRun(fileID uint32) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.ofRuns[fileID] = true
 }
 
 // liveStream is a running /jab/ stream as the diagnostics see it.
@@ -508,7 +540,7 @@ func AppendFile(path string, data []byte) error {
 // parseDecoderRecords checks a batch line by line: every non-empty
 // line must be a JSON object whose keys serve reads are well formed.
 // It returns the lines to store and the records.
-func parseDecoderRecords(data []byte) ([]byte, []decoderRecord, error) {
+func (d *Diag) parseDecoderRecords(data []byte) ([]byte, []decoderRecord, error) {
 	var lines []byte
 	var batch []decoderRecord
 	for n, line := range bytes.Split(data, []byte{'\n'}) {
@@ -529,6 +561,9 @@ func parseDecoderRecords(data []byte) ([]byte, []decoderRecord, error) {
 		outside := func(seq int64) bool { return seq < 0 || seq > math.MaxUint32 }
 		if r.Seq != nil && outside(*r.Seq) || slices.ContainsFunc(r.Seqs, outside) {
 			return nil, nil, fmt.Errorf(`record %d: seq and seqs must be 0 to %d`, n+1, uint32(math.MaxUint32))
+		}
+		if d.strange(r) {
+			line, _ = json.Marshal(strangeRecord{r.Step, r.CaptureMS, `foreign`})
 		}
 		lines = append(append(lines, line...), '\n')
 		batch = append(batch, r)
@@ -578,7 +613,7 @@ func (d *Diag) decoderRecords(w http.ResponseWriter, req *http.Request) {
 		webui.RequestError(d.logger, w, req, http.StatusRequestEntityTooLarge, `record batch is too large`, nil)
 		return
 	}
-	lines, batch, err := parseDecoderRecords(data)
+	lines, batch, err := d.parseDecoderRecords(data)
 	if err != nil {
 		webui.RequestError(d.logger, w, req, http.StatusBadRequest, err.Error(), err)
 		return
