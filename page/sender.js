@@ -194,7 +194,7 @@ function stepDropdown(dropdown, direction) {
     const first = dropdown.options[0].value === '' ? 1 : 0;
     let current = dropdown.selectedIndex;
     if (first && !dropdown.value) {
-        const fallback = dropdown === qrECC ? 'Q' :
+        const fallback = dropdown === qrECC ? 'Q' : dropdown === jabLayout ? 'filled' :
             String(dropdown === jabColors ? defaultJABColors() : defaultJABECC());
         current = [...dropdown.options].findIndex(option => option.value === fallback);
     }

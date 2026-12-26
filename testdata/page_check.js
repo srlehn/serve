@@ -107,11 +107,14 @@
         const named = (layout = 'docked') => until('the default rate of ' + jabColorCount() + ' colors, ' + layout, () => jabFPS.placeholder === 'default (' + defaultFPS[layout][jabColorCount()] + ')');
         await named();
         if (senderOptions()) {
-            for (const [value, layout] of [['symbol', 'single'], ['filled', 'docked']]) {
+            for (const [value, layout] of [['symbol', 'single'], ['filled', 'docked'], ['', 'docked']]) {
                 jabLayout.value = value;
                 jabLayout.dispatchEvent(new Event('change'));
                 await named(layout);
             }
+            stepDropdown(jabLayout, -1);
+            check('a step from the default layout leaves it', jabLayout.value === 'symbol');
+            jabLayout.value = '';
         }
         // a build with two color counts has no menu for them
         for (const {value} of senderOptions() && jabColors ? [...jabColors.options].reverse() : []) {
