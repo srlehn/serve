@@ -115,7 +115,13 @@ async function startStream(link) {
     }
 }
 function stopSending() { streamRequest?.abort(); }
-// A browser may keep a page that was left, with its open requests, for
-// the way back, and serve would go on sending to it.
+// Nobody can scan a page that is not seen, and serve would go on encoding for
+// it, even for one that was left and that the browser keeps for the way back.
+// The next stream goes on with the parts after those of the last one.
+function followVisibility() {
+    if (document.hidden) stopSending();
+    else if (activeBarcodeLink && streamRequest.signal.aborted) startStream(activeBarcodeLink);
+}
+document.addEventListener('visibilitychange', followVisibility);
 window.addEventListener('pagehide', stopSending);
-window.addEventListener('pageshow', e => { if (e.persisted && activeBarcodeLink) startStream(activeBarcodeLink); });
+window.addEventListener('pageshow', followVisibility);

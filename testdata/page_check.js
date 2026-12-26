@@ -48,6 +48,29 @@
         closeSender();
     }
 
+    // Nobody scans a page that is not seen.
+    async function hiding() {
+        const turn = hidden => {
+            Object.defineProperty(document, 'hidden', {value: hidden, configurable: true});
+            document.dispatchEvent(new Event('visibilitychange'));
+        };
+        const link = document.querySelector('.barcode-transfer[data-transport-id="jab"][href*="file.txt"]').cloneNode();
+        link.href = link.href.replace('file.txt', 'large.bin') + '?fps=10';
+        openSender(link);
+        await until('a stream runs', () => qrFrameShown() && !stillCode);
+        const {signal} = streamRequest;
+        turn(true);
+        check('a hidden page stops its stream and keeps its code', signal.aborted && qrFrameShown());
+        const last = stream.toDataURL();
+        turn(false);
+        await until('it goes on once it is seen again', () => !streamRequest.signal.aborted && stream.toDataURL() !== last);
+        closeSender();
+        turn(true);
+        turn(false);
+        check('a closed sender stays closed', streamRequest.signal.aborted && !qrDialog.open);
+        delete document.hidden;
+    }
+
     // The actions of the folder's row are for what is selected.
     async function selection() {
         const box = name => listing.querySelector('.file-entry[data-name="' + name + '"] .select');
@@ -226,7 +249,7 @@
         check('the file is as it was', await (await fetch('/f/new.txt')).text() === 'new');
     }
 
-    for (const part of [transfers, selection, defaultRates, scanner, earlyName, recovery, uploads]) {
+    for (const part of [transfers, hiding, selection, defaultRates, scanner, earlyName, recovery, uploads]) {
         try { await part(); } catch (err) { check(part.name + ': ' + err.stack, false); }
     }
     await fetch('/page_check/result', {method: 'POST', body: lines.join('\n')});
