@@ -41,7 +41,20 @@ func TestDefaultFPSByColors(t *testing.T) {
 		{Plan{}, 20},
 		{Plan{Area: image.Pt(86, 66)}, 30},
 		{Plan{Area: image.Pt(86, 66), Single: true}, 20},
+		{Plan{Area: image.Pt(62, 62)}, 20}, // too small for more than one
+		{Plan{Area: image.Pt(63, 45)}, 30},
 	} {
+		symbols := 1
+		if tt.plan.Area != (image.Point{}) {
+			positions, _, err := fillArea(tt.plan.Area, tt.plan.Single)
+			if err != nil {
+				t.Fatal(err)
+			}
+			symbols = len(positions)
+		}
+		if (symbols > 1) != (tt.want == 30) {
+			t.Errorf("%+v has %d symbols", tt.plan, symbols)
+		}
 		if st, err := Encode(`f.bin`, []byte(`payload`), &Options{Plan: tt.plan, Fountain: true}); err != nil || st.Options().FPS != tt.want {
 			t.Errorf("%+v: %v frames a second, %v, want %v", tt.plan, st.Options().FPS, err, tt.want)
 		}

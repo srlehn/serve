@@ -127,7 +127,7 @@ if (jabModule) {
 const defaultQRRate = 2;
 // The rate that serve steers a stream to, where it does and tells.
 let steeredRate = 0;
-const defaultJABRate = () => steeredRate || tuned.rate || defaultFPS[jabLayout.value === 'filled' ? 'docked' : 'single'][jabColorCount()];
+const defaultJABRate = () => steeredRate || tuned.rate || defaultFPS[jabDocked() ? 'docked' : 'single'][jabColorCount()];
 function nameDefaultRate() {
     jabFPS.placeholder = 'default (' + defaultJABRate() + ')';
 }
@@ -350,6 +350,12 @@ function frameReady() {
 // meant to be tuned.
 const defaultModuleSizes = {4: 6, 8: 6, 16: 7, 32: 8, 64: 9, 128: 11, 256: 12};
 const smallestSymbol = 21;
+// jabDocked tells whether the code on the stage has more than one symbol, for
+// which a side has to hold three.
+function jabDocked() {
+    const {area, single} = jabGeometry();
+    return Boolean(area) && !single && Math.max(...area) >= 3 * smallestSymbol;
+}
 // quietZone returns the modules the white margin takes of each side of
 // the stage, half of them at each edge.
 function quietZone() {

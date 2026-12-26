@@ -66,6 +66,15 @@ func fillArea(area image.Point, single bool) (positions []int, versions []image.
 	return positions, versions, nil
 }
 
+// docked reports whether a code of the plan has more than one symbol. An area
+// that is too short for three each way holds only one.
+func (p Plan) docked() bool {
+	return !p.Single && max(p.Area.X, p.Area.Y) >= dockedLength
+}
+
+// dockedLength is the least length in modules that divide splits.
+const dockedLength = 3 * (4*minVersion + 17)
+
 // largest returns the largest side version that fits a length in modules.
 func largest(length int) int { return min((length-side(0))/4, maxVersion) }
 
@@ -73,7 +82,7 @@ func largest(length int) int { return min((length-side(0))/4, maxVersion) }
 // equal outer side version, the inner side nearest to half the length.
 // The outer version is 0 if the length holds only one symbol.
 func divide(length int) (outer, inner int) {
-	if length < 3*side(minVersion) {
+	if length < dockedLength {
 		return 0, largest(length)
 	}
 	// three sides add up to 4 modules per version step and 3*side(0)

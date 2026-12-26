@@ -233,7 +233,7 @@ func (o Options) withDefaults() (Options, error) {
 	if o.FPS == 0 {
 		o.FPS = 5
 		if o.Fountain {
-			o.FPS = fountainFPS(o.Plan.Colors, o.Plan.Area != (image.Point{}) && !o.Plan.Single)
+			o.FPS = fountainFPS(o.Plan.Colors, o.Plan.docked())
 		}
 	}
 	if o.Redundancy == 0 {
