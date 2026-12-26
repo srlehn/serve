@@ -14,8 +14,11 @@ ignores. A relative path counts from the checkout. Each run gets a new directory
 there, named by its start time, with the session log in `log/`. `diag/` and
 `frames/` appear with the first record or frame. `SERVE_RUN_SCRIPT`, set in the
 same places, is the script for `--run-script`, and `SERVE_RUN_LISTS` the
-directory for `--run-lists`. The target expects a TLS key and certificate at
-`~/.config/serve/tls/key.pem` and `~/.config/serve/tls/cert.pem`.
+directory for `--run-lists`. `SERVE_DIR`, set there too, is the directory to
+serve. Without it that is the checkout, where anyone who reaches serve can
+replace any file, also those that the next `make` runs. The target expects a TLS
+key and certificate at `~/.config/serve/tls/key.pem` and
+`~/.config/serve/tls/cert.pem`.
 
 ## Debug features
 
