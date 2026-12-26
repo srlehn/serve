@@ -569,11 +569,11 @@ addEventListener('DOMContentLoaded', () => {
 			Object.defineProperty(document, 'hidden', {value: true, configurable: true});
 			document.dispatchEvent(new Event('visibilitychange'));
 			delete document.hidden;
-		} else if (!button.hidden && button.textContent !== 'Start again' || text.includes('was left')) {
+		} else if (!button.hidden && !/again$/.test(button.textContent) || refused && !button.hidden || text.includes('was left')) {
 			button.click();
-		} else if (!button.hidden || text.startsWith('The test is over')) {
+		} else if (!button.hidden) {
 			clearInterval(person);
-			fetch('/told', {method: 'POST', body: text + ' ' + opened.map(track => track.readyState)});
+			fetch('/told', {method: 'POST', body: text + ' ' + button.textContent + ' ' + opened.map(track => track.readyState)});
 		}
 	}, 50);
 });
@@ -638,7 +638,7 @@ func TestScanInBrowser(t *testing.T) {
 	defer startBrowser(t, command, ts.URL+`/run/scan`)()
 	select {
 	case got := <-told:
-		if want := `The test is over. Thank you! You can close this page. ended,ended,ended,ended`; got != want {
+		if want := `The test is over. Thank you! You can close this page. Do it again ended,ended,ended,ended`; got != want {
 			t.Errorf("the page says %q, want %q", got, want)
 		}
 	case <-time.After(2 * time.Minute):

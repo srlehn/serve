@@ -230,7 +230,7 @@ button { font: inherit; padding: 12px 28px; border: 1px solid #888; border-radiu
         try {
             const {number, of} = await take(test);
             if (number < of) idle('Part ' + number + ' of ' + of + ' is done. Thank you!', 'Start part ' + (number + 1));
-            else idle('The test is over. Thank you! You can close this page.', '');
+            else idle('The test is over. Thank you! You can close this page.', 'Do it again');
         } catch (error) {
             idle(error.message, refused ? 'Load again' : 'Start again');
             fetch('/log', {method: 'POST', headers: {'Content-Type': 'text/plain; charset=utf-8'}, body: 'scan test: ' + error.message}).catch(() => {});
