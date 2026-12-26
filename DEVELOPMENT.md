@@ -230,6 +230,13 @@ An Android phone with USB debugging needs no package. After
 `adb reverse tcp:8000 tcp:8000` it reaches serve at `http://127.0.0.1:8000/`
 until it is unplugged.
 
+## Pictures on a phone without serve
+
+Where no serve takes the camera pictures of a test, an app has room for only a
+few. The package `framekeep` tells it which ones to give up, so that rare failures
+stay whenever they come, and the pictures of different phones can be compared. The
+app keeps the files, and the diagnostics of all frames.
+
 ## The page in an app
 
 An app can carry the page for devices that do not have the app. In a module
