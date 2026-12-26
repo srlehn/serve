@@ -147,16 +147,19 @@ var (
 )
 
 type server struct {
-	files       fs.FS
-	uploadRoot  *os.Root
-	placeUpload sync.Mutex // held while an upload takes its name
-	archiveRoot *os.Root
-	browser     *filebrowser.Handler
-	template    *template.Template
-	logger      *log.Logger
-	uploadLimit int64
-	iconICO     []byte
-	iconPNG     []byte
+	files      fs.FS
+	uploadRoot *os.Root
+	// uploadsApart is set if uploadRoot is not the served directory. All
+	// uploads then go right into it, from whatever folder of the page.
+	uploadsApart bool
+	placeUpload  sync.Mutex // held while an upload takes its name
+	archiveRoot  *os.Root
+	browser      *filebrowser.Handler
+	template     *template.Template
+	logger       *log.Logger
+	uploadLimit  int64
+	iconICO      []byte
+	iconPNG      []byte
 	debugFeatures
 	archiveStatuses archiveStatusStore
 	jabStreams      webui.JABStreams
@@ -241,6 +244,7 @@ func runWebUI(args []string, output io.Writer) error {
 	tlsKey := flags.String(`tls-key`, ``, "TLS private key PEM `FILE` (requires --tls-cert)")
 	var uploadLimit byteSizeValue
 	flags.Var(&uploadLimit, `upload-limit`, "maximum multipart upload request `SIZE`, e.g. 500MB or 2GiB (0 is unlimited)")
+	uploadDir := flags.String(`upload-dir`, ``, "store uploads in this existing `DIR` instead of the served directory")
 	debug := debugFlags(flags)
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -257,6 +261,13 @@ func runWebUI(args []string, output io.Writer) error {
 	srv, err := newServer(root.FS(), root, log.Default(), int64(uploadLimit))
 	if err != nil {
 		return err
+	}
+	if *uploadDir != `` {
+		if srv.uploadRoot, err = os.OpenRoot(*uploadDir); err != nil {
+			return fmt.Errorf(`upload directory: %w`, err)
+		}
+		defer srv.uploadRoot.Close()
+		srv.uploadsApart = true
 	}
 	if err := debug(srv); err != nil {
 		return err
@@ -829,14 +840,16 @@ func (s *server) barcodeSource(w http.ResponseWriter, req *http.Request, prefix 
 		// like the entry's own link
 		name, only = path.Join(name, only[0]), nil
 	}
-	if !fs.ValidPath(name) {
-		http.NotFound(w, req)
+	missing := func(err error) (payload.Source, bool) {
+		s.requestError(w, req, http.StatusNotFound, `it is not there any more, or serve may not read it`, err)
 		return nil, false
+	}
+	if !fs.ValidPath(name) {
+		return missing(fs.ErrInvalid)
 	}
 	file, info, err := fsopen.Open(s.files, name)
 	if err != nil {
-		http.NotFound(w, req)
-		return nil, false
+		return missing(err)
 	}
 	file.Close()
 	if info.IsDir() || only != nil {
@@ -850,15 +863,13 @@ func (s *server) barcodeSource(w http.ResponseWriter, req *http.Request, prefix 
 			},
 		})
 		if err != nil {
-			http.NotFound(w, req)
-			return nil, false
+			return missing(err)
 		}
 		return source, true
 	}
 	source, err := payload.OpenFile(s.files, name)
 	if err != nil {
-		http.NotFound(w, req)
-		return nil, false
+		return missing(err)
 	}
 	return source, true
 }
@@ -867,14 +878,15 @@ func (s *server) barcodeSource(w http.ResponseWriter, req *http.Request, prefix 
 // stream encodes, writing the per-request error response itself when
 // it fails. label names the transfer in error messages.
 func (s *server) barcodePayload(w http.ResponseWriter, req *http.Request, source payload.Source, label string) ([]byte, bool) {
+	tooLarge := fmt.Sprintf(`even compressed it is more than the %d MiB that go by %s`, maxBarcodeFileSize>>20, label)
 	if size, ok := source.Size(); ok && size > maxBarcodeFileSize {
-		s.requestError(w, req, http.StatusRequestEntityTooLarge, `file is too large for `+label+` transfer`, nil)
+		s.requestError(w, req, http.StatusRequestEntityTooLarge, tooLarge, payload.ErrTooLarge)
 		return nil, false
 	}
 	data, report, err := payload.ReadAll(req.Context(), source, maxBarcodeFileSize)
 	if err != nil {
 		if errors.Is(err, payload.ErrTooLarge) {
-			s.requestError(w, req, http.StatusRequestEntityTooLarge, `file is too large for `+label+` transfer`, nil)
+			s.requestError(w, req, http.StatusRequestEntityTooLarge, tooLarge, err)
 			return nil, false
 		}
 		s.requestError(w, req, http.StatusInternalServerError, `could not read file`, err)
@@ -1132,6 +1144,7 @@ type pageData struct {
 	ArchiveURL    string
 	DirActions    []pageAction
 	UploadURL     string
+	UploadsApart  bool // they do not go into the listed directory
 	QRURL         string
 	Scanner       scannerBackend   // initial selection
 	Scanners      []scannerBackend // every compiled-in scanner
@@ -1237,7 +1250,7 @@ func (s *server) renderDirectory(w io.Writer, req *http.Request, directory fileb
 	uploadURL := ``
 	if s.uploadRoot != nil {
 		uploadURL = `/upload`
-		if directory.Name != `.` {
+		if directory.Name != `.` && !s.uploadsApart {
 			uploadURL += `?` + url.Values{`dir`: {directory.Name}}.Encode()
 		}
 	}
@@ -1267,6 +1280,7 @@ func (s *server) renderDirectory(w io.Writer, req *http.Request, directory fileb
 	data.ArchiveURL = archiveURL(directory.Name)
 	data.DirActions = transferActions(backends, currentName, directory.Name, true)
 	data.UploadURL = uploadURL
+	data.UploadsApart = s.uploadsApart
 	data.QRURL = qrURL
 	data.HTTPSURL = httpsPageURL(req)
 	data.ShowQR = connectURL != ``
@@ -1357,7 +1371,11 @@ func (s *server) takeUpload(w http.ResponseWriter, req *http.Request, allowed fu
 		}
 		req.Body = http.MaxBytesReader(w, req.Body, s.uploadLimit)
 	}
-	dir, err := localName(req.URL.Query().Get(`dir`))
+	folder := req.URL.Query().Get(`dir`)
+	if s.uploadsApart {
+		folder = `` // it names one of the served directory
+	}
+	dir, err := localName(folder)
 	if err != nil {
 		s.requestError(w, req, http.StatusBadRequest, `invalid upload directory`, err)
 		return

@@ -236,6 +236,16 @@ window.addEventListener('resize', positionPicker);
 const senderFullscreen = document.querySelector('#senderFullscreen');
 const senderStage = qrDialog.querySelector('.qr-stage');
 const senderTitle = document.querySelector('#senderTitle');
+const senderItems = document.querySelector('.sender-items');
+// The names of what is sent together, which the caption only counts.
+function showItems(names) {
+    senderItems.hidden = names.length < 2;
+    senderItems.replaceChildren(...(senderItems.hidden ? [] : names).map(name => {
+        const item = document.createElement('li');
+        item.textContent = name;
+        return item;
+    }));
+}
 document.querySelector('#closeSenderButton').addEventListener('click', closeSender);
 // In fullscreen the code has the screen to itself. A browser that does
 // not let pages go fullscreen, as on iPhones, fills its window with it.

@@ -133,6 +133,7 @@ async function startOfflineSender(file, button) {
     const backend = button.dataset.transportId;
     activeBarcodeLink = button;
     caption.textContent = file.name;
+    showItems([...new Set((file.files || []).map(({path}) => path.split('/')[0]))]);
     senderTitle.textContent = backend === 'jab' ? 'Send JAB Code' : 'Send QR';
     qrOptions.hidden = !developerMode || backend !== 'qr';
     jabOptions.hidden = !developerMode || backend !== 'jab';

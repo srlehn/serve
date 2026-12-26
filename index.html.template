@@ -54,7 +54,8 @@
         </div>
         <ul class="file-list">
             <li class="file-entry current-directory" data-directory="1">
-                <span class="file-name"><svg class="file-type-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><use href="#file-icon-folder"/></svg><span title="Current directory">.</span></span>
+                <button type="button" id="clearSelection" title="Clear selection" aria-label="Clear selection" hidden>&times;</button>
+                <span class="file-name"><svg class="file-type-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><use href="#file-icon-folder"/></svg><span title="Current directory" aria-live="polite">.</span></span>
                 <span class="file-size size-column"></span>
                 <div class="row-actions">
                     <a class="file-action archive-download" href="{{.ArchiveURL}}" title="Download directory as archive" aria-label="download this directory as a compressed Unix archive"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><use href="#action-icon-archive"/></svg></a>
@@ -75,12 +76,12 @@
     </main>
     {{if not .Offline}}<div id="archiveNotices" class="archive-notices"></div>
     {{if .UploadURL}}<dialog id="uploadDialog" class="utility-dialog" aria-labelledby="uploadTitle">
-        <header><strong id="uploadTitle">Upload to {{.CurrentPath}}</strong><button type="button" class="close" data-close aria-label="Close upload" title="Close upload">&times;</button></header>
-        <form id="uploadForm" method="post" action="{{.UploadURL}}" enctype="multipart/form-data">
+        <header><strong id="uploadTitle">Upload{{if not .UploadsApart}} to {{.CurrentPath}}{{end}}</strong><button type="button" class="close" data-close aria-label="Close upload" title="Close upload">&times;</button></header>
+        <form id="uploadForm"{{if .UploadsApart}} data-apart{{end}} method="post" action="{{.UploadURL}}" enctype="multipart/form-data">
             <label for="file">Choose files</label>
             <input type="file" id="file" name="file" multiple>
             <label class="upload-confirm"><input type="checkbox" id="uploadConfirm" required> Replace existing files with matching names.</label>
-            <small>A cancelled or failed batch can leave files already uploaded.{{if .UploadLimit}} Request limit: {{.UploadLimit}} bytes.{{end}}</small>
+            <small>{{if .UploadsApart}}Uploads go into a folder of their own, which is not listed here. {{end}}A cancelled or failed batch can leave files already uploaded.{{if .UploadLimit}} Request limit: {{.UploadLimit}} bytes.{{end}}</small>
             <div class="dialog-actions"><button type="submit">Upload</button><button type="button" id="cancelUpload" disabled>Cancel upload</button><button type="button" id="refreshListing" hidden>Refresh listing</button></div>
             <p id="uploadStatus" role="status" aria-live="polite"></p>
         </form>
@@ -99,7 +100,7 @@
     </dialog>
     <dialog class="qr-dialog" aria-labelledby="senderTitle">
         {{if not .Offline}}{{with .DirectSender}}<a id="directSender" data-name="{{.Name}}" data-transport-id="{{.BackendID}}" hidden></a>{{end}}{{end}}
-        <header class="sender-header"><strong id="senderTitle">Send</strong><p class="qr-caption"></p><button type="button" id="senderFullscreen" title="Show only the code; a click on it or Escape brings this back">Fullscreen</button><button class="close" type="button" id="closeSenderButton" title="Close sender" aria-label="Close sender" autofocus>&times;</button></header>
+        <header class="sender-header"><strong id="senderTitle">Send</strong><p class="qr-caption"></p><ul class="sender-items" aria-label="What is sent" hidden></ul><button type="button" id="senderFullscreen" title="Show only the code; a click on it or Escape brings this back">Fullscreen</button><button class="close" type="button" id="closeSenderButton" title="Close sender" aria-label="Close sender" autofocus>&times;</button></header>
         <div class="qr-stage">
             <canvas role="img" aria-label="Optical transfer stream" width="1" height="1"></canvas>
             <p class="qr-status" role="status" aria-live="polite" hidden></p>

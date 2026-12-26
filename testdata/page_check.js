@@ -44,7 +44,7 @@
         const missing = document.querySelector('.barcode-transfer[href*="file.txt"]').cloneNode();
         missing.href = missing.href.replace('file.txt', 'missing.txt');
         openSender(missing);
-        await until('a missing file is reported', () => qrStatus.textContent.startsWith('Could not prepare') && !qrStatus.hidden);
+        await until('a missing file is reported', () => qrStatus.textContent.startsWith('Could not prepare') && qrStatus.textContent.includes(': it is not there') && !qrStatus.hidden);
         closeSender();
     }
 
@@ -52,14 +52,18 @@
     async function selection() {
         const box = name => listing.querySelector('.file-entry[data-name="' + name + '"] .select');
         const links = [...folderRow.querySelectorAll('a')], before = links.map(link => link.href);
+        const color = row => getComputedStyle(row).backgroundColor, plain = color(folderRow);
         const chosen = () => links.map(link => new URL(link.href).searchParams.getAll('file').sort().join());
         box('file.txt').click();
         check('one selected file goes by itself', chosen().every(names => names === 'file.txt') && selectAll.indeterminate);
         box('large.bin').click();
         check('two are selected', chosen().every(names => names === 'file.txt,large.bin') && folderName.textContent === '2 selected');
+        document.activeElement.blur(); // a row with the focus stands out too
+        check('the row that sends them stands out', color(folderRow) !== plain && color(folderRow) !== color(box('file.txt').closest('.file-entry')));
         const jab = links.find(link => link.dataset.transportId === 'jab');
         jab.click();
         await until('the selection is sent', () => qrDialog.open && qrFrameShown() && caption.textContent === '2 items');
+        check('the sender names them', [...senderItems.children].map(item => item.textContent).sort().join() === 'file.txt,large.bin' && !senderItems.hidden);
         closeSender();
         const archive = await fetch(links.find(link => link.matches('.archive-download')).href);
         check('the selection is downloaded', archive.ok && archive.headers.get('Content-Disposition').includes('files.tar.zst'));
@@ -69,7 +73,9 @@
         selectAll.click();
         check('all are selected', selectAll.checked && boxes.every(box => box.checked) && chosen().every(names => names === 'file.txt,large.bin'));
         selectAll.click();
-        check('nothing is selected', links.every((link, i) => link.href === before[i]) && folderName.textContent === '.');
+        box('file.txt').click();
+        clearSelection.click();
+        check('nothing is selected', clearSelection.hidden && color(folderRow) === plain && links.every((link, i) => link.href === before[i]) && folderName.textContent === '.');
     }
 
     // The empty rate field names the rate that serve then sends at.

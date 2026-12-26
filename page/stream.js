@@ -26,6 +26,7 @@ function barcodeURL(link) {
 function openSender(link) {
     clearCode();
     caption.textContent = link.dataset.name;
+    showItems(new URL(link.href, location.href).searchParams.getAll('file'));
     activeBarcodeLink = link;
     senderTitle.textContent = link.dataset.transportId === 'jab' ? 'Send JAB Code' : 'Send QR';
     qrOptions.hidden = !senderOptions() || link.dataset.transportId !== 'qr';
@@ -69,9 +70,13 @@ async function startStream(link) {
     const {signal} = streamRequest = new AbortController();
     watchDefaultRate(link);
     showPreparing();
+    let reason = '';
     try {
         const response = await fetch(barcodeURL(link), {cache: 'no-store', signal});
-        if (!response.ok) throw new Error(response.statusText);
+        if (!response.ok) {
+            reason = ': ' + (await response.text()).trim();
+            throw new Error(response.statusText);
+        }
         const [width, height] = response.headers.get('Code-Size').split('x').map(Number);
         const still = response.headers.has('Code-Still');
         const reader = response.body.getReader();
@@ -92,7 +97,7 @@ async function startStream(link) {
         }
     } catch {
         if (signal.aborted) return;
-        senderFailed((qrFrameShown() ? 'Lost the stream of ' : 'Could not prepare ') + caption.textContent);
+        senderFailed((qrFrameShown() ? 'Lost the stream of ' : 'Could not prepare ') + caption.textContent + reason);
     }
 }
 function stopSending() { streamRequest?.abort(); }

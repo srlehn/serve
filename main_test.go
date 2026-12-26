@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"image"
 	"io"
@@ -274,6 +275,71 @@ func TestInterruptedUploadIsARequestErrorAndAtomic(t *testing.T) {
 	}
 	if got := logs.String(); !strings.Contains(got, `upload path="photo.png" bytes=8`) {
 		t.Fatalf("successful upload log = %q", got)
+	}
+}
+
+// With a directory for uploads, no folder of the page leads into the served
+// one, which nobody may change then.
+func TestUploadsApart(t *testing.T) {
+	srv, dir := testServer(t)
+	if err := os.Mkdir(filepath.Join(dir, `sub`), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	apart := t.TempDir()
+	root, err := os.OpenRoot(apart)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	srv.uploadRoot, srv.uploadsApart = root, true
+	mux := srv.mux()
+	page := httptest.NewRecorder()
+	mux.ServeHTTP(page, httptest.NewRequest(http.MethodGet, `/f/sub/`, nil))
+	if body := page.Body.String(); !strings.Contains(body, `action="/upload"`) || !strings.Contains(body, `data-apart`) {
+		t.Error(`the page of a folder offers to upload into it`)
+	}
+	for _, target := range []string{`/upload`, `/upload?dir=sub`, `/upload?dir=missing`} {
+		name := strconv.Itoa(len(target)) + `.txt`
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, uploadRequest(t, target, name, []byte(target)))
+		if got, err := os.ReadFile(filepath.Join(apart, name)); rec.Code != http.StatusNoContent || err != nil || string(got) != target {
+			t.Errorf("%s: status %d, stored %q, %v", target, rec.Code, got, err)
+		}
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+		t.Errorf("the served directory has %v, %v", entries, err)
+	}
+}
+
+// Why a transfer cannot start is told to the person and logged.
+func TestSenderTellsWhyItFails(t *testing.T) {
+	var logs bytes.Buffer
+	srv, dir := testServerWithOptions(t, log.New(&logs, ``, 0), 0)
+	if err := os.WriteFile(filepath.Join(dir, `a`), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	large, err := os.Create(filepath.Join(dir, `large`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(large.Truncate(maxBarcodeFileSize+1), large.Close()); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		target, says string
+		status       int
+	}{
+		{`/jab/large?module=6&area=125x70`, `MiB`, http.StatusRequestEntityTooLarge},
+		{`/qr/large`, `MiB`, http.StatusRequestEntityTooLarge},
+		{`/jab/?file=a&file=gone&module=6&area=125x70`, `not there`, http.StatusNotFound},
+		{`/qr/gone`, `not there`, http.StatusNotFound},
+	} {
+		logs.Reset()
+		rec := httptest.NewRecorder()
+		srv.mux().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tt.target, nil))
+		if rec.Code != tt.status || !strings.Contains(rec.Body.String(), tt.says) || logs.Len() == 0 {
+			t.Errorf("%s: status %d, says %q, log %q", tt.target, rec.Code, rec.Body, logs.String())
+		}
 	}
 }
 

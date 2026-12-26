@@ -52,22 +52,23 @@ run: wasm
 # directory of its own under $SERVE_RUN_DIR, and with $SERVE_RUN_SCRIPT it
 # leads hands-free runs. It offers the scripts in $SERVE_RUN_LISTS to an app
 # that leads its own. It serves $SERVE_DIR, as whoever reaches it can replace
-# any served file, and in the checkout that is this one too. .env may set all
-# four, and the environment wins. The run's mkdir goes without -p so that it
+# any served file, and in the checkout that is this one too. Uploads, such as the
+# results of runs that an app led, go to $SERVE_UPLOAD_DIR if it is set. .env may
+# set all five, and the environment wins. The run's mkdir goes without -p so that it
 # fails on a directory that exists, and no run writes into the files of
 # another. With pipefail the target fails if serve does, and not only if tee
 # does.
 serve: SHELL := bash
 serve: wasm
 	CGO_ENABLED=0 $(GO) build $(GOFLAGS_RELEASE) -tags=$(JAB_TAGS),serve_debug -o serve-debug .
-	@set -o pipefail; served=$$SERVE_DIR; dir=$$SERVE_RUN_DIR; script=$$SERVE_RUN_SCRIPT; lists=$$SERVE_RUN_LISTS; [ ! -f .env ] || . ./.env; \
-	served=$${served:-$$SERVE_DIR}; SERVE_RUN_DIR=$${dir:-$$SERVE_RUN_DIR}; script=$${script:-$$SERVE_RUN_SCRIPT}; lists=$${lists:-$$SERVE_RUN_LISTS}; \
+	@set -o pipefail; served=$$SERVE_DIR; uploads=$$SERVE_UPLOAD_DIR; dir=$$SERVE_RUN_DIR; script=$$SERVE_RUN_SCRIPT; lists=$$SERVE_RUN_LISTS; [ ! -f .env ] || . ./.env; \
+	served=$${served:-$$SERVE_DIR}; uploads=$${uploads:-$$SERVE_UPLOAD_DIR}; SERVE_RUN_DIR=$${dir:-$$SERVE_RUN_DIR}; script=$${script:-$$SERVE_RUN_SCRIPT}; lists=$${lists:-$$SERVE_RUN_LISTS}; \
 	checkout=$$PWD; absolute() { case $$1 in ''|/*) echo "$$1";; *) echo "$$checkout/$$1";; esac; }; \
-	script=$$(absolute "$$script"); lists=$$(absolute "$$lists"); served=$$(absolute "$${served:-.}"); \
+	script=$$(absolute "$$script"); lists=$$(absolute "$$lists"); served=$$(absolute "$${served:-.}"); uploads=$$(absolute "$$uploads"); \
 	[ -d "$$served" ] || { echo "SERVE_DIR: $$served is no directory" >&2; exit 1; }; \
-	mkdir -p "$${SERVE_RUN_DIR:?must name the directory that takes the runs}" && \
+	mkdir -p "$${SERVE_RUN_DIR:?must name the directory that takes the runs}" $${uploads:+"$$uploads"} && \
 	time=$$(date +%Y.%m.%d_%T) && run="$$(absolute "$$SERVE_RUN_DIR")/$$time" && mkdir "$$run" && mkdir "$$run/log" && cd "$$served" && \
-	"$$checkout/serve-debug" webui --browser-log --tls-key ~/.config/serve/tls/key.pem --tls-cert ~/.config/serve/tls/cert.pem --decoder-diag "$$run/diag/" --store-frames "$$run/frames/" $${script:+--run-script "$$script"} $${lists:+--run-lists "$$lists"} 2>&1 | tee "$$run/log/serve_session_$$time.log"
+	"$$checkout/serve-debug" webui --browser-log --tls-key ~/.config/serve/tls/key.pem --tls-cert ~/.config/serve/tls/cert.pem --decoder-diag "$$run/diag/" --store-frames "$$run/frames/" $${script:+--run-script "$$script"} $${lists:+--run-lists "$$lists"} $${uploads:+--upload-dir "$$uploads"} 2>&1 | tee "$$run/log/serve_session_$$time.log"
 
 test: wasm
 	$(GO) vet -tags=$(JAB_TAGS) ./...
