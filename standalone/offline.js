@@ -60,6 +60,12 @@ async function addEntry(entry, path, folder) {
     }
 }
 async function sendDropped(entries) {
+    const twice = entries.find((entry, i) => entries.findIndex(({name}) => name === entry.name) < i);
+    if (twice) {
+        // one of them would take the place of the other in the archive
+        alert('Two of these are named ' + twice.name + '. Send them one after the other.');
+        return;
+    }
     const single = entries.length === 1 && entries[0];
     const folder = {name: single ? single.name : 'files', size: 0, files: []};
     try {

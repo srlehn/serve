@@ -43,19 +43,31 @@ function neighbors(setting) {
 //
 // Two readings of the same setting differ by more than two good settings do, so
 // each one is compared with the best twice, in turns, which also evens out a
-// phone that moves meanwhile.
+// phone that moves meanwhile. A comparison that lacks a reading says nothing.
 async function calibrate(state, show, measure) {
     const read = setting => { show(setting); return measure(); };
-    const tried = new Set([JSON.stringify(state.best)]);
+    const tried = new Set([JSON.stringify(state.best)]), unseen = new Set();
     while (true) {
         const other = neighbors(state.best).find(setting => !tried.has(JSON.stringify(setting)));
         if (!other) break;
+        const key = JSON.stringify(other);
         const before = await read(state.best);
         if (before === null) continue;
-        tried.add(JSON.stringify(other));
         const first = await read(other);
-        if (first < 0.7 * before) continue;
-        const second = await read(other), after = await read(state.best);
+        if (first !== null && first < 0.7 * before) {
+            tried.add(key);
+            continue;
+        }
+        const second = first === null ? null : await read(other), after = await read(state.best);
+        if (after === null) continue;
+        if (second === null) {
+            // The phone looked away for a moment, or it cannot read the other
+            // setting at all. Only another try tells.
+            if (unseen.has(key)) tried.add(key);
+            unseen.add(key);
+            continue;
+        }
+        tried.add(key);
         if (first + second > 1.05 * (before + after)) state.best = other;
     }
     show(state.best);

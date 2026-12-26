@@ -151,6 +151,43 @@ fetch('/file').then(r => r.arrayBuffer()).then(data => {
 	sendDropped([folder('a folder', file('a file.bin', data), folder('empty'), folder('in it', file('none'), file('text', 'text')))]);
 });`
 
+// dropTwice drops two files of one name, and sends what the page says of it as
+// the name of another file.
+const dropTwice = `
+const file = (name, content) => ({name, isFile: true, file: done => done(new File([content], name))});
+alert = text => sendDropped([file(text, 'text')]);
+sendDropped([file('same.txt', 'one'), file('other.txt', ''), file('same.txt', 'two')]);`
+
+// calibrateWithGaps calibrates with a phone that looks away during one reading,
+// a different one each time, and once with settings that it never reads. It
+// sends the outcome as the name of a file.
+const calibrateWithGaps = `
+(async () => {
+	const start = {colors: 8, px: 6, ecc: 3, rate: 10};
+	const arrives = ({colors, px, ecc, rate}) => 100 * (1 - Math.abs(rate - 17.5) / 20) * (1 - Math.abs(px - 6) / 5) * (ecc === 3 ? 1 : 0.85) * (colors === 8 ? 1 : 0.95);
+	const find = async sees => {
+		const state = {best: start};
+		let setting, n = 0;
+		await calibrate(state, next => { setting = next; }, async () => {
+			if (n > 500) throw new Error('it does not end');
+			return sees(n++, setting) ? arrives(setting) : null;
+		});
+		return JSON.stringify(state.best);
+	};
+	let outcome = 'as well';
+	try {
+		const want = await find(() => true);
+		for (let gap = 0; gap < 40; gap++) {
+			const got = await find(n => n !== gap);
+			if (got !== want) outcome = 'without reading ' + gap + ' ' + got;
+		}
+		if (await find((_, {px}) => px >= 6) !== want) outcome = 'with unreadable settings';
+	} catch (error) {
+		outcome = error.message;
+	}
+	sendDropped([{name: outcome, isFile: true, file: done => done(new File(['text'], outcome))}]);
+})();`
+
 // tellSetting has the page calibrate in a hurry. It adds the setting on screen
 // to the page's questions, for the test to answer as a phone would that reads it.
 const tellSetting = `
@@ -210,6 +247,16 @@ func TestSenderInBrowser(t *testing.T) {
 		}
 	})
 
+	t.Run("calibration with gaps", func(t *testing.T) {
+		if name, _ := send(t, calibrateWithGaps); name != `as well` {
+			t.Errorf("the page calibrates %s", name)
+		}
+	})
+	t.Run("two files of one name", func(t *testing.T) {
+		if name, _ := send(t, dropTwice); !strings.HasPrefix(name, `Two of these are named same.txt.`) {
+			t.Errorf("received %q", name)
+		}
+	})
 	t.Run("chosen file", func(t *testing.T) {
 		if name, data := send(t, chooseFile); name != `a file.bin` || !bytes.Equal(data, file) {
 			t.Errorf("received %q with %d bytes", name, len(data))
