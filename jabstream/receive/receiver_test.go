@@ -326,6 +326,59 @@ func TestReceiverKeepsForATime(t *testing.T) {
 	})
 }
 
+// A sender that one films for long brings nothing new in the end, and its
+// transfer stays all the same.
+func TestReceiverKeepsWhatItSees(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		id, codes := sealedStream(t, `f.bin`, noise(9000))
+		options := ReceiverOptions{Limits: Limits{Streams: 2}, Dir: t.TempDir(), KeepFor: time.Hour}
+		r := receiver(t, options)
+		add(t, r, codes[:3])
+		if err := r.Save(); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(options.Dir, filesIn(t, options.Dir)[0])
+		stat := func() os.FileInfo {
+			info, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return info
+		}
+		first, times := stat(), make(map[time.Time]bool)
+		for range 90 * 6 {
+			time.Sleep(10 * time.Second)
+			add(t, r, codes[:1])
+			synctest.Wait()
+			times[stat().ModTime()] = true
+		}
+		if last := r.Transfers()[0].Last; !last.Equal(time.Now()) {
+			t.Errorf("last seen %v ago", time.Since(last))
+		}
+		if !os.SameFile(first, stat()) || len(times) > 91 {
+			t.Errorf("the file has %d times and is the first one: %t", len(times), os.SameFile(first, stat()))
+		}
+		if err := r.Save(); err != nil {
+			t.Fatal(err)
+		}
+		if got := receiver(t, options).Transfers(); len(got) != 1 || !got[0].Last.Equal(time.Now()) {
+			t.Errorf("a later receiver has %+v", got)
+		}
+
+		// room is made by the one not seen for the longest time
+		_, second := sealedStream(t, `g.bin`, noise(9001))
+		_, third := sealedStream(t, `h.bin`, noise(9002))
+		add(t, r, second[:3])
+		time.Sleep(time.Second)
+		add(t, r, codes[:1])
+		time.Sleep(time.Second)
+		add(t, r, third[:3])
+		if got := r.Transfers(); len(got) != 2 || got[1].FileID != id {
+			t.Errorf("transfers left: %+v", got)
+		}
+	})
+}
+
 func TestReceiverDamagedFiles(t *testing.T) {
 	_, codes := sealedStream(t, `f.bin`, noise(90000))
 	dir := t.TempDir()

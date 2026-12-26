@@ -19,6 +19,9 @@ const (
 	// of a transfer.
 	savePause = 2 * time.Second
 	saveShare = 20
+	// seenPause is the least time between two notes that nobody asked for of
+	// when a transfer was seen without a new part.
+	seenPause = time.Minute
 	// maxStoredFrame is above what Collector.Frames returns.
 	maxStoredFrame = 1 << 16
 	newSuffix      = `.new`
@@ -26,7 +29,7 @@ const (
 
 // store is the folder of a receiver. A file holds the frames of a transfer,
 // each after its length in four bytes, is named by the ID in 8 hexadecimal
-// digits and is as old as the last new part.
+// digits and is as old as the last code.
 type store struct {
 	dir     string // empty for none
 	keepFor time.Duration
@@ -83,7 +86,7 @@ func (r *Receiver) open() error {
 		r.restore(f.id)
 	}
 	for _, t := range r.transfers {
-		t.changed = false
+		t.changed, t.stored = false, t.Last
 	}
 	r.store.next = time.Now().Add(savePause)
 	return nil
@@ -193,6 +196,14 @@ func (r *Receiver) save(id uint32) error {
 		return nil
 	}
 	if !t.changed {
+		if !t.Last.After(t.stored) {
+			return nil
+		}
+		if err := os.Chtimes(r.store.path(id), t.Last, t.Last); err != nil {
+			t.changed = true // the file may be gone
+			return err
+		}
+		t.stored = t.Last
 		return nil
 	}
 	frames := r.collector.Frames(id)
@@ -207,6 +218,7 @@ func (r *Receiver) save(id uint32) error {
 	if err == nil && r.transfers[id] == t {
 		// the app may be ended at any time, and has the old file until then
 		if err = os.Rename(path+newSuffix, path); err == nil {
+			t.stored = last
 			return nil
 		}
 	}
@@ -229,11 +241,12 @@ func writeFrames(path string, frames [][]byte, last time.Time) error {
 	return errors.Join(out.Flush(), file.Close(), os.Chtimes(path, last, last))
 }
 
-// saveSoon saves in the background if t has changed and the last save is long
-// enough ago. An error is left to the next Save, which tries again.
+// saveSoon saves in the background if t has changed, or was seen for a while,
+// and the last save is long enough ago. An error is left to the next Save, which
+// tries again.
 func (r *Receiver) saveSoon(t *transfer) {
 	s := &r.store
-	if s.dir == `` || s.keepFor <= 0 || !t.changed || s.saving || time.Now().Before(s.next) {
+	if s.dir == `` || s.keepFor <= 0 || !t.changed && t.Last.Sub(t.stored) < seenPause || s.saving || time.Now().Before(s.next) {
 		return
 	}
 	s.saving = true

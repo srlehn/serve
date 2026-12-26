@@ -36,14 +36,14 @@ var (
 // ReceiverOptions configures a Receiver.
 type ReceiverOptions struct {
 	// Limits bounds what the unfinished transfers hold together. Without
-	// room for a code, the transfers that have waited the longest for a new
-	// part are dropped, but only if that makes room.
+	// room for a code, the transfers not seen for the longest time are
+	// dropped, but only if that makes room.
 	Limits Limits
 	// Dir, if set, is a folder for this receiver alone, in which it keeps
 	// the unfinished transfers for a receiver made later. It is made if it
 	// is missing.
 	Dir string
-	// KeepFor is how long after its last new part a transfer stays in Dir.
+	// KeepFor is how long after its last code a transfer stays in Dir.
 	KeepFor time.Duration
 }
 
@@ -68,8 +68,9 @@ type Receiver struct {
 type transfer struct {
 	Transfer
 	meter    meter
-	restored int  // parts that came from the store
-	changed  bool // since it was stored
+	restored int       // parts that came from the store
+	changed  bool      // since it was stored
+	stored   time.Time // that of its file
 }
 
 // finished is what remains of a transfer that has all of its parts. The ID
@@ -88,7 +89,8 @@ type Transfer struct {
 	// Name and Size are the file's, once known.
 	Name string
 	Size int64
-	// Last is when the last new part came.
+	// Last is when its last code came, also one without a new part: whoever
+	// films a sender has not given up the file.
 	Last time.Time
 }
 
@@ -238,9 +240,9 @@ func (r *Receiver) take(p Progress, at time.Time) *transfer {
 	t.Have, t.Total, t.Name, t.Size = p.Have, p.Total, p.Name, p.Size
 	if p.New > 0 {
 		t.changed = true
-		if at.After(t.Last) {
-			t.Last = at
-		}
+	}
+	if at.After(t.Last) {
+		t.Last = at
 	}
 	return t
 }
@@ -261,8 +263,7 @@ func (r *Receiver) Forget(fileID uint32) {
 	r.drop(fileID)
 }
 
-// Transfers returns the unfinished transfers, the one with the last new part
-// first.
+// Transfers returns the unfinished transfers, the one seen last first.
 func (r *Receiver) Transfers() []Transfer {
 	r.mu.Lock()
 	defer r.mu.Unlock()
