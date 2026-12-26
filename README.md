@@ -5,10 +5,15 @@ a scannable JAB Code animation.
 
 ## Web UI
 
-```
+```sh
+git clone https://github.com/srlehn/serve
+make -C serve build
 cd the/directory
-go run github.com/srlehn/serve@latest webui
+/path/to/serve/serve webui
 ```
+
+A build needs Go and `make`, as it first compiles the scanners of the page. So
+`go run` and `go install` with the address of the module do not work.
 
 Run `serve webui` from the directory you want to share. It listens on `:8000`
 (HTTP) and `:8443` (HTTPS, self-signed) and prints the reachable URLs with
