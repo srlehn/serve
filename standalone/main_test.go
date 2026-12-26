@@ -151,6 +151,15 @@ fetch('/file').then(r => r.arrayBuffer()).then(data => {
 	sendDropped([folder('a folder', file('a file.bin', data), folder('empty'), folder('in it', file('none'), file('text', 'text')))]);
 });`
 
+// chooseFolder gives the page a chosen folder. Only a person can choose one, so
+// the files get their paths here.
+const chooseFolder = `
+fetch('/file').then(r => r.arrayBuffer()).then(data => {
+	const file = (path, ...content) => Object.defineProperty(new File(content, path.split('/').at(-1), {lastModified: 1e12}), 'webkitRelativePath', {value: path});
+	Object.defineProperty(localFolder, 'files', {value: [file('a folder/a file.bin', data), file('a folder/in it/none'), file('a folder/in it/text', 'text')]});
+	localFolder.dispatchEvent(new Event('change'));
+});`
+
 // Files of one name, which come from several folders, chosen and dropped.
 const (
 	chooseSeveral = `
@@ -283,34 +292,38 @@ func TestSenderInBrowser(t *testing.T) {
 			t.Errorf("received %q with %d bytes", name, len(data))
 		}
 	})
-	t.Run("dropped folder", func(t *testing.T) {
-		name, data := send(t, dropFolder)
-		if name != `a folder.tar.zst` {
-			t.Errorf("received %q", name)
-		}
-		dir := t.TempDir()
-		root, err := os.OpenRoot(dir)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer root.Close()
-		if report, err := unixarchive.Extract(t.Context(), root, bytes.NewReader(data), unixarchive.ExtractLimits{}); err != nil || report.WarningCount() > 0 {
-			t.Fatalf("%+v, %v", report, err)
-		}
-		want := map[string]string{`a folder/a file.bin`: string(file), `a folder/in it/none`: ``, `a folder/in it/text`: `text`}
-		for name, content := range want {
-			got, err := root.ReadFile(name)
-			if err != nil || string(got) != content {
-				t.Errorf("%s has %d bytes, %v", name, len(got), err)
+	for what, script := range map[string]string{"chosen folder": chooseFolder, "dropped folder": dropFolder} {
+		t.Run(what, func(t *testing.T) {
+			name, data := send(t, script)
+			if name != `a folder.tar.zst` {
+				t.Errorf("received %q", name)
 			}
-			if info, err := root.Stat(name); err != nil || !info.ModTime().Equal(time.UnixMilli(1e12)) {
-				t.Errorf("%s has another time, %v", name, err)
+			root, err := os.OpenRoot(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
 			}
-		}
-		if info, err := root.Stat(`a folder/empty`); err != nil || !info.IsDir() {
-			t.Errorf("the empty folder is not there, %v", err)
-		}
-	})
+			defer root.Close()
+			if report, err := unixarchive.Extract(t.Context(), root, bytes.NewReader(data), unixarchive.ExtractLimits{}); err != nil || report.WarningCount() > 0 {
+				t.Fatalf("%+v, %v", report, err)
+			}
+			want := map[string]string{`a folder/a file.bin`: string(file), `a folder/in it/none`: ``, `a folder/in it/text`: `text`}
+			for name, content := range want {
+				got, err := root.ReadFile(name)
+				if err != nil || string(got) != content {
+					t.Errorf("%s has %d bytes, %v", name, len(got), err)
+				}
+				if info, err := root.Stat(name); err != nil || !info.ModTime().Equal(time.UnixMilli(1e12)) {
+					t.Errorf("%s has another time, %v", name, err)
+				}
+			}
+			if script == chooseFolder {
+				return // a browser does not tell of empty folders there
+			}
+			if info, err := root.Stat(`a folder/empty`); err != nil || !info.IsDir() {
+				t.Errorf("the empty folder is not there, %v", err)
+			}
+		})
+	}
 }
 
 // postDrawn posts each code of a run as the page puts it on its canvas.

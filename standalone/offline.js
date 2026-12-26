@@ -24,30 +24,36 @@ function storeFrame() {}
 // The sender dialog, frame geometry, fullscreen and close handling are
 // shared with the HTTP page. Only the frame source differs.
 const localFile = document.querySelector('#localFile');
+const localFolder = document.querySelector('#localFolder');
+const folderButton = document.querySelector('#folderButton');
 const sendButtons = [...document.querySelectorAll('.offline-send')];
 let sender, senderTimer, sendGeneration = 0;
 // The sender's program and the GPU take long to start. A choice of files takes
 // longer, so they start with it, and not already for one who only looks at the
 // page.
 let spare;
-localFile.addEventListener('click', () => {
-    if (spare) return;
-    spare = offlineWorker('send');
-    spare.postMessage({type: 'warm'});
-});
-localFile.addEventListener('cancel', () => {
-    spare?.terminate();
-    spare = null;
-});
+for (const input of [localFile, localFolder]) {
+    input.addEventListener('click', () => {
+        if (spare) return;
+        spare = offlineWorker('send');
+        spare.postMessage({type: 'warm'});
+    });
+    input.addEventListener('cancel', () => {
+        spare?.terminate();
+        spare = null;
+    });
+}
 // With one way to send a file its button asks for the file, and there is
 // nothing left to choose after that.
 const oneWay = sendButtons.length === 1;
 // What to send: a File, or a folder as {name, size, files} with a path and a
 // File for each file in it, and a path alone for each folder.
 let chosen, lastButton = sendButtons[0];
-function choose(item) {
+// The browser names the chosen files beside its own button, but not a folder.
+function choose(item, folderName = 'Folder') {
     chosen = item;
     for (const button of sendButtons) button.disabled = !oneWay && !chosen;
+    if (!oneWay) folderButton.querySelector('span').textContent = folderName;
 }
 // ownNames numbers the names that come again, as from two folders of a phone's
 // photos, in the way of the apps. In an archive one file would take the place of
@@ -65,16 +71,40 @@ function ownNames(names) {
     });
 }
 // Several files go as a folder.
-function chooseLocal() {
-    const files = [...localFile.files], names = ownNames(files.map(({name}) => name));
+function chooseFiles(files) {
+    const names = ownNames(files.map(({name}) => name));
     choose(files.length < 2 ? files[0] : {
         name: 'files', size: files.reduce((sum, {size}) => sum + size, 0), files: files.map((file, i) => ({path: names[i], file}))});
 }
-localFile.addEventListener('change', () => {
-    chooseLocal();
+// A browser gives the files of a folder with their paths, and tells nothing of
+// the folders in it. One that only knows files here gives them without a path.
+function chooseFolder(files) {
+    const name = files[0]?.webkitRelativePath.split('/')[0];
+    if (!name) { chooseFiles(files); return; }
+    const folder = {name, size: 0, files: []}, seen = new Set();
+    for (const file of files) {
+        const path = file.webkitRelativePath.slice(name.length + 1);
+        for (let end = path.indexOf('/'); end > 0; end = path.indexOf('/', end + 1)) {
+            const parent = path.slice(0, end);
+            if (!seen.has(parent)) folder.files.push({path: parent});
+            seen.add(parent);
+        }
+        folder.files.push({path, file});
+        folder.size += file.size;
+    }
+    localFile.value = '';
+    choose(folder, name);
+}
+for (const [input, take] of [[localFile, chooseFiles], [localFolder, chooseFolder]]) input.addEventListener('change', () => {
+    take([...input.files]);
     if (oneWay && chosen) startOfflineSender(chosen, lastButton);
 });
-chooseLocal();
+chooseFiles([...localFile.files]);
+folderButton.hidden = !('webkitdirectory' in localFolder);
+folderButton.addEventListener('click', () => {
+    localFolder.value = ''; // the same folder again is a change too
+    localFolder.click();
+});
 
 // addEntry adds a dropped file or folder with all that is in it.
 async function addEntry(entry, path, folder) {

@@ -29,7 +29,9 @@
     {{if .Offline}}<main class="browser offline-main{{if .OnlyJAB}} only-jab{{end}}">
         <header class="toolbar">
             <input id="localFile" type="file" multiple aria-label="Choose local files">
+            <input id="localFolder" type="file" webkitdirectory hidden>
             <div class="toolbar-actions">
+                <button id="folderButton" type="button" title="{{if .OnlyJAB}}Send{{else}}Choose{{end}} a folder"><svg viewBox="0 0 16 16" aria-hidden="true"><use href="#file-icon-folder"/></svg><span>{{if .OnlyJAB}}Send a folder{{else}}Folder{{end}}</span></button>
                 {{if not .OnlyJAB}}<button class="offline-send" type="button" data-transport-id="qr" disabled title="Send via QR codes" aria-label="Send via QR codes"><svg viewBox="0 0 16 16" aria-hidden="true"><use href="#action-icon-qr"/></svg></button>{{end}}
                 <button class="offline-send" type="button" data-transport-id="jab" disabled title="Send via JAB Code" aria-label="Send via JAB Code"><svg viewBox="0 0 16 16" aria-hidden="true"><use href="#action-icon-jab"/></svg>{{if .OnlyJAB}}<span>Send</span>{{end}}</button>
             {{else}}<main class="browser" style="--action-count: {{len .DirActions}};">
