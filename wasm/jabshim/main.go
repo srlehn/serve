@@ -27,7 +27,7 @@
 // recoverable: assembled state is dropped and the symbol decoder
 // reset so the next frame starts clean.
 //
-// With record set in imageData the result is instead what a hands-free test
+// With record set in imageData the result is instead what a test
 // run notes of the frame, {outcome, file_id?, seq?, seqs?, error?} as in the
 // records at /diag, and nothing of the code is kept: such a run shows codes
 // that others pass over, of files worth nothing.

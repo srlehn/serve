@@ -1,6 +1,6 @@
-// Package handsfree lets an app lead the hands-free test runs of serve: it
+// Package testrun lets an app lead the test runs of serve: it
 // shows the codes, and a phone that joins reads them.
-package handsfree
+package testrun
 
 import (
 	"errors"
@@ -55,7 +55,7 @@ type Conductor struct {
 // New returns an error also for a script with a mistake in it.
 func New(options Options) (*Conductor, error) {
 	if options.Script == nil || options.Dir == `` || options.Address == nil {
-		return nil, errors.New(`handsfree: Script, Dir and Address must be set`)
+		return nil, errors.New(`testrun: Script, Dir and Address must be set`)
 	}
 	logger := log.New(sessionLog(filepath.Join(options.Dir, `log`, `serve_session_`+time.Now().Format(`2006.01.02_15:04:05`)+`.log`)), ``, log.LstdFlags)
 	diag := fieldtest.NewDiag(filepath.Join(options.Dir, `diag`)+`/`, logger)
@@ -66,7 +66,7 @@ func New(options Options) (*Conductor, error) {
 	runs.Load = options.Load
 	if options.Page != nil {
 		if runs.Encoder, runs.Scanner, err = fieldtest.Programs(options.Page); err != nil {
-			return nil, fmt.Errorf(`handsfree: %w`, err)
+			return nil, fmt.Errorf(`testrun: %w`, err)
 		}
 	}
 	c := &Conductor{http.NewServeMux(), runs}

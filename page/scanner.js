@@ -404,7 +404,9 @@ async function startCamera() {
     } catch (err) {
         if (generation !== cameraGeneration || !camDialog.open) return;
         qlog('camera request failed ' + err.name + ': ' + err.message);
-        camProgress.textContent = 'camera unavailable: ' + err.message;
+        camProgress.textContent = err.name === 'NotAllowedError'
+            ? 'This page may not use the camera. Load it again and allow the camera. If the browser does not ask, allow the camera for it in the settings of the phone.'
+            : 'camera unavailable: ' + err.message;
         stopDecoder();
         openingCamera = false;
         cameraButton.disabled = false;

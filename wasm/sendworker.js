@@ -1,5 +1,5 @@
 // For the standalone page, whose packer embeds the loader, and for a page of
-// hands-free runs that makes its codes itself.
+// test runs that makes its codes itself.
 const ready = (async () => {
     const go = new Go();
     const r = await self.serveLoadWasm(go.importObject);

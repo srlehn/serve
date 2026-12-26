@@ -44,7 +44,7 @@ func debugFlags(flags *pflag.FlagSet) func(*server) error {
 	browserLogging := flags.Bool(`browser-log`, false, `log browser scanner diagnostics`)
 	storeFrames := flags.String(`store-frames`, ``, "store scanned camera frames as PNGs with this filename `PREFIX`, plus a metadata log (trailing / stores into a directory)")
 	decoderDiag := flags.String(`decoder-diag`, ``, `take a receiving decoder's records at `+fieldtest.RecordsPath+", log each JAB symbol sent, and steer the rate of JAB streams that set none; the logs get this filename `PREFIX` (trailing / stores into a directory)")
-	runScript := flags.String(`run-script`, ``, `lead hands-free test runs of a receiver at `+fieldtest.RunPath+" by this script `FILE` (requires --decoder-diag)")
+	runScript := flags.String(`run-script`, ``, `lead test runs of a receiver at `+fieldtest.RunPath+" by this script `FILE` (requires --decoder-diag)")
 	runLists := flags.String(`run-lists`, ``, `offer the scripts in this directory at `+fieldtest.ListsPath+" to an app that leads such runs itself; `DIR`/NAME.json is the list NAME")
 	return func(s *server) error {
 		s.browserLogging = *browserLogging
@@ -68,7 +68,7 @@ func debugFlags(flags *pflag.FlagSet) func(*server) error {
 		}
 		runs.Scanner = fieldtest.ServedScanner(`/jabworker.js`)
 		s.runs = runs
-		log.Printf(`hands-free runs: open http://localhost%s%s on this display`, httpPort, fieldtest.RunPath)
+		log.Printf(`test runs: open http://localhost%s%s on this display`, httpPort, fieldtest.RunPath)
 		return nil
 	}
 }

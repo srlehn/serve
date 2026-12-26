@@ -56,7 +56,8 @@ func TestScanPage(t *testing.T) {
 		scanner *Program
 		want    map[string]string // parts of the answers, or nothing for 404
 	}{
-		`none`:   {nil, map[string]string{`scan`: ``, `scanner.js`: ``, `scanner.wasm`: ``}},
+		// an app looks for the mark of the page to find serve
+		`none`:   {nil, map[string]string{``: `<meta name="serve-page" content="run">`, `scan`: ``, `scanner.js`: ``, `scanner.wasm`: ``}},
 		`packed`: {packed, map[string]string{`scan`: `/run/scanner.js`, `scanner.js`: `// scanner`, `scanner.wasm`: `program`}},
 		`served`: {ServedScanner(`/jabworker.js`), map[string]string{`scan`: `/run/scanner.js`, `scanner.js`: `'/jabworker.js'`, `scanner.wasm`: ``}},
 	} {

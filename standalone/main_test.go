@@ -28,9 +28,9 @@ import (
 
 	"github.com/srlehn/jabcode"
 
-	"github.com/srlehn/serve/handsfree"
 	"github.com/srlehn/serve/internal/webui"
 	"github.com/srlehn/serve/jabstream/receive"
+	"github.com/srlehn/serve/testrun"
 	"github.com/srlehn/serve/unixarchive"
 )
 
@@ -344,7 +344,7 @@ addEventListener('DOMContentLoaded', () => {
 });
 </script>`
 
-// The page of a hands-free run makes the codes of two steps in a real browser,
+// The page of a test run makes the codes of two steps in a real browser,
 // with the sender of the one-file page, and they are of the files that the run's
 // log names.
 func TestRunInBrowser(t *testing.T) {
@@ -362,7 +362,7 @@ func TestRunInBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	runs, err := handsfree.New(handsfree.Options{
+	runs, err := testrun.New(testrun.Options{
 		Script: func() ([]byte, error) {
 			return []byte(`{"seconds": 1, "sender": {"encoder": "page", "module": 2, "area": "61x45", "fps": 10}, "runs": [{"name": "made", "vary": {"sender.colors": [4, 8]}}]}`), nil
 		},
@@ -521,7 +521,8 @@ func TestRunInBrowser(t *testing.T) {
 
 // filmRun stands in for the person with the phone and for its camera, which
 // films the page that shows the run. The camera passes over a zoom above 3, as
-// a browser may. The person leaves the page once, while an answer hangs.
+// a browser may, and is refused until the page is loaded again. The person leaves
+// the page once, while an answer hangs.
 const filmRun = `<script>
 addEventListener('DOMContentLoaded', () => {
 	const display = document.createElement('iframe');
@@ -539,7 +540,10 @@ addEventListener('DOMContentLoaded', () => {
 		if (code?.style.visibility === 'visible') context.drawImage(code, 200, 100, 10 * code.width, 10 * code.height);
 	}, 30);
 	const opened = [];
+	const refused = !sessionStorage.refused;
+	sessionStorage.refused = 1;
 	navigator.mediaDevices.getUserMedia = async () => {
+		if (refused) throw new DOMException('not allowed', 'NotAllowedError');
 		const stream = film.captureStream(), [track] = stream.getTracks();
 		const settings = track.getSettings.bind(track);
 		let zoom = 1;
@@ -593,7 +597,7 @@ func TestScanInBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	runs, err := handsfree.New(handsfree.Options{
+	runs, err := testrun.New(testrun.Options{
 		Script: func() ([]byte, error) {
 			return []byte(`{"seconds": 2, "sender": {"module": 2, "area": "61x45", "fps": 5}, "runs": [
 				{"name": "workers", "vary": {"phone.in_flight": [1, 2]}},

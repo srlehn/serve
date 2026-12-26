@@ -50,7 +50,7 @@ run: wasm
 # A session with all diagnostics on. Only a build with the serve_debug tag has
 # them, so it is a binary of its own beside the one of build. Each run gets a
 # directory of its own under $SERVE_RUN_DIR, and with $SERVE_RUN_SCRIPT it
-# leads hands-free runs. It offers the scripts in $SERVE_RUN_LISTS to an app
+# leads test runs. It offers the scripts in $SERVE_RUN_LISTS to an app
 # that leads its own. It serves $SERVE_DIR, as whoever reaches it can replace
 # any served file, and in the checkout that is this one too. Uploads, such as the
 # results of runs that an app led, go to $SERVE_UPLOAD_DIR if it is set. .env may

@@ -502,7 +502,7 @@ type runShow struct {
 	seen     sync.Once
 }
 
-// Conductor leads hands-free runs: a phone that is held at the page at
+// Conductor leads test runs: a phone that is held at the page at
 // /run/ joins, is told the settings of each step, and says when it has
 // them. Only then do the step's codes go on screen. Between the steps one
 // still code of the next step's kind gives the phone something to focus and

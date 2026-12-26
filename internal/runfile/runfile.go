@@ -1,4 +1,4 @@
-// Package runfile makes the files that hands-free test runs send. A page that
+// Package runfile makes the files that test runs send. A page that
 // encodes the codes of a run itself makes the same file as serve from the few
 // bytes of its seed.
 package runfile

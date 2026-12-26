@@ -37,8 +37,8 @@ its flag is set. `make serve` builds such a binary, `serve-debug`; elsewhere add
 - `--decoder-diag` take a receiving decoder's records and steer JAB streams,
   see [Decoder diagnostics](#decoder-diagnostics); the value is a filename
   prefix as for `--store-frames`
-- `--run-script` lead hands-free test runs of a receiving app by a script, see
-  [Hands-free runs](#hands-free-runs); needs `--decoder-diag`
+- `--run-script` lead test runs of a receiving app by a script, see
+  [Test runs](#test-runs); needs `--decoder-diag`
 - `--run-lists` offer the scripts in a directory to an app that leads such runs
   itself
 
@@ -61,21 +61,21 @@ reads these keys:
   can be of two codes, if the display changed while the picture was taken
 - `capture_ms`, the camera frame's time in Unix milliseconds
 - `outcome`, on a frame that was not read, where its decode stopped
-- `step`, in a hands-free run. If a record with it names a file that no run has
+- `step`, in a test run. If a record with it names a file that no run has
   shown, the code was of somebody else. Then serve stores only `step`,
   `capture_ms` and the outcome `foreign`
 
 Serve stores what `internal/fieldtest/fields.go` lists and nothing else, as the phone
 may be somebody else's. The log names each key that was left out once, so a new
 one of an app needs a place in that list. The same holds for what a phone
-reports in a hands-free run. No file and no line of the log has the network
+reports in a test run. No file and no line of the log has the network
 address of another device, and of a browser only its name, its system and their
 main versions are kept.
 
 Beside them, `<prefix><start>-display.jsonl` logs every JAB stream's `start`
 with its settings, each `symbol` with the index of its first part as it goes
 out, each `rate` change and the `end`, all with the time `t` in Unix
-milliseconds. In a hands-free run its `module` is the next whole number of
+milliseconds. In a test run its `module` is the next whole number of
 pixels; the size on screen is in the run's own log.
 
 Serve matches the reads to the symbols it sent and logs for each stream, per
@@ -93,7 +93,7 @@ to serve and shows the rate on screen beside `default`. The page reads it once a
 second from `/diag/rate?path=<path>`, with the stream's escaped path, as
 `{"fps":6.25}`.
 
-## Hands-free runs
+## Test runs
 
 With `--run-script FILE` serve leads a phone through test runs, to find the
 settings that read best. Open `/run/` on the display, make it fullscreen and
@@ -152,7 +152,7 @@ On Linux `cpu_busy` is the share of all processors that was in use, and
 `cpu_wait_ms` for how long a program had to wait for one. `provider` has what an
 app tells of its device, at the begin and at the end of the step.
 
-An app can lead such runs too, with the package `handsfree`: it serves the page
+An app can lead such runs too, with the package `testrun`: it serves the page
 and takes what the joining phone sends, and it needs no build tag. The page may
 then be open in the browser of another phone. If the app hands over the one-file
 page of the command `standalone`, the steps with `"encoder": "page"` use the

@@ -65,7 +65,7 @@ type frameMeta struct {
 	// FileID ties a frame to its transfer: the stream fileID as 8
 	// lowercase hex digits, sent by a receiver that has read it.
 	FileID string `json:"file_id,omitempty"`
-	// Step and Frame are a hands-free run's step and the frame's number
+	// Step and Frame are a test run's step and the frame's number
 	// in the decoder's records.
 	Step        int64   `json:"step,omitempty"`
 	Frame       int64   `json:"frame,omitempty"`

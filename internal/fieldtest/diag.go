@@ -1,5 +1,5 @@
 // Package fieldtest takes in what a receiving phone and a scanner page report
-// of a transfer, and leads hands-free test runs.
+// of a transfer, and leads test runs.
 package fieldtest
 
 import (
@@ -57,7 +57,7 @@ const (
 type Diag struct {
 	displayPath string
 	decoderPath string
-	runPath     string // of hands-free runs
+	runPath     string // of test runs
 	logger      *log.Logger
 	fileMu      sync.Mutex
 
@@ -66,7 +66,7 @@ type Diag struct {
 	// lastRead is the stream the receiver read last; its unread
 	// frames carry no file ID and are counted there.
 	lastRead *liveStream
-	// ofRuns has the file IDs of all codes that hands-free runs showed.
+	// ofRuns has the file IDs of all codes that test runs showed.
 	ofRuns  map[uint32]bool
 	leftOut map[string]bool // by keep
 }
@@ -101,11 +101,11 @@ type decoderRecord struct {
 	CaptureMS int64 `json:"capture_ms"`
 	// Outcome says where the decode of an unread frame stopped.
 	Outcome string `json:"outcome"`
-	// Step is set in a hands-free run.
+	// Step is set in a test run.
 	Step int64 `json:"step"`
 }
 
-// strangeRecord is what remains of the record of a hands-free run in which the
+// strangeRecord is what remains of the record of a test run in which the
 // camera saw a code that is not of the runs. That code may be of anybody around,
 // and its file ID would let whoever has the file recognize it.
 type strangeRecord struct {
@@ -125,7 +125,7 @@ func (d *Diag) strange(r decoderRecord) bool {
 	return !d.ofRuns[uint32(id)]
 }
 
-// showsInRun notes that a hands-free run shows a file.
+// showsInRun notes that a test run shows a file.
 func (d *Diag) showsInRun(fileID uint32) {
 	d.mu.Lock()
 	defer d.mu.Unlock()

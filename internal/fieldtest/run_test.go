@@ -245,7 +245,7 @@ func (rt *runTest) events() []map[string]any {
 	return events
 }
 
-func TestHandsFreeRun(t *testing.T) {
+func TestWholeRun(t *testing.T) {
 	rt := newRunTest(t, false, testRunLimits)
 	if status, answer := rt.post(`/run/join`, testPhone); status != http.StatusConflict || answer[`reason`] == nil {
 		t.Fatalf("join without a page: %d %v", status, answer)
