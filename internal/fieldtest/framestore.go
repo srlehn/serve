@@ -24,6 +24,10 @@ const (
 	// frame store, mirroring the wasm shim's allocation bound.
 	maxStoredFramePixels = 4096 * 4096
 	FramesPath           = `/framestore`
+	// depthKind marks a picture of distances in place of colors, from a phone
+	// that measures them. It has the Seq of the camera's picture of the same
+	// moment.
+	depthKind = `depth`
 )
 
 // FrameStore writes camera frames posted by the scanner page to
@@ -50,6 +54,7 @@ func NewFrameStore(prefix string, logger *log.Logger) *FrameStore {
 // relative to the metadata log's own directory.
 type frameMeta struct {
 	File string `json:"file"`
+	Kind string `json:"kind,omitempty"` // depthKind, or nothing for the camera
 	Time string `json:"time"`
 	// Seq numbers every page-side capture, stored or skipped, so
 	// gaps in the stored sequence are visible; Dropped is the
@@ -81,7 +86,7 @@ func (st *FrameStore) Register(mux *http.ServeMux) {
 	mux.HandleFunc(FramesPath, st.storeFrame)
 }
 
-func (st *FrameStore) store(img *image.NRGBA, meta frameMeta) (string, error) {
+func (st *FrameStore) store(img image.Image, meta frameMeta) (string, error) {
 	var buf bytes.Buffer
 	// BestSpeed: the store keeps up with a scan session; PNG stays
 	// lossless at every compression level.
@@ -95,7 +100,11 @@ func (st *FrameStore) store(img *image.NRGBA, meta frameMeta) (string, error) {
 		return ``, err
 	}
 	st.n++
-	name := fmt.Sprintf(`%s%s-%04d.png`, st.prefix, st.start, st.n)
+	name := fmt.Sprintf(`%s%s-%04d`, st.prefix, st.start, st.n)
+	if meta.Kind != `` {
+		name += `-` + meta.Kind
+	}
+	name += `.png`
 	if err := os.WriteFile(name, buf.Bytes(), 0o644); err != nil {
 		return ``, err
 	}
@@ -117,7 +126,8 @@ func (st *FrameStore) store(img *image.NRGBA, meta frameMeta) (string, error) {
 
 // storeFrame receives one camera frame from the scanner page as raw
 // RGBA bytes (the exact ImageData the decoder worker gets) and
-// stores it.
+// stores it. A picture of depthKind has 16 bits for each pixel, the low
+// byte first: millimeters, or 0 where nothing was measured.
 func (st *FrameStore) storeFrame(w http.ResponseWriter, req *http.Request) {
 	if req.Method != http.MethodPost {
 		webui.MethodNotAllowed(w, http.MethodPost)
@@ -133,6 +143,15 @@ func (st *FrameStore) storeFrame(w http.ResponseWriter, req *http.Request) {
 	if width <= 0 || height <= 0 || width > maxStoredFramePixels/height {
 		webui.RequestError(st.logger, w, req, http.StatusBadRequest,
 			fmt.Sprintf(`bad frame dimensions %dx%d`, width, height), nil)
+		return
+	}
+	kind, pixel := query.Get(`kind`), 4
+	switch kind {
+	case ``:
+	case depthKind:
+		pixel = 2
+	default:
+		webui.RequestError(st.logger, w, req, http.StatusBadRequest, fmt.Sprintf(`unknown kind %q of a frame`, kind), nil)
 		return
 	}
 	fileID := query.Get(`file_id`)
@@ -153,12 +172,18 @@ func (st *FrameStore) storeFrame(w http.ResponseWriter, req *http.Request) {
 		webui.RequestError(st.logger, w, req, status, message, err)
 		return
 	}
-	if len(body) != 4*width*height {
+	if len(body) != pixel*width*height {
 		webui.RequestError(st.logger, w, req, http.StatusBadRequest,
-			fmt.Sprintf(`frame has %d bytes, dimensions %dx%d need %d`, len(body), width, height, 4*width*height), nil)
+			fmt.Sprintf(`frame has %d bytes, dimensions %dx%d need %d`, len(body), width, height, pixel*width*height), nil)
 		return
 	}
-	img := &image.NRGBA{Pix: body, Stride: 4 * width, Rect: image.Rect(0, 0, width, height)}
+	var img image.Image = &image.NRGBA{Pix: body, Stride: 4 * width, Rect: image.Rect(0, 0, width, height)}
+	if kind == depthKind {
+		for i := 0; i < len(body); i += 2 {
+			body[i], body[i+1] = body[i+1], body[i]
+		}
+		img = &image.Gray16{Pix: body, Stride: 2 * width, Rect: image.Rect(0, 0, width, height)}
+	}
 	videoWidth, _ := strconv.Atoi(query.Get(`vw`))
 	videoHeight, _ := strconv.Atoi(query.Get(`vh`))
 	zoom, _ := strconv.ParseFloat(query.Get(`zoom`), 64)
@@ -169,6 +194,7 @@ func (st *FrameStore) storeFrame(w http.ResponseWriter, req *http.Request) {
 	step, _ := strconv.ParseInt(query.Get(`step`), 10, 64)
 	frame, _ := strconv.ParseInt(query.Get(`frame`), 10, 64)
 	name, err := st.store(img, frameMeta{
+		Kind:        kind,
 		Time:        time.Now().Format(time.RFC3339Nano),
 		Seq:         seq,
 		Dropped:     dropped,

@@ -2,6 +2,7 @@ package fieldtest
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"image"
@@ -89,6 +90,48 @@ func TestStoreFrameRoundTrip(t *testing.T) {
 	}
 }
 
+// The distances are read with other tools, so the file has to have the values
+// themselves.
+func TestStoreDepth(t *testing.T) {
+	prefix := filepath.Join(t.TempDir(), `field-`)
+	handler := testFrameStore(prefix)
+	want := []uint16{0, 812, 3000, 65535}
+	var body []byte
+	for _, millimeters := range want {
+		body = binary.LittleEndian.AppendUint16(body, millimeters)
+	}
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, FramesPath+`?kind=depth&w=2&h=2&seq=5&step=3&frame=17`, bytes.NewReader(body)))
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("store status = %d, body %q", rec.Code, rec.Body.String())
+	}
+	line, err := os.ReadFile(prefix + `frames.jsonl`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var meta frameMeta
+	if err := json.Unmarshal(line, &meta); err != nil {
+		t.Fatal(err)
+	}
+	if meta.Kind != `depth` || !strings.HasSuffix(meta.File, `-depth.png`) || meta.Seq != 5 || meta.Step != 3 || meta.Frame != 17 {
+		t.Errorf("metadata = %+v", meta)
+	}
+	f, err := os.Open(filepath.Join(filepath.Dir(prefix), meta.File))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	stored, err := png.Decode(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, millimeters := range want {
+		if got := stored.At(i%2, i/2); got != (color.Gray16{Y: millimeters}) {
+			t.Errorf("value %d = %v, want %d", i, got, millimeters)
+		}
+	}
+}
+
 func TestStoreFrameWithoutFileID(t *testing.T) {
 	prefix := filepath.Join(t.TempDir(), `field-`)
 	handler := testFrameStore(prefix)
@@ -119,6 +162,8 @@ func TestStoreFrameRejectsBadFrames(t *testing.T) {
 		`get`:             {http.MethodGet, FramesPath + `?w=1&h=1`, nil, http.StatusMethodNotAllowed},
 		`zero width`:      {http.MethodPost, FramesPath + `?w=0&h=2`, make([]byte, 8), http.StatusBadRequest},
 		`byte mismatch`:   {http.MethodPost, FramesPath + `?w=2&h=2`, make([]byte, 8), http.StatusBadRequest},
+		`unknown kind`:    {http.MethodPost, FramesPath + `?kind=sound&w=1&h=1`, make([]byte, 4), http.StatusBadRequest},
+		`depth mismatch`:  {http.MethodPost, FramesPath + `?kind=depth&w=1&h=1`, make([]byte, 4), http.StatusBadRequest},
 		`huge dimensions`: {http.MethodPost, FramesPath + `?w=100000&h=100000`, make([]byte, 8), http.StatusBadRequest},
 		`file_id upper`:   {http.MethodPost, FramesPath + `?w=1&h=1&file_id=46B77308`, make([]byte, 4), http.StatusBadRequest},
 		`file_id short`:   {http.MethodPost, FramesPath + `?w=1&h=1&file_id=46b7730`, make([]byte, 4), http.StatusBadRequest},

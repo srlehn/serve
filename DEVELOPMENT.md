@@ -30,7 +30,9 @@ its flag is set. `make serve` builds such a binary, `serve-debug`; elsewhere add
 - `--browser-log` log browser scanner diagnostics
 - `--store-frames` store scanned camera frames as lossless PNGs plus a
   `frames.jsonl` metadata log; the value is a filename prefix (trailing `/` for
-  a directory)
+  a directory). A phone that measures distances can send them too, with
+  `kind=depth`: a gray PNG of 16 bits in millimeters, 0 where nothing was
+  measured, with the `seq` of the camera's picture of the same moment
 - `--decoder-diag` take a receiving decoder's records and steer JAB streams,
   see [Decoder diagnostics](#decoder-diagnostics); the value is a filename
   prefix as for `--store-frames`
