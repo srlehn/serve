@@ -305,6 +305,7 @@ function sizeCode(width, height) {
     stream.height = height;
 }
 function codeDrawn(still) {
+    compressed = true;
     setStill(still);
     frameReady();
 }
@@ -462,12 +463,13 @@ if (window.ResizeObserver) new ResizeObserver(frameReady).observe(senderStage);
 window.addEventListener('resize', frameReady);
 // A folder or a large file is compressed before its first code, and the stage
 // says so. Most files are ready before one could read that, and the text would
-// only flash.
+// only flash. After that only the codes are made anew for other settings.
+let compressed = false;
 function showPreparing() {
     stopQrPreparing();
     qrPrepareTimer = setTimeout(() => {
         if (qrFrameShown()) return;
-        qrStatus.textContent = 'Compressing ' + caption.textContent + ' ...';
+        qrStatus.textContent = (compressed ? 'Preparing ' : 'Compressing ') + caption.textContent + ' ...';
         qrStatus.hidden = false;
     }, 400);
 }

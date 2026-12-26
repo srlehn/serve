@@ -70,6 +70,7 @@ type Stream struct {
 	// fountain mode
 	blocks []sourceBlock
 	info   [][PartLen]byte // the pieces of the name, with flagInfo
+	named  [][PartLen]byte // the same whether they are sent or not
 }
 
 type sourceBlock struct {
@@ -127,11 +128,7 @@ func Encode(name string, data []byte, options ...Option) (*Stream, error) {
 		return s, nil
 	}
 	s.flags |= flagFountain
-	if config.earlyName {
-		if s.info = infoPieces(name, len(data)); s.info != nil {
-			s.flags |= flagInfo
-		}
-	}
+	s.named = infoPieces(name, len(data))
 	s.loop = uint64(min(math.Ceil(float64(k)*config.redundancy), 1<<32))
 	z := blocks(k)
 	s.blocks = make([]sourceBlock, z)
@@ -140,12 +137,27 @@ func Encode(name string, data []byte, options ...Option) (*Stream, error) {
 		c := newCode(hi - lo)
 		s.blocks[i] = sourceBlock{code: c, inter: c.intermediate(msg[lo*PartLen:hi*PartLen], PartLen)}
 	}
-	if s.loop < 1<<32 {
-		if err := s.fitLoop(); err != nil {
+	return s.EarlyName(config.earlyName)
+}
+
+// EarlyName returns the stream of the same coded message with what
+// WithEarlyName adds, or without it.
+func (s *Stream) EarlyName(early bool) (*Stream, error) {
+	if s.flags&flagFountain == 0 {
+		return s, nil
+	}
+	next := *s
+	next.info, next.flags = nil, s.flags&^flagInfo
+	if early && s.named != nil {
+		next.info, next.flags = s.named, next.flags|flagInfo
+	}
+	// the name takes the place of coded parts, which a short loop may need
+	if next.loop < 1<<32 {
+		if err := next.fitLoop(); err != nil {
 			return nil, err
 		}
 	}
-	return s, nil
+	return &next, nil
 }
 
 // zstdMagic starts every zstd frame (RFC 8878).

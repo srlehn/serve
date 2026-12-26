@@ -3,6 +3,9 @@ package main
 import (
 	"bytes"
 	"log"
+	"math/rand/v2"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -21,6 +24,73 @@ func jabPartsPerFrame(t *testing.T, plan jabstream.Plan) int {
 		t.Fatal(err)
 	}
 	return st.PartsPerFrame()
+}
+
+// A page that sends a file with other settings goes on with the file that serve
+// has coded, and one that sends it anew gets the file as it is by then. Another
+// file never comes under the number of this one.
+func TestSettingsKeepTheCodedFile(t *testing.T) {
+	var logged bytes.Buffer
+	srv, dir := testServerWithOptions(t, log.New(&logged, ``, 0), 0)
+	write := func(name string, seed byte) {
+		data := make([]byte, 8<<10)
+		rand.NewChaCha8([32]byte{seed}).Read(data)
+		if err := os.WriteFile(filepath.Join(dir, name), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(`f.bin`, 1)
+	write(`g.bin`, 2)
+	fileID := regexp.MustCompile(`(?m)^jab stream start .* file_id=([0-9a-f]{8}) .* colors=(\d) `)
+	sent := func(target, colors string) string {
+		t.Helper()
+		logged.Reset()
+		barcodeStreamFrames(t, srv.jab, target, 1)
+		m := fileID.FindStringSubmatch(logged.String())
+		if m == nil || m[2] != colors {
+			t.Fatalf("%s logged %q, want %s colors", target, logged.String(), colors)
+		}
+		return m[1]
+	}
+	first := sent(`/jab/f.bin?send=0.1`, `8`)
+	write(`f.bin`, 3)
+	if got := sent(`/jab/f.bin?send=0.1&colors=4&name=0`, `4`); got != first {
+		t.Errorf("other settings send %s, want %s", got, first)
+	}
+	other := sent(`/jab/g.bin?send=0.1`, `8`)
+	if other == first {
+		t.Error("another file was not sent")
+	}
+	for _, target := range []string{`/jab/f.bin?send=0.2`, `/jab/f.bin`} {
+		if got := sent(target, `8`); got == first || got == other {
+			t.Errorf("%s sends %s, a file from before", target, got)
+		}
+	}
+	// a file that was not there is looked for again
+	rec := httptest.NewRecorder()
+	srv.jab(rec, httptest.NewRequest(http.MethodGet, `/jab/new.bin?send=0.3`, nil))
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("a missing file returned %d", rec.Code)
+	}
+	write(`new.bin`, 4)
+	sent(`/jab/new.bin?send=0.3`, `8`)
+
+	// QR has no log of its streams, but its codes tell
+	qr := func(target string) []byte {
+		codes, _ := barcodeStreamFrames(t, srv.qr, target, 1)
+		return codes[0]
+	}
+	before := qr(`/qr/f.bin?send=0.1`)
+	write(`f.bin`, 5)
+	if low := qr(`/qr/f.bin?send=0.1&ecc=L`); bytes.Equal(low, before) {
+		t.Error("the error correction of the QR codes did not change")
+	}
+	if !bytes.Equal(qr(`/qr/f.bin?send=0.1`), before) {
+		t.Error("other settings send another file by QR")
+	}
+	if bytes.Equal(qr(`/qr/f.bin?send=0.2`), before) {
+		t.Error("a new QR sender sends the file from before")
+	}
 }
 
 // A restarted stream goes on with the parts after the last one sent,

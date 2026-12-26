@@ -82,6 +82,44 @@ func TestEarlyNameChangesWithinATransfer(t *testing.T) {
 	}
 }
 
+// A stream that gets the name later, or loses it, is the one that was coded so
+// from the start, also in a loop that the name makes too short.
+func TestEarlyNameOfACodedStream(t *testing.T) {
+	data := make([]byte, 100<<10)
+	rand.New(rand.NewSource(34)).Read(data)
+	for _, redundancy := range []float64{1, 2, math.MaxFloat64} {
+		coded := map[bool]*Stream{}
+		for _, early := range []bool{false, true} {
+			options := []Option{WithFountain(redundancy)}
+			if early {
+				options = append(options, WithEarlyName())
+			}
+			var err error
+			if coded[early], err = Encode("f.bin", data, options...); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for early, stream := range coded {
+			changed, err := stream.EarlyName(!early)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := coded[!early]
+			if changed.loop < want.loop {
+				t.Errorf("redundancy %g, name %v: a loop of %d parts, want %d", redundancy, !early, changed.loop, want.loop)
+			}
+			for _, part := range []uint64{0, infoStride - 1, infoStride} {
+				if !bytes.Equal(changed.Frame(part, 3), want.Frame(part, 3)) {
+					t.Errorf("redundancy %g, name %v: the frame of part %d differs", redundancy, !early, part)
+				}
+			}
+			if early != (stream.info != nil) {
+				t.Error("the stream itself has changed")
+			}
+		}
+	}
+}
+
 // The same parts of a stream with the name and of one without it are not the
 // same frame.
 func TestEarlyNameInTheSameParts(t *testing.T) {

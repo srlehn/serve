@@ -30,15 +30,15 @@
             await new Promise(r => setTimeout(r, 800));
             return fetchNow(...request);
         };
-        const said = () => {
+        const said = what => {
             const text = qrStatus.getBoundingClientRect(), stage = senderStage.getBoundingClientRect();
-            return !qrStatus.hidden && qrStatus.textContent === 'Compressing file.txt ...' && text.width === stage.width && text.height === stage.height;
+            return !qrStatus.hidden && qrStatus.textContent === what + ' file.txt ...' && text.width === stage.width && text.height === stage.height;
         };
         document.querySelector('.barcode-transfer[data-transport-id="jab"][href*="file.txt"]').click();
-        await until('a slow start says what it waits for', said);
+        await until('a slow start says what it waits for', () => said('Compressing'));
         await until('its first code takes the place of that', () => qrFrameShown() && qrStatus.hidden);
         restartJABStream();
-        await until('so does a slow start with other settings', said);
+        await until('so does a slow start with other settings', () => said('Preparing'));
         window.fetch = fetchNow;
         closeSender();
         const missing = document.querySelector('.barcode-transfer[href*="file.txt"]').cloneNode();
@@ -58,6 +58,10 @@
         link.href = link.href.replace('file.txt', 'large.bin') + '?fps=10';
         openSender(link);
         await until('a stream runs', () => qrFrameShown() && !stillCode);
+        const send = sendNumber;
+        restartJABStream();
+        await until('other settings start another stream', () => qrFrameShown());
+        check('serve is asked to go on with the file', new URL(barcodeURL(link)).searchParams.get('send') === String(send));
         const {signal} = streamRequest;
         turn(true);
         check('a hidden page stops its stream and keeps its code', signal.aborted && qrFrameShown());
@@ -67,6 +71,9 @@
         closeSender();
         turn(true);
         turn(false);
+        openSender(link);
+        check('the same file is read anew when it is sent again', sendNumber !== send);
+        closeSender();
         check('a closed sender stays closed', streamRequest.signal.aborted && !qrDialog.open);
         delete document.hidden;
     }

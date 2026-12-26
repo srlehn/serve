@@ -163,6 +163,8 @@ type server struct {
 	debugFeatures
 	archiveStatuses archiveStatusStore
 	jabStreams      webui.JABStreams
+	codedQR         webui.CodedFile[*qrstream.Stream]
+	codedJAB        webui.CodedFile[*jabstream.Stream]
 }
 
 func newServer(files fs.FS, uploadRoot *os.Root, logger *log.Logger, uploadLimit int64) (*server, error) {
@@ -920,17 +922,29 @@ func (s *server) qr(w http.ResponseWriter, req *http.Request) {
 	if s.directSender(w, req, `qr`) {
 		return
 	}
-	data, ok := s.barcodePayload(w, req, source, `QR`)
+	failed := func(err error) {
+		s.requestError(w, req, http.StatusInternalServerError, `could not encode QR stream`, err)
+	}
+	st, ok := s.codedQR.Get(req, func() (*qrstream.Stream, bool) {
+		data, ok := s.barcodePayload(w, req, source, `QR`)
+		if !ok {
+			return nil, false
+		}
+		// Fountain mode for camera reception: every coded frame reduces
+		// the deficit, so there is no single "last frame" the scanner
+		// must wait a full loop to catch (sequential mode's
+		// coupon-collector tail).
+		st, err := qrstream.Encode(source.Filename(), data, &options)
+		if err != nil {
+			failed(err)
+		}
+		return st, err == nil
+	})
 	if !ok {
 		return
 	}
-	// Fountain mode for camera reception: every coded frame reduces
-	// the deficit, so there is no single "last frame" the scanner
-	// must wait a full loop to catch (sequential mode's
-	// coupon-collector tail).
-	st, err := qrstream.Encode(source.Filename(), data, &options)
-	if err != nil {
-		s.requestError(w, req, http.StatusInternalServerError, `could not encode QR stream`, err)
+	if st, err = st.WithOptions(options); err != nil {
+		failed(err)
 		return
 	}
 	out := modulestream.NewWriter(w, st.Still())
@@ -987,16 +1001,28 @@ func (s *server) jab(w http.ResponseWriter, req *http.Request) {
 	if s.directSender(w, req, `jab`) {
 		return
 	}
-	data, ok := s.barcodePayload(w, req, source, `JAB Code`)
+	options.NewEncoder = newGPUEncoder
+	// the settings passed their own checks, so what remains is a
+	// symbol too small for a frame or for this many of them
+	failed := func(err error) {
+		s.requestError(w, req, http.StatusBadRequest, `the file does not fit a JAB Code stream with these settings`, err)
+	}
+	st, ok := s.codedJAB.Get(req, func() (*jabstream.Stream, bool) {
+		data, ok := s.barcodePayload(w, req, source, `JAB Code`)
+		if !ok {
+			return nil, false
+		}
+		st, err := jabstream.Encode(source.Filename(), data, options)
+		if err != nil {
+			failed(err)
+		}
+		return st, err == nil
+	})
 	if !ok {
 		return
 	}
-	options.NewEncoder = newGPUEncoder
-	st, err := jabstream.Encode(source.Filename(), data, options)
-	if err != nil {
-		// the settings passed their own checks, so what remains is a
-		// symbol too small for a frame or for this many of them
-		s.requestError(w, req, http.StatusBadRequest, `the file does not fit a JAB Code stream with these settings`, err)
+	if st, err = st.WithOptions(*options); err != nil {
+		failed(err)
 		return
 	}
 	steered := req.URL.Query().Get(`fps`) == `` && !st.Still()

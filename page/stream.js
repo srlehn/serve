@@ -1,5 +1,10 @@
+// serve compresses a file once for all requests with the same number, so that
+// other settings do not start with that again. It is another one each time that
+// a file is sent, as the file may have changed.
+let sendNumber;
 function barcodeURL(link) {
     const target = new URL(link.href, location.href);
+    target.searchParams.set('send', sendNumber);
     shownGeometry = '';
     if (link.dataset.transportId === 'qr') {
         if (senderOptions()) {
@@ -28,6 +33,8 @@ function openSender(link) {
     caption.textContent = link.dataset.name;
     showItems(new URL(link.href, location.href).searchParams.getAll('file'));
     activeBarcodeLink = link;
+    sendNumber = Math.random();
+    compressed = false;
     senderTitle.textContent = link.dataset.transportId === 'jab' ? 'Send JAB Code' : 'Send QR';
     qrOptions.hidden = !senderOptions() || link.dataset.transportId !== 'qr';
     if (jabOptions) jabOptions.hidden = !senderOptions() || link.dataset.transportId !== 'jab';

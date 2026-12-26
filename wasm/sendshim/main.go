@@ -220,14 +220,14 @@ func (s *jabSender) draw() (js.Value, error) {
 
 // qrSender goes round the stream's loop, or draws its still code once.
 type qrSender struct {
+	stream *qrstream.Stream
 	next   func() (*image.Paletted, error, bool)
 	end    func()
-	still  bool
 	canvas js.Value
 }
 
 func newQRSender(stream *qrstream.Stream) *qrSender {
-	s := &qrSender{still: stream.Still(), canvas: newCanvas()}
+	s := &qrSender{stream: stream, canvas: newCanvas()}
 	s.next, s.end = iter.Pull2(func(yield func(*image.Paletted, error) bool) {
 		for {
 			for im, err := range stream.Frames() {
@@ -259,7 +259,7 @@ func (s *qrSender) frame() (js.Value, error) {
 	js.CopyBytesToJS(pixels, picture.Pix)
 	resize(s.canvas, size)
 	s.canvas.Call("getContext", "2d").Call("putImageData", js.Global().Get("ImageData").New(pixels, size.X, size.Y), 0, 0)
-	return js.ValueOf(map[string]any{"image": s.canvas.Call("transferToImageBitmap"), "still": s.still}), nil
+	return js.ValueOf(map[string]any{"image": s.canvas.Call("transferToImageBitmap"), "still": s.stream.Still()}), nil
 }
 
 // plan reads the symbol plan out of the worker's message.
@@ -271,6 +271,20 @@ func plan(settings js.Value) jabstream.Plan {
 		p.Version = version.Int()
 	}
 	return p
+}
+
+// Like the HTTP sender, send all 2^32 part indices before one repeats.
+const redundancy = math.MaxFloat64
+
+func qrOptions(message js.Value) (qrstream.Options, error) {
+	level, err := qrstream.ParseLevel(message.Get("ecc").String())
+	return qrstream.Options{Fountain: true, Redundancy: redundancy, Still: true, ModulePx: 1, Level: level, NoEarlyName: message.Get("noEarlyName").Truthy()}, err
+}
+
+// jabOptions reads the options of a transfer, or of a test run's stream, which
+// has a seed.
+func jabOptions(message js.Value) jabstream.Options {
+	return jabstream.Options{Fountain: true, Redundancy: redundancy, Still: !message.Get("seed").Truthy(), Test: message.Get("test").Truthy(), Plan: plan(message), NoEarlyName: message.Get("noEarlyName").Truthy()}
 }
 
 // content returns the bytes of one of the message's files.
@@ -339,23 +353,20 @@ func prepare(_ js.Value, args []js.Value) any {
 	if err != nil {
 		return err.Error()
 	}
-	run := message.Get("seed").Truthy()
-	// Like the HTTP sender, send all 2^32 part indices before one
-	// repeats.
-	const redundancy = math.MaxFloat64
 	switch message.Get("backend").String() {
 	case "qr":
-		level, err := qrstream.ParseLevel(message.Get("ecc").String())
+		options, err := qrOptions(message)
 		if err != nil {
 			return err.Error()
 		}
-		s, err := qrstream.Encode(name, data, &qrstream.Options{Fountain: true, Redundancy: redundancy, Still: true, ModulePx: 1, Level: level, NoEarlyName: message.Get("noEarlyName").Truthy()})
+		s, err := qrstream.Encode(name, data, &options)
 		if err != nil {
 			return err.Error()
 		}
 		begin(newQRSender(s))
 	case "jab":
-		s, err := jabstream.Encode(name, data, &jabstream.Options{Fountain: true, Redundancy: redundancy, Still: !run, Test: message.Get("test").Truthy(), Plan: plan(message), NoEarlyName: message.Get("noEarlyName").Truthy()})
+		options := jabOptions(message)
+		s, err := jabstream.Encode(name, data, &options)
 		if err != nil {
 			return err.Error()
 		}
@@ -379,16 +390,28 @@ func begin(next sender) {
 	sending = next
 }
 
+// change gives the stream being sent other settings.
 func change(_ js.Value, args []js.Value) any {
-	before := begun()
-	if before == nil {
-		return "no JAB stream to change"
+	switch before := sending.(type) {
+	case *qrSender:
+		options, err := qrOptions(args[0])
+		if err != nil {
+			return err.Error()
+		}
+		s, err := before.stream.WithOptions(options)
+		if err != nil {
+			return err.Error()
+		}
+		begin(newQRSender(s))
+	case *jabSender:
+		s, err := before.stream.WithOptions(jabOptions(args[0]))
+		if err != nil {
+			return err.Error()
+		}
+		begin(newJABSender(s, before.part, before))
+	default:
+		return "no stream to change"
 	}
-	s, err := before.stream.WithPlan(plan(args[0]))
-	if err != nil {
-		return err.Error()
-	}
-	begin(newJABSender(s, before.part, before))
 	return nil
 }
 

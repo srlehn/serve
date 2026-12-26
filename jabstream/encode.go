@@ -324,15 +324,26 @@ func Encode(name string, data []byte, options *Options) (*Stream, error) {
 // concurrently. A sender that changes plan goes on with FrameBytesFrom
 // at the part after the last one it sent.
 func (s *Stream) WithPlan(plan Plan) (*Stream, error) {
-	next, err := s.replan(plan)
+	options := s.opt
+	options.Plan, options.FPS = plan, s.rate
+	return s.WithOptions(options)
+}
+
+// WithOptions is WithPlan for all options but those that the coded message
+// depends on: Fountain, Redundancy and Test stay what they are.
+func (s *Stream) WithOptions(options Options) (*Stream, error) {
+	options.Fountain, options.Redundancy, options.Test = s.opt.Fountain, s.opt.Redundancy, s.opt.Test
+	next, err := newStream(options)
 	if err != nil {
 		return nil, err
 	}
-	next.core = s.core
+	if next.core, err = s.core.EarlyName(!options.NoEarlyName); err != nil {
+		return nil, err
+	}
 	return next.orStill()
 }
 
-// replan is WithPlan without the message.
+// replan returns s for another plan, without the message.
 func (s *Stream) replan(plan Plan) (*Stream, error) {
 	options := s.opt
 	options.Plan, options.FPS = plan, s.rate

@@ -105,23 +105,49 @@ func Encode(name string, data []byte, options *Options) (*Stream, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Stream{core: core, opt: configured}
-	if !configured.Still {
-		return s, nil
+	return newStream(core, configured, per), nil
+}
+
+// WithOptions returns a stream of the same message with other options. The two
+// share the coded message, so nothing is compressed or coded again, and
+// Fountain and Redundancy, which it depends on, stay what they are.
+func (s *Stream) WithOptions(options Options) (*Stream, error) {
+	options.Fountain, options.Redundancy = s.opt.Fountain, s.opt.Redundancy
+	options, err := options.withDefaults()
+	if err != nil {
+		return nil, err
+	}
+	per, err := barcodestream.PartsPerFrame(Capacity(options.Version, options.Level))
+	if err != nil {
+		return nil, err
+	}
+	core, err := s.core.EarlyName(!options.NoEarlyName)
+	if err != nil {
+		return nil, err
+	}
+	return newStream(core, options, per), nil
+}
+
+// newStream returns the stream of a coded message in codes of per parts, or in
+// one that stays, see Options.Still.
+func newStream(core *barcodestream.Stream, options Options, per int) *Stream {
+	s := &Stream{core: core, opt: options}
+	if !options.Still {
+		return s
 	}
 	need, ok := core.FirstParts(per)
 	if !ok {
-		return s, nil
+		return s
 	}
 	s.still = true
-	for version := range configured.Version {
+	for version := range options.Version {
 		// a symbol too small for a frame holds no parts
-		if n, _ := barcodestream.PartsPerFrame(Capacity(version, configured.Level)); n >= need {
+		if n, _ := barcodestream.PartsPerFrame(Capacity(version, options.Level)); n >= need {
 			s.opt.Version = version
 			break
 		}
 	}
-	return s, nil
+	return s
 }
 
 // Still reports whether the stream is one code that does not change, see

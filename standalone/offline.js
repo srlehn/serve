@@ -173,8 +173,10 @@ function stopSending() {
     stopCalibration();
 }
 
-function jabSettings() {
-    return {colors: jabColorCount(), ecc: developerMode && Number(jabECC.value) || defaultJABECC(), quietZone: quietZone() > 0, ...takeGeometry()};
+function codeSettings(backend) {
+    if (backend === 'qr') return {ecc: developerMode && qrECC.value || 'Q', noEarlyName: developerMode && !qrName.checked};
+    return {colors: jabColorCount(), ecc: developerMode && Number(jabECC.value) || defaultJABECC(), quietZone: quietZone() > 0,
+        noEarlyName: developerMode && !jabName.checked, ...takeGeometry()};
 }
 
 async function startOfflineSender(file, button) {
@@ -184,6 +186,7 @@ async function startOfflineSender(file, button) {
     const generation = sendGeneration;
     const backend = button.dataset.transportId;
     activeBarcodeLink = button;
+    compressed = false;
     caption.textContent = file.name;
     showItems([...new Set((file.files || []).map(({path}) => path.split('/')[0]))]);
     senderTitle.textContent = backend === 'jab' ? 'Send JAB Code' : 'Send QR';
@@ -243,9 +246,7 @@ async function startOfflineSender(file, button) {
                 worker.postMessage({type: 'frame'});
             }));
         };
-        const settings = backend === 'jab' ? jabSettings() : {ecc: developerMode && qrECC.value || 'Q'};
-        settings.noEarlyName = developerMode && !(backend === 'jab' ? jabName : qrName).checked;
-        worker.postMessage({type: 'prepare', backend, name: file.name, folder: !!file.files, files, ...settings}, files.flatMap(({buffer}) => buffer || []));
+        worker.postMessage({type: 'prepare', backend, name: file.name, folder: !!file.files, files, ...codeSettings(backend)}, files.flatMap(({buffer}) => buffer || []));
     } catch (err) { fail(err.message); }
 }
 for (const button of sendButtons) button.addEventListener('click', () => {
@@ -254,23 +255,19 @@ for (const button of sendButtons) button.addEventListener('click', () => {
         localFile.click();
     } else if (chosen) startOfflineSender(chosen, button);
 });
-// The next frame the worker draws has the new settings and goes on where
-// the last one stopped. Settings that no code can have end the sender, and
-// the next change starts it again.
-relayoutJAB = () => {
-    if (!qrDialog.open || activeBarcodeLink.dataset.transportId !== 'jab') return;
-    if (sender) sender.postMessage({type: 'change', ...jabSettings()});
+// The next frame the worker draws has the new settings, and that of a JAB
+// stream goes on where the last one stopped. Settings that no code can have end
+// the sender, and the next change starts it again.
+function changeCode(backend) {
+    if (!qrDialog.open || activeBarcodeLink.dataset.transportId !== backend) return;
+    if (sender) sender.postMessage({type: 'change', ...codeSettings(backend)});
     else if (chosen) startOfflineSender(chosen, activeBarcodeLink);
-};
+}
+relayoutJAB = () => changeCode('jab');
 for (const control of [jabColors, jabECC, jabLayout, jabModule, jabQuiet, jabFPS]) control.addEventListener('change', () => {
     // what was found for other settings may not suit these
     stopCalibration();
     tuned = {};
     relayoutJAB();
 });
-// These settings are not the symbol's, and the sender starts again with them.
-for (const [control, backend] of [[qrECC, 'qr'], [qrName, 'qr'], [jabName, 'jab']]) control.addEventListener('change', () => {
-    if (qrDialog.open && activeBarcodeLink?.dataset.transportId === backend && chosen) {
-        startOfflineSender(chosen, activeBarcodeLink);
-    }
-});
+for (const [control, backend] of [[qrECC, 'qr'], [qrName, 'qr'], [jabName, 'jab']]) control.addEventListener('change', () => changeCode(backend));
