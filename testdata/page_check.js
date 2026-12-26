@@ -157,6 +157,8 @@
         await new Promise(r => setTimeout(r, 500));
         check('a camera that comes too late is not kept', !camStream && !scanWorker && !video.srcObject);
 
+        const developer = developerMode;
+        developerMode = false;
         const track = await openCamera('jab');
         scanResult({fileID: 1, have: 1, total: 3, done: false, name: '', size: 0});
         check('a transfer without a name yet', camProgress.textContent === 'receiving 1 of 3 frames');
@@ -164,6 +166,16 @@
         check('a transfer shows its name and size', camProgress.textContent === 'receiving <b>.bin (1.5 KiB), 2 of 3 frames');
         scanResult({fileID: 1, have: 3, total: 3, done: true, name: 'a.bin', data: new Uint8Array(3)});
         check('a received file ends the scan', cameraIsOff(track) && !saveButton.hidden && received.name === 'a.bin');
+        check('diagnostics are for developers', readingsButton.hidden && !readings.length);
+        anotherButton.click();
+        developerMode = true;
+        await openCamera('jab');
+        await until('camera frames are noted', () => readings.length > 1);
+        scanResult({fileID: 1, have: 3, total: 3, done: true, name: 'a.bin', data: new Uint8Array(3)});
+        const file = readingsFile(), [about, ...frames] = (await file.text()).trim().split('\n').map(line => JSON.parse(line));
+        check('the diagnostics have a line for each frame: ' + file.name, !readingsButton.hidden && /^[\d.]{10}_[\d:]{8}_a\.bin_diag\.jsonl$/.test(file.name) &&
+            about.camera.width > 0 && !('deviceId' in about.camera) && frames.length === readings.length && frames.every(f => f.outcome === 'none' && f.error && f.decode_ms >= 0 && f.capture_ms));
+        developerMode = developer;
         anotherButton.click();
         const next = await openCamera('jab');
         scanResult({text: '<b>text</b>'});
@@ -195,7 +207,7 @@
             };
             worker.onmessage = e => {
                 if (e.data?.log) return;
-                if (e.data) seen.push(e.data);
+                if (e.data && !e.data.miss) seen.push(e.data);
                 look();
             };
             openSender(link);

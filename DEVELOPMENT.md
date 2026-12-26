@@ -93,6 +93,13 @@ to serve and shows the rate on screen beside `default`. The page reads it once a
 second from `/diag/rate?path=<path>`, with the stream's escaped path, as
 `{"fps":6.25}`.
 
+## Diagnostics of a received file
+
+In Developer mode, the page that receives a file offers its diagnostics beside
+the file: a text file with a line of JSON for each camera frame, which says what
+the decoder made of it and how long that took. It holds no pictures. This needs
+no server, so it works in the one-file page too.
+
 ## Test runs
 
 With `--run-script FILE` serve leads a phone through test runs, to find the

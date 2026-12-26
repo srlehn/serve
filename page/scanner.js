@@ -20,6 +20,7 @@ const camProgress = camDialog.querySelector('.progress');
 const frameProgress = camDialog.querySelector('.frame-progress');
 const cameraActions = camDialog.querySelector('.camera-actions');
 const saveButton = camDialog.querySelector('.save');
+const readingsButton = camDialog.querySelector('.save-readings');
 const restartButton = camDialog.querySelector('.restart');
 const anotherButton = camDialog.querySelector('.scan-another');
 const receivedSummary = camDialog.querySelector('.received-summary');
@@ -114,6 +115,7 @@ function loadDecoder() {
     worker.addEventListener('message', e => {
         if (worker !== scanWorker) return;
         scanBusy = false;
+        noteReading(e.data);
         scanResult(e.data);
         scanSoon();
     });
@@ -199,8 +201,44 @@ function fileSize(size) {
     const unit = Math.min(3, Math.floor(Math.log2(size) / 10));
     return (size / 1024 ** unit).toFixed(1) + ' ' + ['KiB', 'MiB', 'GiB'][unit - 1];
 }
+/* What the decoder made of the camera frames, for whoever looks into a slow
+   transfer. Only developer mode notes it, and serve is not needed for it. The
+   names are those of the records at /diag. */
+const maxReadings = 20000;
+let readings = [], frameSent;
+function noteReading(result) {
+    if (!developerMode || !frameSent) return;
+    const {started, ...reading} = frameSent;
+    reading.decode_ms = Math.round(performance.now() - started);
+    if (!result || result.miss) {
+        reading.outcome = 'none';
+        if (result) reading.error = result.miss;
+    } else if (result.error) {
+        reading.outcome = 'error';
+        reading.error = result.detail || result.error;
+    } else if (result.text !== undefined) {
+        reading.outcome = 'text';
+    } else if (result.sameAsLast) {
+        reading.outcome = 'same_as_last';
+    } else {
+        reading.outcome = 'serve';
+        reading.file_id = result.fileID.toString(16).padStart(8, '0');
+        reading.have = result.have;
+        reading.total = result.total;
+    }
+    if (readings.length === maxReadings) readings.shift();
+    readings.push(reading);
+}
+function readingsFile() {
+    const date = received.at, two = n => String(n).padStart(2, '0');
+    const time = [date.getFullYear(), two(date.getMonth() + 1), two(date.getDate())].join('.') + '_' +
+        [two(date.getHours()), two(date.getMinutes()), two(date.getSeconds())].join(':');
+    const about = {app: 'web page', device: navigator.userAgent, decoder: scannerBackend.id, camera: received.camera, bytes: received.data.byteLength};
+    return new File([about, ...readings].map(line => JSON.stringify(line) + '\n'),
+        time + '_' + received.name + '_diag.jsonl', { type: 'application/octet-stream' });
+}
 function scanResult(result) {
-    if (!result) return;
+    if (!result || result.miss) return;
     if (result.error) {
         qlog('scanner error ' + result.error);
         if (result.recoverable) {
@@ -246,28 +284,41 @@ window.addEventListener('beforeunload', e => {
 });
 function setReceived(content) {
     received = content;
+    received.at = new Date();
+    if (camStream) {
+        /* without the names by which a browser tells cameras apart */
+        const {deviceId, groupId, ...camera} = camStream.getVideoTracks()[0].getSettings();
+        received.camera = camera;
+    }
     saveRequested = false;
     stopScanning();
     renderReceived();
 }
+async function saveFile(file) {
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        await navigator.share({ files: [file] });
+        return;
+    }
+    const dl = document.createElement('a');
+    const objectURL = URL.createObjectURL(file);
+    dl.href = objectURL;
+    dl.download = file.name;
+    dl.click();
+    setTimeout(() => URL.revokeObjectURL(objectURL), 1000);
+}
+readingsButton.addEventListener('click', () => {
+    saveFile(readingsFile()).catch(err => {
+        if (err.name !== 'AbortError') document.querySelector('#receivedName').textContent = 'diagnostics not saved: ' + err.message;
+    });
+});
 async function saveReceived() {
     if (!received || saving) return;
     if (received.text !== undefined) { copyReceived(); return; }
     saving = true;
     saveButton.disabled = true;
     anotherButton.disabled = true;
-    const file = new File([received.data], received.name, { type: 'application/octet-stream' });
     try {
-        if (navigator.canShare && navigator.canShare({ files: [file] })) {
-            await navigator.share({ files: [file] });
-        } else {
-            const dl = document.createElement('a');
-            const objectURL = URL.createObjectURL(file);
-            dl.href = objectURL;
-            dl.download = received.name;
-            dl.click();
-            setTimeout(() => URL.revokeObjectURL(objectURL), 1000);
-        }
+        await saveFile(new File([received.data], received.name, { type: 'application/octet-stream' }));
         saveRequested = true;
     } catch (err) {
         if (err.name !== 'AbortError') {
@@ -297,6 +348,7 @@ async function copyReceived() {
 function renderReceived() {
     receivedSummary.hidden = !received;
     saveButton.hidden = !received;
+    readingsButton.hidden = !received || received.text !== undefined || !readings.length;
     anotherButton.hidden = !received;
     if (received) {
         /* the text can come from any code in view: show it as it is
@@ -419,6 +471,8 @@ async function startCamera() {
         return;
     }
     camStream = pendingStream;
+    readings = [];
+    frameSent = null;
     scanBusy = false;
     camProgress.textContent = '';
     video.setAttribute('aria-label', scannerBackend.idlePrompt);
@@ -489,6 +543,7 @@ async function startCamera() {
         try {
             const img = captureFrame();
             scanBusy = true;
+            frameSent = {capture_ms: Date.now(), started: performance.now(), width: img.width, height: img.height};
             scanWorker.postMessage(
                 { width: img.width, height: img.height, buffer: img.data.buffer },
                 [img.data.buffer]);

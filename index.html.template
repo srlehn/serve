@@ -171,6 +171,8 @@
                 <textarea id="receivedText" readonly hidden rows="8" dir="auto" aria-label="received text"></textarea><small>Save before closing or reloading this page.</small></div>
             <div class="camera-actions" hidden>
                 <button class="save" type="button" hidden>Save / share</button>
+                <button class="save-readings" type="button" hidden
+                    title="What the decoder made of each camera frame, without pictures">Diagnostics</button>
                 <button class="scan-another" type="button" hidden>Scan another</button>
                 <button class="restart" type="button" hidden>restart decoder</button>
             </div>

@@ -113,7 +113,7 @@ onmessage = async e => {
             lastMissLog = now;
         }
         reportStats(false);
-        postMessage(null);
+        postMessage({ miss: result.reason });
         return;
     }
     if (result) hits++;
