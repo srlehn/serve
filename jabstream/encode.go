@@ -262,6 +262,7 @@ type Stream struct {
 	core    *barcodestream.Stream
 	plan    *jabenc.OpaquePlan
 	opt     Options
+	rate    float64 // Options.FPS as given, 0 for the default of whatever plan
 	symbols []symbol
 	per     int // parts per frame, over all its symbols
 	still   bool
@@ -303,19 +304,25 @@ func Encode(name string, data []byte, options *Options) (*Stream, error) {
 }
 
 // WithPlan returns a stream of the same message for another symbol
-// plan, with every other option kept. The two share the coded message,
+// plan, with every other option kept. A rate that was not chosen becomes the
+// default of the new plan. The two share the coded message,
 // so nothing is compressed or coded again, and both stay usable, also
 // concurrently. A sender that changes plan goes on with FrameBytesFrom
 // at the part after the last one it sent.
 func (s *Stream) WithPlan(plan Plan) (*Stream, error) {
-	options := s.opt
-	options.Plan = plan
-	next, err := newStream(options)
+	next, err := s.replan(plan)
 	if err != nil {
 		return nil, err
 	}
 	next.core = s.core
 	return next.orStill()
+}
+
+// replan is WithPlan without the message.
+func (s *Stream) replan(plan Plan) (*Stream, error) {
+	options := s.opt
+	options.Plan, options.FPS = plan, s.rate
+	return newStream(options)
 }
 
 // orStill returns the stream that shows s's file as one still code, if
@@ -325,12 +332,7 @@ func (s *Stream) orStill() (*Stream, error) {
 	if !s.opt.Still {
 		return s, nil
 	}
-	single := func(p Plan) (*Stream, error) {
-		options := s.opt
-		options.Plan = p
-		return newStream(options)
-	}
-	largest, err := single(s.opt.Plan.smallest(func(Plan) bool { return false }))
+	largest, err := s.replan(s.opt.Plan.smallest(func(Plan) bool { return false }))
 	if err != nil {
 		return nil, err
 	}
@@ -338,9 +340,9 @@ func (s *Stream) orStill() (*Stream, error) {
 	if !ok {
 		return s, nil
 	}
-	still, err := single(s.opt.Plan.smallest(func(p Plan) bool {
+	still, err := s.replan(s.opt.Plan.smallest(func(p Plan) bool {
 		// a symbol too small for a frame is an error
-		still, err := single(p)
+		still, err := s.replan(p)
 		return err == nil && still.per >= need
 	}))
 	if err != nil {
@@ -371,6 +373,7 @@ func (p Plan) smallest(fits func(Plan) bool) Plan {
 // newStream resolves the options and their symbol plan; the caller
 // sets the message.
 func newStream(options Options) (*Stream, error) {
+	rate := options.FPS
 	options, err := options.withDefaults()
 	if err != nil {
 		return nil, err
@@ -380,7 +383,7 @@ func newStream(options Options) (*Stream, error) {
 		return nil, err
 	}
 	options.Plan.ECC = plan.ECCLevel()
-	s := &Stream{plan: plan, opt: options}
+	s := &Stream{plan: plan, opt: options, rate: rate}
 	start := 0
 	for i, capacity := range plan.SymbolCapacities() {
 		parts := receive.DockedParts(capacity)

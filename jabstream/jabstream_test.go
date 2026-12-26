@@ -49,6 +49,33 @@ func TestFrameIDMatchesStream(t *testing.T) {
 	}
 }
 
+// The default rate is that of the plan, also after a change of plan.
+func TestWithPlanKeepsOnlyAChosenRate(t *testing.T) {
+	data := make([]byte, 9000)
+	rand.NewChaCha8([32]byte{}).Read(data)
+	single, docked := Plan{Colors: 8}, Plan{Colors: 8, Area: image.Pt(216, 300)}
+	for _, test := range []struct{ chosen, single, docked float64 }{
+		{0, DefaultFPS(false)[8], DefaultFPS(true)[8]},
+		{12, 12, 12},
+	} {
+		first, err := Encode(`f.bin`, data, &Options{Plan: single, Fountain: true, Still: true, FPS: test.chosen})
+		if err != nil {
+			t.Fatal(err)
+		}
+		second, err := first.WithPlan(docked)
+		if err != nil {
+			t.Fatal(err)
+		}
+		third, err := second.WithPlan(single)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if first.FPS() != test.single || second.FPS() != test.docked || third.FPS() != test.single {
+			t.Errorf("with %g chosen the rates are %g, %g and %g", test.chosen, first.FPS(), second.FPS(), third.FPS())
+		}
+	}
+}
+
 // A sender that changes plan mid-transfer goes on after the last part
 // it sent, and the receiver finishes the file from both plans' frames.
 func TestWithPlanGoesOnWithTheSameMessage(t *testing.T) {
@@ -70,6 +97,7 @@ func TestWithPlanGoesOnWithTheSameMessage(t *testing.T) {
 	}
 	want := first.Options()
 	want.Plan = Plan{Colors: 4, Version: 10, ECC: 5}
+	want.FPS = DefaultFPS(false)[4]
 	if got := second.Options(); got != want {
 		t.Errorf("options = %+v, want %+v", got, want)
 	}
