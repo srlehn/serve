@@ -2,6 +2,7 @@ package framekeep
 
 import (
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"slices"
 	"testing"
@@ -14,10 +15,12 @@ var start = time.UnixMilli(1e12)
 type album struct {
 	*Keeper
 	frames map[string]Frame
+	taken  int
 }
 
 func (a *album) take(of string, outcome Outcome, at time.Duration, size int64) string {
-	f := Frame{ID: fmt.Sprint(of, outcome, at), Of: of, Outcome: outcome, At: start.Add(at), Size: size}
+	a.taken++
+	f := Frame{ID: fmt.Sprint(a.taken), Of: of, Outcome: outcome, At: start.Add(at), Size: size}
 	a.frames[f.ID] = f
 	for _, id := range a.Add(f) {
 		delete(a.frames, id)
@@ -38,7 +41,7 @@ func (a *album) count(of string, outcome Outcome) (times []time.Duration) {
 // A few failures in a long run of codes that are read stay, whenever they come,
 // and what is kept of the others is from all of their time.
 func TestRareOutcomesStay(t *testing.T) {
-	a := album{New(20), map[string]Frame{}}
+	a := album{New(20), map[string]Frame{}, 0}
 	rare := map[string]bool{}
 	for i := range 2000 {
 		outcome := Whole
@@ -76,7 +79,7 @@ func TestRareOutcomesStay(t *testing.T) {
 // Codes that are read, and frames that were never decoded, take no room from
 // failures, and the best failure stays whenever it comes.
 func TestFailuresComeFirst(t *testing.T) {
-	a := album{New(12), map[string]Frame{}}
+	a := album{New(12), map[string]Frame{}, 0}
 	var best string
 	for i := range 600 {
 		at := time.Duration(i) * time.Second
@@ -102,7 +105,7 @@ func TestFailuresComeFirst(t *testing.T) {
 
 // Later steps find room beside the earlier ones.
 func TestStepsShareTheRoom(t *testing.T) {
-	a := album{New(30), map[string]Frame{}}
+	a := album{New(30), map[string]Frame{}, 0}
 	for step := range 5 {
 		for i := range 100 {
 			a.take(fmt.Sprint(`step `, step), Whole, time.Duration(100*step+i)*time.Second, 1)
@@ -120,14 +123,13 @@ func TestStepsShareTheRoom(t *testing.T) {
 func TestLimit(t *testing.T) {
 	const limit = 1000
 	random := rand.New(rand.NewPCG(1, 2))
-	a := album{New(limit), map[string]Frame{}}
+	a := album{New(limit), map[string]Frame{}, 0}
 	for i := range 5000 {
 		a.take(fmt.Sprint(random.IntN(8)), Outcome(random.IntN(5)), time.Duration(i+random.IntN(20)-10)*time.Second, random.Int64N(1200))
 		if i%50 == 0 {
-			for id := range a.frames {
+			for _, id := range slices.Sorted(maps.Keys(a.frames))[:1] {
 				delete(a.frames, id)
 				a.Remove(id)
-				break
 			}
 		}
 		size, known := int64(0), 0
@@ -149,7 +151,7 @@ func TestLimit(t *testing.T) {
 
 // Where each group has one picture only, a new group waits for room.
 func TestFullOfSinglePictures(t *testing.T) {
-	a := album{New(3), map[string]Frame{}}
+	a := album{New(3), map[string]Frame{}, 0}
 	first := []string{a.take(`a`, Found, 0, 1), a.take(`b`, Found, 1, 1), a.take(`c`, Found, 2, 1)}
 	late := a.take(`d`, Found, 3, 1)
 	for _, id := range first {
