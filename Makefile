@@ -53,10 +53,12 @@ run: wasm
 # $SERVE_RUN_SCRIPT it leads hands-free runs. It offers the scripts in
 # $SERVE_RUN_LISTS to an app that leads its own. .env may set all three, and the
 # environment wins. The run's mkdir goes without -p so that it fails on a
-# directory that exists, and no run writes into the files of another.
+# directory that exists, and no run writes into the files of another. With
+# pipefail the target fails if serve does, and not only if tee does.
+serve: SHELL := bash
 serve: wasm
 	CGO_ENABLED=0 $(GO) build $(GOFLAGS_RELEASE) -tags=$(JAB_TAGS),serve_debug -o serve-debug .
-	@dir=$$SERVE_RUN_DIR; script=$$SERVE_RUN_SCRIPT; lists=$$SERVE_RUN_LISTS; [ ! -f .env ] || . ./.env; \
+	@set -o pipefail; dir=$$SERVE_RUN_DIR; script=$$SERVE_RUN_SCRIPT; lists=$$SERVE_RUN_LISTS; [ ! -f .env ] || . ./.env; \
 	SERVE_RUN_DIR=$${dir:-$$SERVE_RUN_DIR}; script=$${script:-$$SERVE_RUN_SCRIPT}; lists=$${lists:-$$SERVE_RUN_LISTS}; \
 	mkdir -p "$${SERVE_RUN_DIR:?must name the directory that takes the runs}" && \
 	time=$$(date +%Y.%m.%d_%T) && run="$$SERVE_RUN_DIR/$$time" && mkdir "$$run" && mkdir "$$run/log" && \

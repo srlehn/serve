@@ -33,11 +33,12 @@ jobs:
           go-version-file: go.mod
 
       # Regenerate the embedded scanner wasm on the host before the
-      # cross build so no release can ship stale embedded assets.
+      # cross build so no release can ship stale embedded assets. The
+      # scanners read more than 8 colors only with the tags of the build.
       - name: Generate embedded wasm
         env:
           GOWORK: off
-        run: go generate
+        run: go generate -tags=jabcode_non_iso_encode,jabcode_high_color
 
       - name: Build
         env:
