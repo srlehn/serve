@@ -444,6 +444,7 @@ type runStep struct {
 	encoded func() (*jabstream.Stream, error)
 	begun   *runShow
 	cpu     cpuTimes // when it began
+	load    any      // when it began, if there is a Conductor.Load
 	over    bool     // and encoded and begun are nil
 }
 
@@ -515,6 +516,9 @@ type Conductor struct {
 	// Scanner, if set before Register, lets a phone without the app read a run
 	// with the page at /run/scan.
 	Scanner *Program
+	// Load, if set before Register, tells how busy the device is that leads the
+	// runs, in values that can be written as JSON. It must return at once.
+	Load func() any
 
 	script   func() ([]byte, error)
 	diag     *Diag
@@ -975,7 +979,7 @@ func (c *Conductor) ready(body json.RawMessage) (int, any) {
 			step.begun.job.FileID = fmt.Sprintf(`%08x`, st.FileID())
 			step.begun.id = c.streams.Number()
 		}
-		step.cpu = readCPUTimes()
+		step.cpu, step.load = readCPUTimes(), c.readLoad()
 		c.setShow(step.begun)
 		if show := step.begun; step.byPage {
 			go c.streams.Follow(show.over, show.id, show.path, st)
@@ -996,6 +1000,19 @@ func (c *Conductor) ready(body json.RawMessage) (int, any) {
 	return http.StatusOK, struct{}{}
 }
 
+// readLoad returns what Load says, or nil without one. A value that JSON does
+// not have must not cost the log the event that it is in.
+func (c *Conductor) readLoad() any {
+	if c.Load == nil {
+		return nil
+	}
+	load, err := json.Marshal(c.Load())
+	if err != nil {
+		return err.Error()
+	}
+	return json.RawMessage(load)
+}
+
 func (c *Conductor) result(body json.RawMessage) (int, any) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -1008,6 +1025,9 @@ func (c *Conductor) result(body json.RawMessage) (int, any) {
 		fields := map[string]any{`run`: c.run.id, `step`: step.Step, `phone`: body}
 		if step.begun != nil {
 			readCPUTimes().noteSince(step.cpu, fields)
+			if step.load != nil {
+				fields[`provider`] = []any{step.load, c.readLoad()}
+			}
 		}
 		c.note(`result`, fields)
 		step.finish()

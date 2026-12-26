@@ -131,8 +131,13 @@ The page keeps its screen on for a run and lets it turn off again once all parts
 are done or none has begun for a while. It stores nothing on its device, and the
 log has what the browser tells of that: the size of the screen, its colors, HDR,
 the number of processor cores, the model, and whether the page may keep the
-screen on. On Linux the log also says for each step how busy the processors of
-the computer were, and for how long a program had to wait for one.
+screen on.
+
+What provides the codes logs with the `result` of each step how busy it was. Any
+serve or app that leads the runs has `process_cpu_ms`, its own processor time.
+On Linux `cpu_busy` is the share of all processors that was in use, and
+`cpu_wait_ms` for how long a program had to wait for one. `provider` has what an
+app tells of its device, at the begin and at the end of the step.
 
 An app can lead such runs too, with the package `handsfree`: it serves the page
 and takes what the joining phone sends, and it needs no build tag. The page may

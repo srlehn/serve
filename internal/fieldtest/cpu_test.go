@@ -19,6 +19,7 @@ func TestCPUTimes(t *testing.T) {
 		`both`:         {parseCPUTimes(stat, pressure), parseCPUTimes(later, longer), map[string]any{`cpu_wait_ms`: uint64(42), `cpu_busy`: .7}},
 		`no pressure`:  {parseCPUTimes(stat, ``), parseCPUTimes(later, ``), map[string]any{`cpu_busy`: .7}},
 		`other system`: {parseCPUTimes(``, ``), parseCPUTimes(``, ``), map[string]any{}},
+		`own time`:     {cpuTimes{own: 5000}, cpuTimes{own: 47900}, map[string]any{`process_cpu_ms`: uint64(42)}},
 		`unreadable`:   {parseCPUTimes(`cpu 1 2`, `some`), parseCPUTimes(`cpu a b c d e f g h`, `some total=x`), map[string]any{}},
 		`backwards`:    {parseCPUTimes(later, longer), parseCPUTimes(stat, pressure), map[string]any{}},
 	} {

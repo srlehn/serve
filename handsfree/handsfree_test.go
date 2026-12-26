@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -21,7 +22,9 @@ const script = `{"seconds": 1, "sender": {"colors": 8, "module": 1, "version": 6
 func TestRunOfAnApp(t *testing.T) {
 	dir := t.TempDir()
 	address := `http://192.168.0.7:8000/`
+	asked := 0
 	c, err := New(Options{
+		Load:    func() any { asked++; return map[string]int{`asked`: asked} },
 		Script:  func() ([]byte, error) { return []byte(script), nil },
 		Dir:     dir,
 		Address: func() string { return address },
@@ -104,6 +107,7 @@ func TestRunOfAnApp(t *testing.T) {
 	if err := <-ready; err != nil {
 		t.Fatal(err)
 	}
+	request(http.MethodPost, `/run/result`, fmt.Sprintf(`{"run": %q, "step": 1}`, joined.Run))
 	request(http.MethodPost, `/diag`, `{"outcome": "finder"}`)
 	request(http.MethodPost, `/log`, `a word of the app`)
 	c.Close()
@@ -118,6 +122,11 @@ func TestRunOfAnApp(t *testing.T) {
 		if files, _ := filepath.Glob(filepath.Join(dir, name)); len(files) != 1 {
 			t.Errorf("%s: %v, want one file", name, files)
 		}
+	}
+	files, _ := filepath.Glob(filepath.Join(dir, `diag/*-run.jsonl`))
+	log, err := os.ReadFile(files[0])
+	if want := `"provider":[{"asked":1},{"asked":2}]`; err != nil || !strings.Contains(string(log), want) {
+		t.Errorf("the log of the run has no %s, %v:\n%s", want, err, log)
 	}
 }
 

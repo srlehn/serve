@@ -7,19 +7,23 @@ import (
 	"strings"
 )
 
-// cpuTimes are the counters of Linux that say how busy the computer is. Their
-// growth over a step tells whether something else ran beside it, which a load
-// average, as a mean over a longer time, would blur.
+// cpuTimes are counters that say how busy the computer is, which only Linux
+// has, and how busy this program. Their growth over a step tells whether
+// something else ran beside it, which a load average, as a mean over a longer
+// time, would blur.
 type cpuTimes struct {
 	waited      uint64 // microseconds in which some program had no processor
 	busy, total uint64 // of all processors, in clock ticks
+	own         uint64 // microseconds that this program used, on all processors
 }
 
 // readCPUTimes leaves the counters at 0 that the system does not have.
 func readCPUTimes() cpuTimes {
 	stat, _ := os.ReadFile(`/proc/stat`)
 	pressure, _ := os.ReadFile(`/proc/pressure/cpu`)
-	return parseCPUTimes(string(stat), string(pressure))
+	t := parseCPUTimes(string(stat), string(pressure))
+	t.own = ownCPUTime()
+	return t
 }
 
 func parseCPUTimes(stat, pressure string) (t cpuTimes) {
@@ -47,6 +51,9 @@ func parseCPUTimes(stat, pressure string) (t cpuTimes) {
 func (t cpuTimes) noteSince(then cpuTimes, fields map[string]any) {
 	if then.waited > 0 && t.waited >= then.waited {
 		fields[`cpu_wait_ms`] = (t.waited - then.waited) / 1000
+	}
+	if then.own > 0 && t.own >= then.own {
+		fields[`process_cpu_ms`] = (t.own - then.own) / 1000
 	}
 	// iowait may shrink, and the sum with it
 	if then.total > 0 && t.total > then.total && t.busy >= then.busy {

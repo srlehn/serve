@@ -31,6 +31,13 @@ type Options struct {
 	// script says so, by the sender in it, and the browser of a phone without
 	// the app can join a run, by the scanner in it.
 	Page []byte
+	// Load tells how busy this device is, or is nil. Whatever leads a run also
+	// provides its codes, so a run that went badly may be due to it. The run's
+	// log gets what Load returns at the begin and at the end of each step, so
+	// counters that only grow serve best. It is called from any goroutine and
+	// must return at once, with something that encoding/json can write. The
+	// processor time of the app itself is logged without it.
+	Load func() any
 }
 
 // Conductor serves the page that shows the codes, at /run/, and takes what
@@ -56,6 +63,7 @@ func New(options Options) (*Conductor, error) {
 	if err != nil {
 		return nil, err
 	}
+	runs.Load = options.Load
 	if options.Page != nil {
 		if runs.Encoder, runs.Scanner, err = fieldtest.Programs(options.Page); err != nil {
 			return nil, fmt.Errorf(`handsfree: %w`, err)
