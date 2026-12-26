@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/srlehn/serve/internal/modulestream"
 	"github.com/srlehn/serve/internal/runfile"
@@ -139,8 +140,13 @@ func parseRunScript(data []byte) ([]runPlan, error) {
 	inUse := make(map[string]bool) // the phone's settings that the script names
 	for _, run := range script.Runs {
 		fail := func(err error) ([]runPlan, error) { return nil, fmt.Errorf(`run %q: %w`, run.Name, err) }
+		tooMany := fmt.Errorf(`more than %d steps`, maxRunSteps)
 		if !validRunName(run.Name) {
 			return fail(errRunName)
+		}
+		// the name of the last run tells which one is next
+		if slices.ContainsFunc(plans, func(p runPlan) bool { return p.name == run.Name }) {
+			return fail(errors.New(`another run has this name`))
 		}
 		plan := runPlan{name: run.Name, repeat: max(run.Repeat, 0)}
 		if plan.repeat == 0 {
@@ -190,6 +196,9 @@ func parseRunScript(data []byte) ([]runPlan, error) {
 			}
 		}
 		for _, key := range slices.Sorted(maps.Keys(run.Vary)) {
+			if len(run.Vary[key]) > maxRunSteps/len(plan.cases) {
+				return fail(tooMany)
+			}
 			var varied []runCase
 			for _, c := range plan.cases {
 				for _, value := range run.Vary[key] {
@@ -204,8 +213,8 @@ func parseRunScript(data []byte) ([]runPlan, error) {
 				return fail(fmt.Errorf(`vary %q has no values`, key))
 			}
 		}
-		if len(plan.cases)*plan.repeat > maxRunSteps {
-			return fail(fmt.Errorf(`more than %d steps`, maxRunSteps))
+		if plan.repeat > maxRunSteps/max(len(plan.cases), 1) {
+			return fail(tooMany)
 		}
 		for i := range plan.cases {
 			if err := plan.cases[i].check(); err != nil {
@@ -435,8 +444,12 @@ type runStep struct {
 	encoded func() (*jabstream.Stream, error)
 	begun   *runShow
 	cpu     cpuTimes // when it began
-	over    bool
+	over    bool     // and encoded and begun are nil
 }
+
+// finish ends the step and lets go of its file. A run can have a thousand of
+// them.
+func (s *runStep) finish() { s.over, s.encoded, s.begun = true, nil, nil }
 
 type activeRun struct {
 	id    string
@@ -701,7 +714,7 @@ func (c *Conductor) endRun(how string) {
 		c.finished = c.run.name
 	}
 	c.note(`end`, map[string]any{`run`: c.run.id, `end`: how})
-	c.diag.logger.Printf(`run %s end: %s`, c.run.id, how)
+	c.diag.logger.Printf(`run %s end: %s`, c.run.id, oneLine(how))
 	note := fmt.Sprintf(`%s: %s. %s`, c.run.id, how, c.run.leftOut)
 	if how == runDone && c.run.refused > 0 {
 		note += fmt.Sprintf(`The phone refused %d of %d steps: %s. `, c.run.refused, len(c.run.steps), c.run.refusedSettings())
@@ -714,6 +727,17 @@ func (c *Conductor) endRun(how string) {
 }
 
 const runDone = `done`
+
+// oneLine keeps a text with words of the phone from ending the line of the log
+// that it is in.
+func oneLine(text string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, text)
+}
 
 // alive puts off the end of a silent run. c.mu is held.
 func (c *Conductor) alive(more float64) {
@@ -805,8 +829,17 @@ func (c *Conductor) join(body json.RawMessage) (int, any) {
 		frames += step.Frames
 	}
 	c.note(`join`, map[string]any{`run`: id, `seed`: strconv.FormatUint(seed, 10), `steps`: run.steps, `skipped`: skipped, `phone`: body, `display`: c.display})
+	refuse := func(reason string) (int, any) {
+		// whoever follows the log waits for the end of each join
+		c.ended[id] = reason
+		c.note(`end`, map[string]any{`run`: id, `end`: reason})
+		return http.StatusConflict, runReason(`%s`, reason)
+	}
 	if len(run.steps) == 0 {
-		return http.StatusConflict, runReason(`No step of %s is possible: %s.`, plan.name, reasons[0])
+		return refuse(fmt.Sprintf(`No step of %s is possible: %s.`, plan.name, reasons[0]))
+	}
+	if offer := phone.Captures[`frames`]; offer.Max != nil && float64(frames) > *offer.Max {
+		return refuse(fmt.Sprintf(`%s asks for %d pictures, and the phone offers at most %g in a run.`, plan.name, frames, *offer.Max))
 	}
 	c.diag.logger.Printf(`run %s start steps=%d skipped=%d`, id, len(run.steps), len(skipped))
 	run.quiet = time.AfterFunc(c.limits.silence, func() {
@@ -860,7 +893,7 @@ func (c *Conductor) nextStep(w http.ResponseWriter, req *http.Request) {
 	step := c.run.step(after + 1)
 	c.run.asked = step.Step
 	c.alive(0)
-	if c.show.step != step.Step {
+	if c.show.step != step.Step && !step.over {
 		c.prepare(step.Step)
 	}
 	answer := map[string]any{`step`: step.Step, `seconds`: step.Seconds, `phone`: step.Phone}
@@ -919,11 +952,11 @@ func (c *Conductor) ready(body json.RawMessage) (int, any) {
 		c.note(`ready`, map[string]any{`run`: run.id, `step`: step.Step, `phone`: body})
 		run.hot = report.Heat == `serious` || report.Heat == `critical`
 		if len(report.Refused) > 0 {
-			c.diag.logger.Printf(`run %s step=%d refused by the phone: %s`, run.id, step.Step, slices.Sorted(maps.Keys(report.Refused)))
+			c.diag.logger.Printf(`run %s step=%d refused by the phone: %s`, run.id, step.Step, oneLine(fmt.Sprint(slices.Sorted(maps.Keys(report.Refused)))))
 		}
 		maps.DeleteFunc(report.Refused, func(name string, _ json.RawMessage) bool { return slices.Contains(step.Optional, name) })
 		if len(report.Refused) > 0 {
-			step.over = true
+			step.finish()
 			run.refused++
 			maps.Copy(run.refusals, report.Refused)
 			c.prepare(step.Step + 1)
@@ -972,12 +1005,12 @@ func (c *Conductor) result(body json.RawMessage) (int, any) {
 	}
 	c.alive(0)
 	if !step.over {
-		step.over = true
 		fields := map[string]any{`run`: c.run.id, `step`: step.Step, `phone`: body}
 		if step.begun != nil {
 			readCPUTimes().noteSince(step.cpu, fields)
 		}
 		c.note(`result`, fields)
+		step.finish()
 		c.prepare(step.Step + 1)
 	}
 	return http.StatusOK, struct{}{}

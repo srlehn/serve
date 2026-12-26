@@ -80,6 +80,10 @@ func TestParseRunScript(t *testing.T) {
 		`bad order`:           strings.Replace(testRunScript, `"mirror"`, `"up"`, 1),
 		`no time`:             strings.Replace(testRunScript, `"seconds": 6`, `"seconds": 0`, 1),
 		`name with a slash`:   strings.Replace(testRunScript, `"name": "rate"`, `"name": "a/b"`, 1),
+		`a name twice`:        strings.Replace(testRunScript, `"name": "large"`, `"name": "rate"`, 1),
+		`endless repeats`:     strings.Replace(testRunScript, `"repeat": 2`, `"repeat": 4611686018427387904`, 1),
+		`endless combinations`: fmt.Sprintf(`{"seconds": 1, "sender": {"module": 2, "version": 6, "fps": 10}, "runs": [{"name": "one", "vary": {"phone.a": %[1]s, "phone.b": %[1]s, "phone.c": %[1]s, "phone.d": %[1]s, "phone.e": %[1]s}}]}`,
+			`[`+strings.Repeat(`1, `, 199)+`1]`),
 	} {
 		if _, err := parseRunScript([]byte(script)); err == nil {
 			t.Errorf("%s: no error", name)
@@ -398,6 +402,88 @@ func TestRunOptionalSettings(t *testing.T) {
 		if end := rt.next(run, 1)[`end`]; (end == runDone) == tt.skipped {
 			t.Errorf("refused %s: the run ends with %q", tt.refused, end)
 		}
+	}
+}
+
+// Every step has a file of its own, megabytes with its code. A run of many steps
+// keeps none that it is done with, also if the phone asks for the step again.
+func TestRunLetsGoOfItsSteps(t *testing.T) {
+	rt := newRunTest(t, false, testRunLimits)
+	rt.openPage(`a`, 1920, 1080)
+	_, joined := rt.post(`/run/join`, testPhone)
+	run := joined[`run`].(string)
+	for n := 1; n <= 3; n++ {
+		rt.next(run, n-1)
+		refused := `{}`
+		if n == 2 {
+			refused = `{"focus": "no"}`
+		}
+		body := fmt.Sprintf(`{"run": %q, "step": %d, "refused": %s}`, run, n, refused)
+		rt.post(`/run/ready`, body)
+		rt.post(`/run/result`, body)
+		rt.runs.mu.Lock()
+		if step := rt.runs.run.steps[n-1]; !step.over || step.encoded != nil || step.begun != nil {
+			t.Errorf("step %d is over and keeps its file", n)
+		}
+		rt.runs.mu.Unlock()
+	}
+	if step := rt.next(run, 1); step[`step`] != 2. {
+		t.Errorf("asked for step 2 again: %v", step)
+	}
+	if status, answer := rt.post(`/run/ready`, fmt.Sprintf(`{"run": %q, "step": 2}`, run)); status != http.StatusOK || answer[`skipped`] != true {
+		t.Errorf("step 2 again: %d %v", status, answer)
+	}
+	if step := rt.next(run, 3); step[`step`] != 4. {
+		t.Errorf("after step 3: %v", step)
+	}
+}
+
+// What a phone offers of pictures is for the whole run. A join that begins no
+// run leaves none open in the log.
+func TestRunCountsAllItsPictures(t *testing.T) {
+	for _, tt := range []struct {
+		repeat, frames int
+		want           int
+	}{{5, 20, http.StatusOK}, {6, 20, http.StatusConflict}, {1, 101, http.StatusConflict}} {
+		rt := newRunTest(t, true, testRunLimits)
+		script := fmt.Sprintf(`{"seconds": 1, "repeat": %d, "capture": {"frames": %d}, "sender": {"module": 2, "version": 6, "fps": 10}, "runs": [{"name": "one"}]}`, tt.repeat, tt.frames)
+		if err := os.WriteFile(rt.script, []byte(script), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		rt.openPage(`a`, 1920, 1080)
+		status, answer := rt.post(`/run/join`, testPhone)
+		if status != tt.want {
+			t.Errorf("%d pictures: %d %v", tt.repeat*tt.frames, status, answer)
+		}
+		events := rt.events()
+		if last := events[len(events)-1][`event`]; status == http.StatusConflict && last != `end` {
+			t.Errorf("%d pictures: the log ends with %q", tt.repeat*tt.frames, last)
+		}
+	}
+}
+
+// The names of what a phone refuses come from the phone and may be anything.
+func TestRunLogsLines(t *testing.T) {
+	rt := newRunTest(t, false, testRunLimits)
+	var logs bytes.Buffer
+	rt.runs.diag.logger.SetOutput(&logs)
+	script := `{"seconds": 1, "sender": {"module": 2, "version": 6, "fps": 10}, "runs": [{"name": "one"}]}`
+	if err := os.WriteFile(rt.script, []byte(script), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rt.openPage(`a`, 1920, 1080)
+	_, joined := rt.post(`/run/join`, testPhone)
+	run := joined[`run`].(string)
+	rt.next(run, 0)
+	rt.post(`/run/ready`, fmt.Sprintf(`{"run": %q, "step": 1, "refused": {"a\nrun x end: done": "no"}}`, run))
+	rt.next(run, 1)
+	for line := range strings.Lines(logs.String()) {
+		if strings.HasPrefix(line, `run x`) {
+			t.Errorf("the phone wrote the line %q", line)
+		}
+	}
+	if !strings.Contains(logs.String(), `refused every step`) {
+		t.Errorf("log %q", logs.String())
 	}
 }
 

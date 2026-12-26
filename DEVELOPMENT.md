@@ -59,7 +59,8 @@ and reads these keys:
 Beside them, `<prefix><start>-display.jsonl` logs every JAB stream's `start`
 with its settings, each `symbol` with the index of its first part as it goes
 out, each `rate` change and the `end`, all with the time `t` in Unix
-milliseconds.
+milliseconds. In a hands-free run its `module` is the next whole number of
+pixels; the size on screen is in the run's own log.
 
 Serve matches the reads to the symbols it sent and logs for each stream, per
 measured window, the symbols shown, the reads, the new parts read a second and
