@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -25,6 +26,24 @@ type muxer struct {
 	mu        sync.Mutex
 	unplugged bool
 	conns     []net.Conn
+	stuck     sync.RWMutex // held while nothing goes through the cable
+}
+
+// carry copies what one end sends, unless the cable is stuck.
+func (m *muxer) carry(to, from net.Conn) {
+	data := make([]byte, 32<<10)
+	for {
+		n, err := from.Read(data)
+		m.stuck.RLock()
+		if n > 0 {
+			_, werr := to.Write(data[:n])
+			err = errors.Join(err, werr)
+		}
+		m.stuck.RUnlock()
+		if err != nil {
+			return
+		}
+	}
 }
 
 func startMuxer(t *testing.T, socket string) *muxer {
@@ -120,10 +139,10 @@ func (m *muxer) serve(conn net.Conn) {
 		m.conns = append(m.conns, conn, phone)
 		m.mu.Unlock()
 		go func() {
-			io.Copy(phone, conn)
+			m.carry(phone, conn)
 			phone.Close()
 		}()
-		io.Copy(conn, phone)
+		m.carry(conn, phone)
 	}
 }
 
@@ -252,13 +271,101 @@ func TestCable(t *testing.T) {
 	fails(`after the end of serve`)
 }
 
+// A cable can carry nothing any more without an end of its connections. The
+// requests under way fail then, and new ones do so at once, until it goes on.
+func TestSilentCable(t *testing.T) {
+	socket, port := filepath.Join(t.TempDir(), `mux`), freePort(t)
+	var logged syncBuffer
+	ln := listen(&listener{socket: socket, port: port, name: `the desk`, logger: log.New(&logged, ``, 0), retry: 20 * time.Millisecond})
+	begun, release := make(chan struct{}, 1), make(chan struct{})
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path == `/run/step` { // answers once there is something to tell
+			begun <- struct{}{}
+			<-release
+		}
+	})}
+	go server.Serve(ln)
+	defer server.Close()
+	defer close(release)
+	mux := startMuxer(t, socket)
+	phone := startPhone(t, port)
+	waitFor(t, phone, true)
+
+	get := func(path string) (int, time.Duration) {
+		start := time.Now()
+		resp, err := http.Get(phone.URL() + path)
+		if err != nil {
+			t.Error(err)
+			return 0, 0
+		}
+		resp.Body.Close()
+		return resp.StatusCode, time.Since(start)
+	}
+	// connections that wait for longer than either end is patient stay
+	time.Sleep(pause + patience + pause/2)
+	if status, _ := get(`/`); status != http.StatusOK {
+		t.Fatalf("status %d after a long wait", status)
+	}
+	if logged := logged.String(); strings.Contains(logged, `silent`) {
+		t.Errorf("a working cable is called silent: %q", logged)
+	}
+
+	ended := make(chan int, 1)
+	go func() {
+		status, _ := get(`/run/step`)
+		ended <- status
+	}()
+	<-begun
+	mux.stuck.Lock()
+	from := time.Now()
+	select {
+	case status := <-ended:
+		if status != http.StatusBadGateway {
+			t.Errorf("the request under way ended with %d", status)
+		}
+		t.Logf("noticed after %v", time.Since(from))
+	case <-time.After(2 * (pause + patience)):
+		t.Error("the request under way still waits")
+	}
+	waitFor(t, phone, false)
+	if status, took := get(`/`); status != http.StatusBadGateway || took > patience/2 {
+		t.Errorf("a request on a silent cable: %d after %v", status, took)
+	}
+	mux.stuck.Unlock()
+	waitFor(t, phone, true)
+	if status, _ := get(`/`); status != http.StatusOK {
+		t.Errorf("status %d once the cable carries again", status)
+	}
+	if !strings.Contains(logged.String(), `usb: the phone fell silent on the cable`) {
+		t.Errorf("serve logged %q", logged.String())
+	}
+}
+
+// syncBuffer takes a log while a test reads it.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.b.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.b.String()
+}
+
 // Other apps on the phone can connect to its ports. None gets to serve through
 // them, or takes a request in its place, and nothing they send does harm.
 func TestStrangersOnThePhone(t *testing.T) {
 	port := freePort(t)
 	phone := startPhone(t, port)
 	for _, line := range []string{
-		"\n", "GET / HTTP/1.1\r\n\r\n", "serve-usb 2 desk\n", "serve-usb 1 desk\nHTTP/1.1 200 OK\r\n\r\n",
+		"\n", "GET / HTTP/1.1\r\n\r\n", "serve-usb 1 desk\n", "serve-usb 2 desk\nHTTP/1.1 200 OK\r\n\r\n",
 		greeting + strings.Repeat(`x`, 2*maxGreeting) + "\n", strings.Repeat("\xff\x00", 5000),
 	} {
 		conn, err := net.Dial(`tcp`, net.JoinHostPort(`127.0.0.1`, strconv.Itoa(port)))

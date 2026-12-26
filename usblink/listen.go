@@ -3,11 +3,13 @@ package usblink
 import (
 	"bufio"
 	"context"
+	"errors"
 	"io"
 	"log"
 	"net"
 	"os"
 	"slices"
+	"sync/atomic"
 	"time"
 )
 
@@ -86,7 +88,7 @@ func (l *listener) run() {
 // them.
 func (l *listener) phone(ctx context.Context, id int) {
 	waiting := make(chan struct{}, idle)
-	reached := false
+	var reached atomic.Bool
 	for {
 		select {
 		case waiting <- struct{}{}:
@@ -95,18 +97,20 @@ func (l *listener) phone(ctx context.Context, id int) {
 		}
 		conn, err := connect(ctx, l.socket, id, l.port)
 		if err != nil {
-			reached = false
+			reached.Store(false)
 			sleep(ctx, l.retry)
 			<-waiting
 			continue
 		}
-		if !reached {
-			reached = true
+		if !reached.Swap(true) {
 			l.logger.Print(`usb: an app on a phone reaches serve over the cable`)
 		}
 		go func() {
-			if !l.offer(ctx, conn) {
+			if err := l.offer(ctx, conn); err != nil {
 				conn.Close()
+				if errors.Is(err, errSilent) && reached.Swap(false) {
+					l.logger.Print(`usb: the phone fell silent on the cable`)
+				}
 				// an app that closes what it accepts is not asked in a hurry
 				sleep(ctx, l.retry)
 			}
@@ -117,21 +121,53 @@ func (l *listener) phone(ctx context.Context, id int) {
 
 // offer lets a connection wait for a request and then hands it to Accept. The
 // server gets it no earlier, as it may limit how long a request takes to come.
-func (l *listener) offer(ctx context.Context, conn net.Conn) bool {
+func (l *listener) offer(ctx context.Context, conn net.Conn) error {
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
 	if _, err := io.WriteString(conn, greeting+l.name+"\n"); err != nil {
-		return false
+		return err
 	}
 	from := bufio.NewReader(conn)
-	if _, err := from.Peek(1); err != nil || !stop() {
-		return false
+	if err := awaitRequest(conn, from); err != nil {
+		return err
+	}
+	if !stop() {
+		return ctx.Err()
 	}
 	select {
 	case l.conns <- &accepted{conn, from}:
-		return true
+		return nil
 	case <-ctx.Done():
-		return false
+		return ctx.Err()
+	}
+}
+
+// awaitRequest exchanges signs of life with the phone until the first byte of a
+// request is there to read.
+func awaitRequest(conn net.Conn, from *bufio.Reader) error {
+	for {
+		conn.SetWriteDeadline(time.Now().Add(patience))
+		if _, err := conn.Write([]byte{sign}); err != nil {
+			return err
+		}
+		for wait := patience; ; {
+			conn.SetReadDeadline(time.Now().Add(wait))
+			next, err := from.Peek(1)
+			if errors.Is(err, os.ErrDeadlineExceeded) {
+				if wait == patience {
+					return errSilent
+				}
+				break
+			}
+			if err != nil {
+				return err
+			}
+			if next[0] != sign {
+				return conn.SetDeadline(time.Time{})
+			}
+			from.Discard(1)
+			wait = pause
+		}
 	}
 }
 

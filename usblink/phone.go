@@ -2,6 +2,7 @@ package usblink
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -27,18 +28,26 @@ type Phone struct {
 	done      chan struct{}
 	close     sync.Once
 
-	mu    sync.Mutex
-	links int // connections of serve, waiting or in use
-	name  string
+	mu      sync.Mutex
+	links   map[*link]struct{} // connections of serve, waiting or in use
+	waiting int
+	name    string
 }
 
-// link is a connection of serve. It counts until it is closed.
+// link is a connection of serve.
 type link struct {
 	net.Conn
 	phone *Phone
-	ended chan error // gets the end of the read that watches it
-	close sync.Once
+	ended chan error // gets the end of the watch over it
+
+	mu    sync.Mutex
+	taken bool // by a request, which ends the watch
+
+	answered bool // serve has begun to answer the first request
 }
+
+// errTaken is the end of the watch over a connection that a request takes.
+var errTaken = errors.New("usblink: a request takes the connection")
 
 // NewPhone waits for serve on the other end of the cable until Close. iOS takes
 // the ports from an app that it suspends, so an app closes the Phone when it
@@ -65,6 +74,7 @@ func newPhone(port int) (*Phone, error) {
 		cable: cable,
 		free:  make(chan *link),
 		done:  make(chan struct{}),
+		links: make(map[*link]struct{}),
 	}
 	p.transport = &http.Transport{DialContext: p.dial, MaxIdleConnsPerHost: idle}
 	p.server = &http.Server{
@@ -100,7 +110,7 @@ func (p *Phone) URL() string { return p.url }
 func (p *Phone) Computer() (name string, ok bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.links == 0 {
+	if len(p.links) == 0 {
 		return ``, false
 	}
 	return p.name, true
@@ -123,17 +133,18 @@ func (p *Phone) wait(conn net.Conn) {
 		conn.Close()
 		return
 	}
+	l := &link{Conn: conn, phone: p, ended: make(chan error, 1)}
 	p.mu.Lock()
-	p.links++
+	p.links[l] = struct{}{}
+	p.waiting++
 	p.name = name
 	p.mu.Unlock()
-	l := &link{Conn: conn, phone: p, ended: make(chan error, 1)}
 
-	// serve says nothing before a request, so a read that ends tells that the
-	// cable was unplugged
 	gone := make(chan struct{})
+	silent := false
 	go func() {
-		_, err := conn.Read(make([]byte, 1))
+		err := l.watch()
+		silent = errors.Is(err, errSilent)
 		l.ended <- err
 		close(gone)
 	}()
@@ -143,6 +154,23 @@ func (p *Phone) wait(conn net.Conn) {
 		l.Close()
 	case <-p.done:
 		l.Close()
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.waiting--
+	if p.waiting > 0 {
+		return
+	}
+	select {
+	case <-gone:
+		// With the last one the cable is silent. The requests under way get no
+		// answer any more, and nothing else would tell them.
+		if silent {
+			for l := range p.links {
+				go l.Close()
+			}
+		}
+	default:
 	}
 }
 
@@ -157,12 +185,10 @@ func (p *Phone) dial(ctx context.Context, _, _ string) (net.Conn, error) {
 		}
 		select {
 		case l := <-p.free:
-			l.SetReadDeadline(time.Now())
-			if err := <-l.ended; !errors.Is(err, os.ErrDeadlineExceeded) {
+			if !l.take() {
 				l.Close()
 				continue
 			}
-			l.SetReadDeadline(time.Time{})
 			return l, nil
 		case <-ctx.Done():
 			return nil, ctx.Err()
@@ -172,12 +198,73 @@ func (p *Phone) dial(ctx context.Context, _, _ string) (net.Conn, error) {
 	}
 }
 
+// watch answers the signs of life of serve until a request takes the connection
+// or none comes any more, as when the cable was unplugged.
+func (l *link) watch() error {
+	next := make([]byte, 1)
+	for {
+		l.mu.Lock()
+		if l.taken {
+			l.mu.Unlock()
+			return errTaken
+		}
+		l.SetDeadline(time.Now().Add(pause + patience))
+		l.mu.Unlock()
+		_, err := l.Conn.Read(next)
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			l.mu.Lock()
+			defer l.mu.Unlock()
+			if l.taken {
+				return errTaken
+			}
+			return errSilent
+		}
+		if err != nil {
+			return err
+		}
+		if next[0] != sign {
+			return errors.New(`usblink: serve speaks before a request`)
+		}
+		if _, err := l.Conn.Write(next); err != nil {
+			return err
+		}
+	}
+}
+
+// take ends the watch for a request and returns whether serve is still there.
+func (l *link) take() bool {
+	l.mu.Lock()
+	l.taken = true
+	l.SetReadDeadline(time.Now())
+	l.mu.Unlock()
+	if err := <-l.ended; !errors.Is(err, errTaken) {
+		return false
+	}
+	return l.SetDeadline(time.Time{}) == nil
+}
+
+// Read leaves out the signs of life that serve sent before it saw the request.
+func (l *link) Read(p []byte) (int, error) {
+	for {
+		n, err := l.Conn.Read(p)
+		if l.answered || n == 0 {
+			return n, err
+		}
+		answer := bytes.TrimLeft(p[:n], string(sign))
+		if len(answer) > 0 {
+			l.answered = true
+			return copy(p, answer), err
+		}
+		if err != nil {
+			return 0, err
+		}
+	}
+}
+
 func (l *link) Close() error {
-	l.close.Do(func() {
-		l.phone.mu.Lock()
-		l.phone.links--
-		l.phone.mu.Unlock()
-	})
+	l.phone.mu.Lock()
+	delete(l.phone.links, l)
+	l.phone.mu.Unlock()
 	return l.Conn.Close()
 }
 

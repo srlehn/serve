@@ -215,6 +215,10 @@ lists, and logs when it finds one. `usbmuxd` runs where the computer can already
 work with an iPhone over the cable, and the phone has to trust the computer. If
 serve does not find the app, unlock the phone and plug it in again.
 
+Both ends notice within about three seconds when the cable falls silent. The
+app's requests over it fail then, and it can take the network. An app and a serve
+from before and after that was added do not find each other over the cable.
+
 serve opens the connections, as `usbmuxd` offers no other direction, and the app
 sends its requests on them. Those of runs, records, pictures, logs and lists are
 the same as over the network. The served files are not there, and `/upload` takes
