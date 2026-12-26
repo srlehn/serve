@@ -68,9 +68,10 @@ JAB colors. Camera reception requires a browser that grants camera access to
 local HTML files. HTTP file browsing, uploads, directory archives and frame
 storage are not part of this offline mode.
 
-A file dropped anywhere on a standalone page is sent, and several as one
-`.tar.zst` archive. So is a folder if an app or a server gives out the page;
-Chromium hands no folders to a page that was opened from disk.
+A file chosen in a standalone page or dropped anywhere on it is sent, and
+several as one `.tar.zst` archive. So is a dropped folder if an app or a server
+gives out the page; Chromium hands no folders to a page that was opened from
+disk.
 
 The Go WASM modules are gzip-compressed and Base64-embedded; the browser
 uses its native `DecompressionStream`. If Binaryen's `wasm-opt` is on PATH,

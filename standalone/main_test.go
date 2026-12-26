@@ -151,12 +151,17 @@ fetch('/file').then(r => r.arrayBuffer()).then(data => {
 	sendDropped([folder('a folder', file('a file.bin', data), folder('empty'), folder('in it', file('none'), file('text', 'text')))]);
 });`
 
-// dropTwice drops two files of one name, and sends what the page says of it as
-// the name of another file.
-const dropTwice = `
+// Files of one name, which come from several folders, chosen and dropped.
+const (
+	chooseSeveral = `
+const files = new DataTransfer();
+for (const [name, content] of [['same.txt', 'one'], ['same 2.txt', 'two'], ['Same.txt', 'three'], ['.none', 'four'], ['.none', '']]) files.items.add(new File([content], name));
+localFile.files = files.files;
+localFile.dispatchEvent(new Event('change'));`
+	dropSeveral = `
 const file = (name, content) => ({name, isFile: true, file: done => done(new File([content], name))});
-alert = text => sendDropped([file(text, 'text')]);
-sendDropped([file('same.txt', 'one'), file('other.txt', ''), file('same.txt', 'two')]);`
+sendDropped([file('same.txt', 'one'), file('same 2.txt', 'two'), file('Same.txt', 'three'), file('.none', 'four'), file('.none', '')]);`
+)
 
 // calibrateWithGaps calibrates with a phone that looks away during one reading,
 // a different one each time, and once with settings that it never reads. It
@@ -252,11 +257,27 @@ func TestSenderInBrowser(t *testing.T) {
 			t.Errorf("the page calibrates %s", name)
 		}
 	})
-	t.Run("two files of one name", func(t *testing.T) {
-		if name, _ := send(t, dropTwice); !strings.HasPrefix(name, `Two of these are named same.txt.`) {
-			t.Errorf("received %q", name)
-		}
-	})
+	for what, script := range map[string]string{"several chosen files": chooseSeveral, "several dropped files": dropSeveral} {
+		t.Run(what, func(t *testing.T) {
+			name, data := send(t, script)
+			if name != `files.tar.zst` {
+				t.Errorf("received %q", name)
+			}
+			root, err := os.OpenRoot(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer root.Close()
+			if _, err := unixarchive.Extract(t.Context(), root, bytes.NewReader(data), unixarchive.ExtractLimits{}); err != nil {
+				t.Fatal(err)
+			}
+			for name, want := range map[string]string{`same.txt`: `one`, `same 2.txt`: `two`, `Same 3.txt`: `three`, `.none`: `four`, `.none 2`: ``} {
+				if got, err := root.ReadFile(`files/` + name); err != nil || string(got) != want {
+					t.Errorf("%s has %q, %v", name, got, err)
+				}
+			}
+		})
+	}
 	t.Run("chosen file", func(t *testing.T) {
 		if name, data := send(t, chooseFile); name != `a file.bin` || !bytes.Equal(data, file) {
 			t.Errorf("received %q with %d bytes", name, len(data))

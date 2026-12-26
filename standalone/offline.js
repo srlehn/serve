@@ -36,11 +36,32 @@ function choose(item) {
     chosen = item;
     for (const button of sendButtons) button.disabled = !oneWay && !chosen;
 }
+// ownNames numbers the names that come again, as from two folders of a phone's
+// photos, in the way of the apps. In an archive one file would take the place of
+// the other, and on some computers also if only the case differs.
+function ownNames(names) {
+    const key = name => name.toLowerCase();
+    const taken = new Set(names.map(key)), seen = new Set();
+    return names.map(name => {
+        if (!seen.has(key(name))) { seen.add(key(name)); return name; }
+        const dot = name.lastIndexOf('.') > 0 ? name.lastIndexOf('.') : name.length;
+        let own, n = 2;
+        do own = name.slice(0, dot) + ' ' + n++ + name.slice(dot); while (taken.has(key(own)));
+        taken.add(key(own));
+        return own;
+    });
+}
+// Several files go as a folder.
+function chooseLocal() {
+    const files = [...localFile.files], names = ownNames(files.map(({name}) => name));
+    choose(files.length < 2 ? files[0] : {
+        name: 'files', size: files.reduce((sum, {size}) => sum + size, 0), files: files.map((file, i) => ({path: names[i], file}))});
+}
 localFile.addEventListener('change', () => {
-    choose(localFile.files[0]);
+    chooseLocal();
     if (oneWay && chosen) startOfflineSender(chosen, lastButton);
 });
-choose(localFile.files[0]);
+chooseLocal();
 
 // addEntry adds a dropped file or folder with all that is in it.
 async function addEntry(entry, path, folder) {
@@ -60,16 +81,10 @@ async function addEntry(entry, path, folder) {
     }
 }
 async function sendDropped(entries) {
-    const twice = entries.find((entry, i) => entries.findIndex(({name}) => name === entry.name) < i);
-    if (twice) {
-        // one of them would take the place of the other in the archive
-        alert('Two of these are named ' + twice.name + '. Send them one after the other.');
-        return;
-    }
-    const single = entries.length === 1 && entries[0];
+    const single = entries.length === 1 && entries[0], names = ownNames(entries.map(({name}) => name));
     const folder = {name: single ? single.name : 'files', size: 0, files: []};
     try {
-        for (const entry of entries) await addEntry(entry, single && !single.isFile ? '' : entry.name, folder);
+        for (const [i, entry] of entries.entries()) await addEntry(entry, single && !single.isFile ? '' : names[i], folder);
     } catch (err) {
         alert('Could not read ' + folder.name + ': ' + (location.protocol === 'file:'
             ? 'this browser gives no folders to a page that was opened from disk.' : err.message));
