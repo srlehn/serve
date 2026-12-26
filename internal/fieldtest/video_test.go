@@ -32,11 +32,11 @@ func TestWriteVideo(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(said) != 3 || !strings.HasPrefix(said[0], `left out`) || !strings.Contains(said[0], `module:2`) ||
-		!strings.HasPrefix(said[1], `step 1 at 5.0 s`) || !strings.Contains(said[1], `module:8`) || said[2] != `ends at 10.4 s` {
+		!strings.HasPrefix(said[1], `step 1 at 12.0 s`) || !strings.Contains(said[1], `module:8`) || said[2] != `ends at 17.4 s` {
 		t.Errorf("said %q", said)
 	}
 	out, err := exec.Command(`ffprobe`, `-v`, `error`, `-count_packets`, `-show_entries`, `stream=nb_read_packets,pix_fmt`, `-of`, `csv=p=0`, target).Output()
-	if got := strings.TrimSpace(string(out)); err != nil || got != `yuv420p,312` {
+	if got := strings.TrimSpace(string(out)); err != nil || got != `yuv420p,522` {
 		t.Errorf("the file has %q, %v", got, err)
 	}
 	if entries, err := os.ReadDir(filepath.Dir(target)); err != nil || len(entries) != 1 {

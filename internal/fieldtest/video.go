@@ -33,11 +33,13 @@ import (
 // evenly, so the rate of a step has to divide it.
 const videoRate = 30
 
-// How long a code that tells the next step is on screen: at the start and at
-// the end long enough to point a phone at it, and between two steps until a
-// phone has surely read it.
+// How long a code that tells the next step is on screen: at the start until a TV
+// has taken away the bar that its player shows over the picture, at the end long
+// enough to see that it is over, and between two steps until a phone has surely
+// read it.
 const (
-	infoSecondsOutside = 5
+	infoSecondsAtStart = 12
+	infoSecondsAtEnd   = 5
 	infoSecondsBetween = 1.5
 )
 
@@ -261,8 +263,11 @@ func infoShots(list string, steps []videoStep, options VideoOptions) (parts [][]
 		info := videoInfo{Version: 1, List: list, Step: n + 1, Of: len(steps), Join: []string{}}
 		info.Video.Codec, info.Video.FPS = options.Codec, videoRate
 		seconds := infoSecondsBetween
-		if n == 0 || n == len(steps) {
-			seconds = infoSecondsOutside
+		switch n {
+		case 0:
+			seconds = infoSecondsAtStart
+		case len(steps):
+			seconds = infoSecondsAtEnd
 		}
 		if n < len(steps) {
 			step := steps[n]
