@@ -10,6 +10,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 
 	"github.com/spf13/pflag"
@@ -102,12 +103,18 @@ func (s *server) debugServe() {
 	}
 }
 
-// cableHandler has only what a run and its records need. Any app on the phone
-// can take the port that serve looks for, also while the computer is in no
-// network, so the files and the upload stay out of its reach.
+// cableHandler has only what a run, its records and its results need. Any app
+// on the phone can take the port that serve looks for, also while the computer
+// is in no network, so the files stay out of its reach. The results of runs that
+// an app led itself come as ZIP files: other files, or those that replace one,
+// could be a script or a Makefile that someone runs later.
 func (s *server) cableHandler() http.Handler {
 	mux := http.NewServeMux()
 	s.debugRoutes(mux)
+	mux.HandleFunc(`/upload`, func(w http.ResponseWriter, req *http.Request) {
+		req.URL.RawQuery = `replace=false`
+		s.takeUpload(w, req, func(name string) bool { return filepath.Ext(name) == `.zip` })
+	})
 	return mux
 }
 

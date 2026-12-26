@@ -177,8 +177,10 @@ serve does not find the app, unlock the phone and plug it in again.
 
 serve opens the connections, as `usbmuxd` offers no other direction, and the app
 sends its requests on them. Those of runs, records, pictures, logs and lists are
-the same as over the network. The served files and the upload are not there, as
-any app on the phone could take the place of the right one.
+the same as over the network. The served files are not there, and `/upload` takes
+only ZIP files, such as the results of runs that the app led itself, into the
+served folder and never replaces one: any app on the phone could take the place
+of the right one.
 
 An Android phone with USB debugging needs no package. After
 `adb reverse tcp:8000 tcp:8000` it reaches serve at `http://127.0.0.1:8000/`

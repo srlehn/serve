@@ -1313,6 +1313,11 @@ func listingFileIcon(name string) listingIcon {
 }
 
 func (s *server) upload(w http.ResponseWriter, req *http.Request) {
+	s.takeUpload(w, req, func(string) bool { return true })
+}
+
+// takeUpload stores the files of an upload whose names are allowed.
+func (s *server) takeUpload(w http.ResponseWriter, req *http.Request, allowed func(name string) bool) {
 	if s.uploadRoot == nil {
 		http.NotFound(w, req)
 		return
@@ -1386,7 +1391,11 @@ func (s *server) upload(w http.ResponseWriter, req *http.Request) {
 			p.Close()
 			continue
 		}
-		written, err := s.storeUpload(dir, name, p, replace)
+		var written int64
+		err = fs.ErrInvalid
+		if allowed(name) {
+			written, err = s.storeUpload(dir, name, p, replace)
+		}
 		p.Close()
 		// One line for each file: a request that fails leaves the files
 		// before the failure stored, and only the log tells which.

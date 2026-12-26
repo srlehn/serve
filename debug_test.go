@@ -177,7 +177,8 @@ func TestDebugPageInBrowser(t *testing.T) {
 	}
 }
 
-// An app on the cable leads runs and sends records, but gets no files.
+// An app on the cable leads runs and sends records and results, but gets no
+// files, and leaves none that anything would run.
 func TestCableHasNoFiles(t *testing.T) {
 	script := filepath.Join(t.TempDir(), `runs.json`)
 	if err := os.WriteFile(script, []byte(`{"seconds": 1, "sender": {"module": 2, "area": "61x45", "fps": 10}, "runs": [{"name": "one"}]}`), 0o644); err != nil {
@@ -208,7 +209,6 @@ func TestCableHasNoFiles(t *testing.T) {
 		{httptest.NewRequest(http.MethodGet, `/jab/f.txt`, nil), false},
 		{httptest.NewRequest(http.MethodGet, `/qr/f.txt`, nil), false},
 		{httptest.NewRequest(http.MethodGet, `/.serve/archive?path=.`, nil), false},
-		{uploadRequest(t, `/upload`, `new.txt`, []byte(`text`)), false},
 	} {
 		rec := httptest.NewRecorder()
 		srv.cableHandler().ServeHTTP(rec, tt.req)
@@ -216,8 +216,37 @@ func TestCableHasNoFiles(t *testing.T) {
 			t.Errorf("%s %s over the cable: %d", tt.req.Method, tt.req.URL.Path, rec.Code)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(dir, `new.txt`)); err == nil {
-		t.Error("a file was uploaded over the cable")
+	if err := os.Mkdir(filepath.Join(dir, `folder`), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		target, name string
+		want         int
+	}{
+		{`/upload?replace=false`, `run.zip`, http.StatusNoContent},
+		{`/upload?replace=false`, `run.zip`, http.StatusConflict},
+		{`/upload?replace=true`, `run.zip`, http.StatusConflict},
+		{`/upload`, `run.zip`, http.StatusConflict},
+		{`/upload?dir=folder&replace=false`, `other.zip`, http.StatusNoContent},
+		{`/upload?replace=false`, `GNUmakefile`, http.StatusBadRequest},
+		{`/upload?replace=false`, `f.txt`, http.StatusBadRequest},
+	} {
+		rec := httptest.NewRecorder()
+		srv.cableHandler().ServeHTTP(rec, uploadRequest(t, tt.target, tt.name, []byte(tt.target)))
+		if rec.Code != tt.want {
+			t.Errorf("%s of %s over the cable: %d, want %d", tt.target, tt.name, rec.Code, tt.want)
+		}
+	}
+	for name, want := range map[string]string{`run.zip`: `/upload?replace=false`, `other.zip`: `/upload?dir=folder&replace=false`, `f.txt`: `text`} {
+		if got, err := os.ReadFile(filepath.Join(dir, name)); string(got) != want {
+			t.Errorf("%s has %q, %v", name, got, err)
+		}
+	}
+	if left, _ := os.ReadDir(filepath.Join(dir, `folder`)); len(left) != 0 {
+		t.Errorf("the folder has %v", left)
+	}
+	if _, err := os.Stat(filepath.Join(dir, `GNUmakefile`)); err == nil {
+		t.Error("the app left a GNUmakefile")
 	}
 }
 
