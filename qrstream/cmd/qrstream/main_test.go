@@ -25,9 +25,9 @@ func TestBuildGIF(t *testing.T) {
 	}
 }
 
-// The collector waits for a few more parts after a failed try, which a
-// recording that ends there never brings although it holds enough.
-func TestFinishUsesEveryPartOfARecording(t *testing.T) {
+// Not every set of as many parts as the file has rebuilds it. A recording that
+// ends with the first part that does brings no more, and is enough.
+func TestRecordingEndsWithEnoughParts(t *testing.T) {
 	// 1024 parts, the first 1024 coded parts of which are not
 	// independent, while the first 1025 rebuild the file; the file's name
 	// would take the place of one
@@ -55,8 +55,8 @@ func TestFinishUsesEveryPartOfARecording(t *testing.T) {
 		}
 		break
 	}
-	if last.Done {
-		t.Fatal("the collector finished by itself, so this tests nothing")
+	if !last.Done {
+		t.Errorf("after %d parts: %+v", parts, last)
 	}
 	if name, got, err := finish(c, last); err != nil || name != "f" || !bytes.Equal(got, data) {
 		t.Errorf("after %d parts: %q, %d bytes, %v", parts, name, len(got), err)
