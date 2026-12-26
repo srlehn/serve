@@ -55,6 +55,7 @@ type ReceiverOptions struct {
 type Receiver struct {
 	files    sync.Mutex // held while Save runs, and taken before mu
 	sequence Sequence
+	tests    bool // as in Limits
 
 	mu        sync.Mutex
 	collector *Collector
@@ -114,6 +115,7 @@ type Update struct {
 // folder of the options.
 func NewReceiver(options ReceiverOptions) (*Receiver, error) {
 	r := &Receiver{
+		tests:     options.Limits.Tests,
 		collector: NewCollector(options.Limits),
 		transfers: make(map[uint32]*transfer),
 		finished:  make(map[uint32]finished),
@@ -134,16 +136,21 @@ func NewReceiver(options ReceiverOptions) (*Receiver, error) {
 // or ErrRefused. With ErrRefused the update tells the transfer.
 func (r *Receiver) Add(content []byte, captured time.Time) (Update, error) {
 	content = r.sequence.Complete(content)
-	if _, err := OpenFrame(content); err != nil {
+	frame, err := OpenFrame(content)
+	if err != nil {
 		// a docked symbol without its first one starts like no text in UTF-8
 		if !Framed(content) && (len(content) == 0 || content[0]>>6 != docked>>14) {
 			err = ErrForeign
 		}
 		return Update{}, err
 	}
-	id, ok := FrameID(content)
+	id, ok := barcodestream.FrameID(frame)
 	if !ok {
 		return Update{}, fmt.Errorf("%w: its format is unknown", ErrRefused)
+	}
+	if !r.tests && barcodestream.FrameTest(frame) {
+		// a file received before may have the same ID
+		return Update{}, ErrTest
 	}
 	update := Update{Parts: FrameParts(content)}
 	r.mu.Lock()
@@ -157,9 +164,6 @@ func (r *Receiver) Add(content []byte, captured time.Time) (Update, error) {
 		return update, nil
 	}
 	p, err := r.collect(id, content)
-	if errors.Is(err, ErrTest) {
-		return Update{}, err
-	}
 	update.Progress = p
 	if err != nil {
 		return update, fmt.Errorf("%w: %w", ErrRefused, err)
@@ -171,11 +175,12 @@ func (r *Receiver) Add(content []byte, captured time.Time) (Update, error) {
 		return update, nil
 	}
 	name, data, err := r.collector.FileByID(id)
-	goodput := t.goodput(captured)
-	if captured.After(t.meter.start) {
+	end := t.meter.end
+	goodput := t.goodput(end)
+	if end.After(t.meter.start) {
 		// parts beyond the file's own and those from an earlier receiver
 		// say nothing about how fast this file came
-		goodput.File = float64(max(0, t.Total-t.restored)*PartLen) / captured.Sub(t.meter.start).Seconds()
+		goodput.File = float64(max(0, t.Total-t.restored)*PartLen) / end.Sub(t.meter.start).Seconds()
 	}
 	r.finished[id] = finished{total: p.Total, refused: err != nil, goodput: goodput}
 	r.drop(id)
@@ -225,6 +230,10 @@ func (r *Receiver) take(p Progress, at time.Time) *transfer {
 	if t == nil {
 		t = &transfer{Transfer: Transfer{FileID: p.FileID, Last: at}}
 		r.transfers[p.FileID] = t
+	}
+	if p.Have < t.Have {
+		// it began again, as the sender now sends the file another way
+		t.restored = 0
 	}
 	t.Have, t.Total, t.Name, t.Size = p.Have, p.Total, p.Name, p.Size
 	if p.New > 0 {

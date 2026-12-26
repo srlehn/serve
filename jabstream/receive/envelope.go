@@ -56,6 +56,10 @@ const (
 	// maxStarts bounds the work on content made to look like the start
 	// of a frame everywhere. A code has at most 61 symbols.
 	maxStarts = 256
+	// maxMissing is how many parts of symbols that are not in the content
+	// may lie between a damaged symbol and the next frame. More would let
+	// more of the damaged bytes pass for a start.
+	maxMissing = 1024
 )
 
 var magic = []byte(`qS`)
@@ -121,16 +125,18 @@ type frame struct {
 }
 
 // walk yields the frames that verify in the content of a code. With a sequence
-// they include docked ones of the codes near the last one it knows.
+// they include docked ones of the codes near the last one it knows. A code is
+// of one stream, that of its first frame, and frames of others are passed over.
 func walk(content []byte, sequence *Sequence) iter.Seq[frame] {
 	return func(yield func(frame) bool) {
 		if n := len(content) - SealLen; n > 0 && sealedBy(content[:n], content[n:]) {
 			yield(frame{raw: content[:n]})
 			return
 		}
-		var first []byte // the last frame with a header of its own
-		next := 0        // where its code goes on, in parts from first's
-		lost := 0        // bytes passed over since a frame verified
+		var stream []byte // the first frame that verified
+		var first []byte  // the last frame with a header of its own
+		next := 0         // where its code goes on, in parts from first's
+		lost := 0         // bytes passed over since a frame verified
 		for starts := 0; starts < maxStarts && len(content) >= minDockedLen; {
 			var f frame
 			size := 0
@@ -141,7 +147,6 @@ func walk(content []byte, sequence *Sequence) iter.Seq[frame] {
 				offset = 0
 				if n := partsLen(content[headerLen:], content[:headerLen], lost > 0); n > 0 {
 					f.raw, size = content[:headerLen+n], headerLen+n+SealLen
-					first = f.raw
 				}
 			case offset&docked != 0:
 				offset &^= docked
@@ -149,10 +154,11 @@ func walk(content []byte, sequence *Sequence) iter.Seq[frame] {
 					break
 				}
 				// Between two frames that verify, symbols may be missing.
-				// After a damaged one, the parts it held must explain the
-				// offset, or most of its bytes would pass for a start. A
-				// sequence knows the offsets that there are.
-				near := first != nil && (lost == 0 || offset <= next+lost/barcodestream.PartLen)
+				// After a damaged one, the parts it held and a few missing
+				// symbols must explain the offset, or most of its bytes
+				// would pass for a start. A sequence knows the offsets that
+				// there are.
+				near := first != nil && (lost == 0 || offset <= next+lost/barcodestream.PartLen+maxMissing)
 				known := sequence != nil && sequence.parts[offset] > 0
 				if !near && !known {
 					break
@@ -179,6 +185,15 @@ func walk(content []byte, sequence *Sequence) iter.Seq[frame] {
 				}
 				content = content[1:]
 				continue
+			}
+			if stream == nil {
+				stream = f.raw
+			} else if !barcodestream.SameStream(stream, f.raw) {
+				content = content[size:]
+				continue
+			}
+			if offset == 0 {
+				first = f.raw
 			}
 			f.offset = offset
 			if !yield(f) {

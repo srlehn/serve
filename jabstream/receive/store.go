@@ -107,13 +107,14 @@ func (r *Receiver) restore(id uint32) {
 	in := bufio.NewReader(file)
 	for {
 		var length [4]byte
+		var frame []byte
 		_, err := io.ReadFull(in, length[:])
-		n := binary.BigEndian.Uint32(length[:])
-		if err == nil && n > maxStoredFrame {
-			break
-		}
-		frame := make([]byte, n)
 		if err == nil {
+			n := binary.BigEndian.Uint32(length[:])
+			if n > maxStoredFrame {
+				break
+			}
+			frame = make([]byte, n)
 			_, err = io.ReadFull(in, frame)
 		}
 		if err == io.EOF || errors.Is(err, io.ErrUnexpectedEOF) {

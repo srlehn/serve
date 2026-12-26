@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -161,8 +162,33 @@ func TestReceiverPassesOverTests(t *testing.T) {
 	if update := add(t, r, files[1:]); !update.Done {
 		t.Errorf("the file is not complete: %+v", update)
 	}
+	for _, code := range tests { // the finished file has the same ID
+		if update, err := r.Add(code, time.Now()); err != ErrTest || update.Repeat {
+			t.Fatalf("a code of a test run after the file gave %+v, %v", update, err)
+		}
+	}
 	if update := add(t, receiver(t, ReceiverOptions{Limits: Limits{Tests: true}}), tests); !update.Done {
 		t.Errorf("the test file is not complete: %+v", update)
+	}
+}
+
+// The content of a code is of one stream. Frames of another in it are passed
+// over and touch neither transfer.
+func TestReceiverTakesOneStreamFromACode(t *testing.T) {
+	a, codesA := sealedStream(t, `a.bin`, noise(3000))
+	b, codesB := sealedStream(t, `b.bin`, []byte(`b`))
+	for _, streams := range []int{1, 2} {
+		r := receiver(t, ReceiverOptions{Limits: Limits{Streams: streams}})
+		update, err := r.Add(slices.Concat(codesA[0], codesB[0]), time.Now())
+		if err != nil || update.FileID != a || update.Done || len(update.Parts) != 1 {
+			t.Errorf("%d streams: %+v, %v", streams, update, err)
+		}
+		if transfers := r.Transfers(); len(transfers) != 1 || transfers[0].FileID != a || transfers[0].Have != update.New {
+			t.Errorf("%d streams: transfers = %+v", streams, transfers)
+		}
+		if update := add(t, r, codesB); update.FileID != b || !update.Done {
+			t.Errorf("%d streams: the other file: %+v", streams, update)
+		}
 	}
 }
 
@@ -334,12 +360,19 @@ func TestReceiverDamagedFiles(t *testing.T) {
 		{`a cut length`, whole[:3], false},
 		{`a cut frame`, whole[:20], false},
 		{`a long frame`, []byte{0xff, 0xff, 0xff, 0xff, 1}, false},
+		{`one byte of a length at the end`, append(bytes.Clone(whole), 0xff), true},
+		{`three bytes of a length at the end`, append(bytes.Clone(whole), 0xff, 0xff, 0xff), true},
 	} {
 		if err := errors.Join(os.WriteFile(path, tt.content, 0o600), os.WriteFile(path+newSuffix, whole, 0o600),
 			os.WriteFile(filepath.Join(dir, `foreign`), nil, 0o600)); err != nil {
 			t.Fatal(err)
 		}
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
 		got := receiver(t, options).Transfers()
+		if runtime.ReadMemStats(&after); after.TotalAlloc-before.TotalAlloc > 16<<20 {
+			t.Errorf("%s: reading it took %d bytes", tt.name, after.TotalAlloc-before.TotalAlloc)
+		}
 		if tt.most != (len(got) == 1) || tt.most && got[0].Have < have/3 {
 			t.Errorf("%s: restored %+v of %d parts", tt.name, got, have)
 		}
@@ -442,6 +475,36 @@ func TestReceiverGoodput(t *testing.T) {
 	}
 	if got := r.Goodput(1, at); got != (Goodput{}) {
 		t.Errorf("of no transfer: %+v", got)
+	}
+}
+
+// Codes that are decoded side by side come in any order, which changes neither
+// what the last seconds brought nor when the file was complete.
+func TestReceiverGoodputOutOfOrder(t *testing.T) {
+	id, codes := sealedStream(t, `f.bin`, noise(400))
+	start := time.Unix(1000, 0)
+	r := receiver(t, ReceiverOptions{})
+	size := 0.
+	give := func(n int, seconds float64) Update {
+		t.Helper()
+		update, err := r.Add(codes[n], start.Add(time.Duration(seconds*float64(time.Second))))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return update
+	}
+	give(0, 2)
+	size = float64(give(1, 1).New * PartLen)
+	if got, want := r.Goodput(id, start.Add(4500*time.Millisecond)).Live, size/3; got < 0.99*want || got > 1.01*want {
+		t.Errorf("live = %g, want %g", got, want)
+	}
+	give(len(codes)-1, 11)
+	var update Update
+	for n := 2; n < len(codes)-1; n++ {
+		update = give(n, 10-float64(n)/100)
+	}
+	if want := float64(update.Total*PartLen) / 10; !update.Done || r.Goodput(id, start).File != want {
+		t.Errorf("file = %g, want %g, %+v", r.Goodput(id, start).File, want, update.Progress)
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"math/rand/v2"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/srlehn/serve/internal/barcodestream"
 )
@@ -254,6 +255,33 @@ func TestDockedSymbols(t *testing.T) {
 		}
 		if got := FrameParts(partly); !slices.Equal(got, parts) {
 			t.Fatalf("symbols %b: FrameParts = %v, want %v", mask, got, parts)
+		}
+	}
+}
+
+// Behind a damaged symbol others may be missing, of which nothing is there.
+func TestMissingSymbolsBehindADamagedOne(t *testing.T) {
+	symbols := []int{8, 8, 8, 8, 8}
+	_, codes := dockedCodes(t, noise(4000), symbols, 1)
+	symbol := codes[0]
+	for name, damage := range map[string]func([]byte){
+		`one bit`: func(symbol []byte) { symbol[20] ^= 1 },
+		`noise`:   func(symbol []byte) { rand.NewChaCha8([32]byte{8}).Read(symbol) },
+	} {
+		damaged := bytes.Clone(symbol[1])
+		damage(damaged)
+		for missing := range 3 {
+			content := slices.Concat(symbol[0], damaged, slices.Concat(symbol[2+missing:]...))
+			want := []Parts{{0, 8}}
+			for i := 2 + missing; i < len(symbols); i++ {
+				want = append(want, Parts{uint32(8 * i), 8})
+			}
+			if got := FrameParts(content); !slices.Equal(got, want) {
+				t.Errorf("%s, %d missing: %v, want %v", name, missing, got, want)
+			}
+			if p, err := receiver(t, ReceiverOptions{}).Add(content, time.Now()); err != nil || p.New != 8*len(want) {
+				t.Errorf("%s, %d missing: %+v, %v", name, missing, p.Progress, err)
+			}
 		}
 	}
 }

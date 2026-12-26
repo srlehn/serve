@@ -1,6 +1,9 @@
 package receive
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 // goodputWindow is the time that Goodput.Live covers.
 const goodputWindow = 3 * time.Second
@@ -33,6 +36,7 @@ func (r *Receiver) Goodput(fileID uint32, now time.Time) Goodput {
 // meter counts the bytes of new parts.
 type meter struct {
 	start  time.Time // the first of them
+	end    time.Time // the last of them
 	total  int
 	recent []sample
 }
@@ -50,17 +54,17 @@ func (m *meter) add(bytes int, at time.Time) {
 	if m.total == 0 || at.Before(m.start) {
 		m.start = at
 	}
+	if at.After(m.end) {
+		m.end = at
+	}
 	m.total += bytes
 	m.expire(at)
 	m.recent = append(m.recent, sample{at, bytes})
 }
 
 func (m *meter) expire(now time.Time) {
-	n := 0
-	for n < len(m.recent) && !m.recent[n].at.After(now.Add(-goodputWindow)) {
-		n++
-	}
-	m.recent = m.recent[n:]
+	from := now.Add(-goodputWindow)
+	m.recent = slices.DeleteFunc(m.recent, func(s sample) bool { return !s.at.After(from) })
 }
 
 func (t *transfer) goodput(now time.Time) Goodput {
