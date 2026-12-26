@@ -335,13 +335,17 @@ func TestSilentCable(t *testing.T) {
 	if status, took := get(`/`); status != http.StatusBadGateway || took > patience/2 {
 		t.Errorf("a request on a silent cable: %d after %v", status, took)
 	}
+	// serve notices by itself, about when the phone does
+	for end := time.Now().Add(pause + patience); !strings.Contains(logged.String(), `usb: the phone fell silent on the cable`); time.Sleep(5 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Errorf("serve logged %q", logged.String())
+			break
+		}
+	}
 	mux.stuck.Unlock()
 	waitFor(t, phone, true)
 	if status, _ := get(`/`); status != http.StatusOK {
 		t.Errorf("status %d once the cable carries again", status)
-	}
-	if !strings.Contains(logged.String(), `usb: the phone fell silent on the cable`) {
-		t.Errorf("serve logged %q", logged.String())
 	}
 }
 
