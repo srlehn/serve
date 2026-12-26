@@ -65,7 +65,7 @@ button:not(:disabled):hover { background: var(--hover); }
 .listing-head, .file-entry {
     display: grid;
     --action-size: 34px;
-    grid-template-columns: minmax(0, 1fr) 7rem calc((1 + var(--action-count)) * var(--action-size));
+    grid-template-columns: 18px minmax(0, 1fr) 7rem calc((1 + var(--action-count)) * var(--action-size));
     gap: 12px;
     align-items: center;
     padding: 0 12px;
@@ -74,6 +74,11 @@ button:not(:disabled):hover { background: var(--hover); }
 .listing-head { position: sticky; top: env(safe-area-inset-top, 0px); background: var(--surface-bg); min-height: 40px; }
 /* A focused row scrolls clear of the pinned head. */
 :root:has(.listing-head) { scroll-padding-top: calc(env(safe-area-inset-top, 0px) + 48px); }
+.listing-head > input, .file-entry > .select { width: 100%; aspect-ratio: 1; margin: 0; }
+/* Not each row has a checkbox before its name. */
+.file-name, .listing-head > #sortName { grid-column: 2; }
+/* The buttons for what is selected stay in reach of a long list. */
+.current-directory.selection { position: sticky; top: calc(env(safe-area-inset-top, 0px) + 40px); z-index: 1; background: var(--surface-bg); font-weight: 600; }
 .listing-head > button { justify-self: start; border-color: transparent; padding-left: 0; font-weight: 600; }
 .file-size { text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); white-space: nowrap; }
 .listing-head > #sortSize { justify-self: end; padding-right: 0; }
@@ -325,7 +330,7 @@ html:not(.receive-start) .camera-dialog:has(.scanner-choice:not([hidden])) .came
     .toolbar-actions button { padding-inline: 8px; min-width: 44px; }
     .breadcrumbs a { min-height: 44px; display: inline-flex; align-items: center; }
     .listing-head, .file-entry { padding-inline: 8px; gap: 8px; }
-    .listing-head, .file-entry { --action-size: 44px; grid-template-columns: minmax(0, 1fr) calc((1 + var(--action-count)) * var(--action-size)); }
+    .listing-head, .file-entry { --action-size: 44px; grid-template-columns: 26px minmax(0, 1fr) calc((1 + var(--action-count)) * var(--action-size)); }
     .size-column { display: none; }
     .file-entry { min-height: 44px; }
     .file-name a, .file-name > span { min-height: 44px; display: grid; align-content: center; padding-block: 5px; }

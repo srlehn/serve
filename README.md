@@ -18,7 +18,8 @@ A build needs Go and `make`, as it first compiles the scanners of the page. So
 Run `serve webui` from the directory you want to share. It listens on `:8000`
 (HTTP) and `:8443` (HTTPS, self-signed) and prints the reachable URLs with
 scannable QR codes. The page supports browsing, uploads, downloads, folder
-archives, and QR and JAB Code transfers.
+archives, and QR and JAB Code transfers. Files and folders selected in the list
+go together as one `.tar.zst` archive, by the buttons of the list's first row.
 
 The shared files and folders have their addresses below `/f/`, such as
 `http://192.168.0.2:8000/f/photos/a.jpg`, so that none of them can have the

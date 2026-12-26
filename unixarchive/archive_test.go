@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -43,6 +45,36 @@ func TestArchiveTree(t *testing.T) {
 	file := members["bundle/nested/grüße.txt"]
 	if string(file.data) != "hello\n" || file.header.Mode&0o777 != 0o640 || !file.header.ModTime.Equal(modified) {
 		t.Fatalf("file was not preserved: header=%+v data=%q", file.header, file.data)
+	}
+}
+
+func TestArchiveOfSomeEntries(t *testing.T) {
+	files := openErrorFS{FS: fstest.MapFS{
+		"a": {Data: []byte("a")}, "b": {Data: []byte("b")}, "z": {Data: []byte("z")},
+		"in/a": {Data: []byte("in a")}, "in/b/c": {Data: []byte("c")}, "out/a": {Data: []byte("out a")},
+	}, target: "b"} // one that is left out may be unreadable
+	for _, tt := range []struct {
+		directory string
+		only      []string
+		want      []string
+	}{
+		{".", []string{"a", "in"}, []string{"files/", "files/a", "files/in/", "files/in/a", "files/in/b/", "files/in/b/c"}},
+		{"in", []string{"b"}, []string{"files/", "files/b/", "files/b/c"}},
+		{"in", []string{}, []string{"files/"}},
+	} {
+		source, err := New(files, tt.directory, Options{RootName: "files", Only: tt.only})
+		if err != nil {
+			t.Fatal(err)
+		}
+		members, report := unpack(t, source)
+		if got := slices.Sorted(maps.Keys(members)); !slices.Equal(got, tt.want) || report.WarningCount() != 0 {
+			t.Errorf("%q of %s: %q with %d warnings, want %q", tt.only, tt.directory, got, report.WarningCount(), tt.want)
+		}
+	}
+	for _, name := range []string{"missing", "", ".", "..", "in/a", "../a", "/a"} {
+		if _, err := New(files, ".", Options{Only: []string{"a", name}}); err == nil {
+			t.Errorf("%q: no error", name)
+		}
 	}
 }
 

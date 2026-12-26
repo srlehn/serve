@@ -48,6 +48,7 @@
             </div>
         </header>
         {{if not .Offline}}<div class="listing-head">
+            <input type="checkbox" id="selectAll" autocomplete="off" title="Select all or none" aria-label="Select all or none">
             <button type="button" id="sortName" aria-label="Sort by name, descending">Name <span aria-hidden="true">↑</span></button>
             <button type="button" id="sortSize" class="size-column" aria-label="Sort by size, descending">Size <span aria-hidden="true"></span></button>
         </div>
@@ -62,6 +63,7 @@
             </li>
             {{if not .Files}}<li class="empty">This directory is empty.</li>{{end}}
             {{range .Files}}<li class="file-entry" data-name="{{.Name}}" data-size="{{.Size}}" data-directory="{{if eq .Icon "folder"}}1{{else}}0{{end}}">
+                {{if .Href}}<input type="checkbox" class="select" autocomplete="off" title="Select" aria-label="Select {{.Name}}">{{end}}
                 <span class="file-name"><svg class="file-type-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><use href="#file-icon-{{.Icon}}"/></svg>{{if .Href}}<a href="{{.Href}}">{{.Name}}</a>{{else}}<span>{{.Name}}</span>{{end}}{{if .Note}}<small>({{.Note}})</small>{{end}}</span>
                 <span class="file-size size-column"{{if .SizeText}} title="{{.Size}} bytes"{{end}}>{{.SizeText}}</span>
                 {{if .Href}}<div class="row-actions">

@@ -1,5 +1,6 @@
 if (directSender) {
-    directSender.href = location.pathname;
+    // the selected entries of a folder are a part of what is sent
+    directSender.href = location.pathname + '?' + new URLSearchParams(directQuery.getAll('file').map(name => ['file', name]));
     if (directSender.dataset.transportId === 'qr') {
         qrECC.value = directQuery.get('ecc') || '';
         qrFPS.value = Number(directQuery.get('fps')) || '';

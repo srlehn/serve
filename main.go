@@ -806,15 +806,28 @@ func (s *server) requestError(w http.ResponseWriter, req *http.Request, status i
 	webui.RequestError(s.logger, w, req, status, message, err)
 }
 
+// selectedName names the archive of several entries of a folder. The
+// standalone page and the apps use it too.
+const selectedName = `files`
+
+// selected returns the names of the folder's entries that a request asks for,
+// nil for all of them.
+func selected(req *http.Request) []string { return req.URL.Query()[`file`] }
+
 // barcodeSource resolves the transfer target of a barcode sender: a
-// regular file streams as-is, a directory as its compressed Unix
-// archive. It writes the per-request error response itself when it
-// fails. Symlinked directories stay rejected exactly as in the file
-// tree.
+// regular file streams as-is, a directory or the selected entries of it
+// as a compressed Unix archive. It writes the per-request error response
+// itself when it fails. Symlinked directories stay rejected exactly as in
+// the file tree.
 func (s *server) barcodeSource(w http.ResponseWriter, req *http.Request, prefix string) (payload.Source, bool) {
 	name := strings.TrimPrefix(req.URL.Path, prefix)
 	if name == `` {
 		name = `.` // the root folder
+	}
+	only := selected(req)
+	if len(only) == 1 {
+		// like the entry's own link
+		name, only = path.Join(name, only[0]), nil
 	}
 	if !fs.ValidPath(name) {
 		http.NotFound(w, req)
@@ -826,11 +839,12 @@ func (s *server) barcodeSource(w http.ResponseWriter, req *http.Request, prefix 
 		return nil, false
 	}
 	file.Close()
-	if info.IsDir() {
+	if info.IsDir() || only != nil {
 		source, err := unixarchive.New(s.files, name, unixarchive.Options{
-			RootName: s.archiveRootName(name),
+			RootName: s.archiveRootName(name, only),
 			OSRoot:   s.archiveRoot,
 			Small:    true,
+			Only:     only,
 			Warning: func(warning payload.Warning) {
 				s.logger.Printf("barcode archive path=%q member=%q warning=%q", name, warning.Path, warning.Message)
 			},
@@ -1152,6 +1166,11 @@ func (s *server) directSender(w http.ResponseWriter, req *http.Request, backendI
 					name := path.Base(strings.TrimPrefix(req.URL.Path, backend.SenderPathPrefix))
 					if name == `.` {
 						name = `this directory`
+					}
+					if only := selected(req); len(only) == 1 {
+						name = only[0]
+					} else if only != nil {
+						name = fmt.Sprintf(`%d items`, len(only))
 					}
 					data.CurrentPath = name
 					data.DirectSender = &pageAction{Name: name, BackendID: backendID}

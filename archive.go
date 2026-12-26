@@ -136,9 +136,11 @@ func (s *server) archive(w http.ResponseWriter, req *http.Request) {
 		s.archiveStatuses.finish(token, filename, report, archiveErr)
 	}()
 
+	only := selected(req)
 	source, archiveErr = unixarchive.New(s.files, directory, unixarchive.Options{
-		RootName: s.archiveRootName(directory),
+		RootName: s.archiveRootName(directory, only),
 		OSRoot:   s.archiveRoot,
+		Only:     only,
 		Warning: func(warning payload.Warning) {
 			s.logger.Printf("archive path=%q member=%q warning=%q", directory, warning.Path, warning.Message)
 		},
@@ -195,7 +197,12 @@ func (s *server) archiveStatus(w http.ResponseWriter, req *http.Request) {
 	}
 }
 
-func (s *server) archiveRootName(directory string) string {
+// archiveRootName names the archive of a directory, or of only some entries in
+// it.
+func (s *server) archiveRootName(directory string, only []string) string {
+	if only != nil {
+		return selectedName
+	}
 	if directory != `.` {
 		return path.Base(directory)
 	}

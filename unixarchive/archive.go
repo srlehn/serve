@@ -32,12 +32,16 @@ type Options struct {
 	// Small compresses at the highest level, for a link so slow that
 	// the smaller archive outweighs the time this takes.
 	Small bool
+	// Only, if not nil, names the entries of the directory that the archive
+	// has. Each has to be there.
+	Only []string
 }
 
 // Source is a repeatable streaming directory archive.
 type Source struct {
 	files        fs.FS
 	directory    string
+	only         map[string]bool // paths, nil for all
 	rootName     string
 	metadata     metadataReader
 	level        zstd.EncoderLevel
@@ -79,6 +83,19 @@ func New(files fs.FS, directory string, options Options) (*Source, error) {
 	if options.Small {
 		source.level = zstd.SpeedBestCompression
 	}
+	if options.Only != nil {
+		source.only = make(map[string]bool)
+	}
+	for _, name := range options.Only {
+		if !fs.ValidPath(name) || name == `.` || strings.Contains(name, `/`) {
+			return nil, fmt.Errorf("unixarchive: entry name %q: %w", name, fs.ErrInvalid)
+		}
+		name = path.Join(directory, name)
+		if _, err := lstat(files, name); err != nil {
+			return nil, err
+		}
+		source.only[name] = true
+	}
 	warnings := newWarnings(payload.Report{}, nil, source.warning)
 	source.preflightEntries(warnings)
 	source.preflight = warnings.report
@@ -94,6 +111,19 @@ func (s *Source) Filename() string {
 }
 
 func (s *Source) Size() (int64, bool) { return 0, false }
+
+// walk visits all that the archive has.
+func (s *Source) walk(visit fs.WalkDirFunc) error {
+	return fs.WalkDir(s.files, s.directory, func(name string, entry fs.DirEntry, err error) error {
+		if s.only != nil && name != s.directory && path.Dir(name) == s.directory && !s.only[name] {
+			if entry.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		return visit(name, entry, err)
+	})
+}
 
 // WriteTo streams the archive without buffering it or writing a temporary file.
 func (s *Source) WriteTo(ctx context.Context, dst io.Writer) (payload.Report, error) {
@@ -114,7 +144,7 @@ func (s *Source) WriteTo(ctx context.Context, dst io.Writer) (payload.Report, er
 		hardlinks: make(map[fileKey]string),
 		generated: make(map[string]struct{}),
 	}
-	walkErr := fs.WalkDir(s.files, s.directory, writer.writeEntry)
+	walkErr := s.walk(writer.writeEntry)
 	if walkErr == nil && warnings.report.WarningCount() != 0 {
 		walkErr = writer.writeReport()
 	}
@@ -122,7 +152,7 @@ func (s *Source) WriteTo(ctx context.Context, dst io.Writer) (payload.Report, er
 }
 
 func (s *Source) preflightEntries(warnings *warningSet) {
-	err := fs.WalkDir(s.files, s.directory, func(name string, entry fs.DirEntry, walkErr error) error {
+	err := s.walk(func(name string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			warnings.add(name, fmt.Sprintf("traversal failed: %v", walkErr))
 			return nil

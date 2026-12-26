@@ -48,6 +48,30 @@
         closeSender();
     }
 
+    // The actions of the folder's row are for what is selected.
+    async function selection() {
+        const box = name => listing.querySelector('.file-entry[data-name="' + name + '"] .select');
+        const links = [...folderRow.querySelectorAll('a')], before = links.map(link => link.href);
+        const chosen = () => links.map(link => new URL(link.href).searchParams.getAll('file').sort().join());
+        box('file.txt').click();
+        check('one selected file goes by itself', chosen().every(names => names === 'file.txt') && selectAll.indeterminate);
+        box('large.bin').click();
+        check('two are selected', chosen().every(names => names === 'file.txt,large.bin') && folderName.textContent === '2 selected');
+        const jab = links.find(link => link.dataset.transportId === 'jab');
+        jab.click();
+        await until('the selection is sent', () => qrDialog.open && qrFrameShown() && caption.textContent === '2 items');
+        closeSender();
+        const archive = await fetch(links.find(link => link.matches('.archive-download')).href);
+        check('the selection is downloaded', archive.ok && archive.headers.get('Content-Disposition').includes('files.tar.zst'));
+        const boxes = [...listing.querySelectorAll('.select')];
+        check('the head tells that these are all', selectAll.checked && boxes.length === 2);
+        box('large.bin').click();
+        selectAll.click();
+        check('all are selected', selectAll.checked && boxes.every(box => box.checked) && chosen().every(names => names === 'file.txt,large.bin'));
+        selectAll.click();
+        check('nothing is selected', links.every((link, i) => link.href === before[i]) && folderName.textContent === '.');
+    }
+
     // The empty rate field names the rate that serve then sends at.
     async function defaultRates() {
         openSender(document.querySelector('.barcode-transfer[data-transport-id="jab"][href*="file.txt"]'));
@@ -196,7 +220,7 @@
         check('the file is as it was', await (await fetch('/f/new.txt')).text() === 'new');
     }
 
-    for (const part of [transfers, defaultRates, scanner, earlyName, recovery, uploads]) {
+    for (const part of [transfers, selection, defaultRates, scanner, earlyName, recovery, uploads]) {
         try { await part(); } catch (err) { check(part.name + ': ' + err.stack, false); }
     }
     await fetch('/page_check/result', {method: 'POST', body: lines.join('\n')});

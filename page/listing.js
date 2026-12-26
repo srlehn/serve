@@ -28,3 +28,34 @@ function sortRows(key) {
 }
 sortName.addEventListener('click', () => sortRows('name'));
 sortSize.addEventListener('click', () => sortRows('size'));
+
+// What is selected goes by the actions of the folder's own row, as one archive.
+const selectAll = document.querySelector('#selectAll');
+const folderRow = listing.querySelector('.current-directory');
+const folderName = folderRow.querySelector('.file-name > span');
+const folderText = [folderName.textContent, folderName.title];
+const folderActions = [...folderRow.querySelectorAll('a')].map(link => ({link, href: link.href, name: link.dataset.name, label: link.getAttribute('aria-label')}));
+function showSelection() {
+    const boxes = [...listing.querySelectorAll('.select')];
+    const names = boxes.filter(box => box.checked).map(box => box.closest('.file-entry').dataset.name);
+    const count = names.length;
+    selectAll.disabled = !boxes.length;
+    selectAll.checked = count > 0 && count === boxes.length;
+    selectAll.indeterminate = count > 0 && count < boxes.length;
+    folderRow.classList.toggle('selection', count > 0);
+    [folderName.textContent, folderName.title] = count ? [count + ' selected', 'The buttons of this row send what is selected'] : folderText;
+    const what = count === 1 ? names[0] : count + ' items';
+    for (const {link, href, name, label} of folderActions) {
+        const target = new URL(href);
+        for (const name of names) target.searchParams.append('file', name);
+        link.href = target;
+        if (name) link.dataset.name = count ? what : name;
+        link.setAttribute('aria-label', count ? label.replace('this directory', () => what) : label);
+    }
+}
+listing.addEventListener('change', showSelection);
+selectAll.addEventListener('change', () => {
+    for (const box of listing.querySelectorAll('.select')) box.checked = selectAll.checked;
+    showSelection();
+});
+showSelection();

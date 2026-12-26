@@ -8,9 +8,11 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"maps"
 	"mime"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -101,6 +103,78 @@ func TestArchiveDownloadStreamsDirectory(t *testing.T) {
 	result := readArchiveResult(t, handler, testArchiveToken)
 	if result.Running || result.Filename != `tree.tar.zst` || result.Warnings != 0 || result.Error != `` {
 		t.Fatalf("archive result = %+v", result)
+	}
+}
+
+// A selection in the listing goes as one archive, by whichever way.
+func TestSelectedEntries(t *testing.T) {
+	srv, directory := testServer(t)
+	for name, content := range map[string]string{`tree/a & b.txt`: `a`, `tree/c.txt`: `c`, `tree/in/d.txt`: `d`, `tree/left.txt`: `left`} {
+		if err := os.MkdirAll(filepath.Join(directory, filepath.Dir(name)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(directory, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	contents := func(data []byte) map[string]string {
+		got := make(map[string]string)
+		for name, member := range readArchive(t, data) {
+			got[name] = string(member.data)
+		}
+		return got
+	}
+	want := map[string]string{`files/`: ``, `files/a & b.txt`: `a`, `files/in/`: ``, `files/in/d.txt`: `d`}
+	query := url.Values{`file`: {`a & b.txt`, `in`}}.Encode()
+
+	rec := httptest.NewRecorder()
+	srv.mux().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, `/.serve/archive?path=tree&`+query, nil))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Header().Get(`Content-Disposition`), `files.tar.zst`) {
+		t.Fatalf("download: %d %q", rec.Code, rec.Header())
+	}
+	if got := contents(rec.Body.Bytes()); !maps.Equal(got, want) {
+		t.Errorf("downloaded %q, want %q", got, want)
+	}
+
+	send := func(target string) (string, []byte) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, target, nil)
+		rec := httptest.NewRecorder()
+		source, ok := srv.barcodeSource(rec, req, `/jab/`)
+		if !ok {
+			return http.StatusText(rec.Code), nil
+		}
+		data, ok := srv.barcodePayload(rec, req, source, `JAB Code`)
+		if !ok {
+			t.Fatalf("%s: %d", target, rec.Code)
+		}
+		return source.Filename(), data
+	}
+	if name, data := send(`/jab/tree?` + query); name != `files.tar.zst` || !maps.Equal(contents(data), want) {
+		t.Errorf("sends %q", name)
+	}
+	if name, data := send(`/jab/tree?file=c.txt`); name != `c.txt` || string(data) != `c` {
+		t.Errorf("sends one file as %q with %q", name, data)
+	}
+	if name, _ := send(`/jab/tree?file=in`); name != `in.tar.zst` {
+		t.Errorf("sends one folder as %q", name)
+	}
+	for _, target := range []string{
+		`tree?file=c.txt&file=missing`, `tree?file=missing`, `tree?file=c.txt&file=..`, `tree?file=c.txt&file=in/d.txt`,
+		`tree?file=../../x`, `tree/c.txt?file=a&file=b`,
+	} {
+		if name, _ := send(`/jab/` + target); name != http.StatusText(http.StatusNotFound) {
+			t.Errorf("%s sends %q", target, name)
+		}
+	}
+	for want, target := range map[string]string{`2 items`: `/jab/tree?` + query, `c.txt`: `/qr/tree?file=c.txt`} {
+		req := httptest.NewRequest(http.MethodGet, target, nil)
+		req.Header.Set(`Accept`, `text/html`)
+		rec := httptest.NewRecorder()
+		srv.mux().ServeHTTP(rec, req)
+		if !strings.Contains(rec.Body.String(), `data-name="`+want+`"`) {
+			t.Errorf("the page of %s does not name %q", target, want)
+		}
 	}
 }
 
