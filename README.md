@@ -130,9 +130,6 @@ resizes. Use fullscreen if the code needs more room. For example,
 - `name` `0` sends the file's name and size only with the file itself. By
   default a stream also gives them from the start, in 0.2 % of its data, and a
   receiver shows them while it collects the file (default `1`)
-- `send` any text: requests for the same file with the same text share what was
-  compressed for the first of them, which is how the page changes a setting
-  without a wait; only the last one is kept
 
 A file that one symbol completes is shown as one still code instead of a
 stream, in the smallest symbol that holds it, so that its modules are as large

@@ -93,6 +93,13 @@ to serve and shows the rate on screen beside `default`. The page reads it once a
 second from `/diag/rate?path=<path>`, with the stream's escaped path, as
 `{"fps":6.25}`.
 
+## Settings of an open sender
+
+The page adds `send`, a number of its own for each sender that it opens, to its
+requests for codes. Requests for the same file with the same `send` share what was
+compressed for the first of them, so that a change of settings needs no wait.
+serve keeps only the last one.
+
 ## Diagnostics of a received file
 
 In Developer mode, the page that receives a file offers its diagnostics beside
