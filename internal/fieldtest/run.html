@@ -101,7 +101,7 @@ button { font: inherit; padding: 10px 20px; border: 1px solid #888; border-radiu
         document.getElementById('screen').textContent = width + ' x ' + height + ' pixels' + (hz ? ', ' + hz + ' Hz' : '') + (fullscreen ? '' : ', not fullscreen');
         document.getElementById('fullscreen').hidden = fullscreen;
         await post('/run/display', {page, width, height, pixel_ratio: devicePixelRatio, hz, fullscreen,
-            visible: document.visibilityState === 'visible', user_agent: navigator.userAgent,
+            visible: document.visibilityState === 'visible',
             screen: [Math.round(screen.width), Math.round(screen.height)], cores: navigator.hardwareConcurrency,
             color_gamut: ['rec2020', 'p3', 'srgb'].find(gamut => matchMedia('(color-gamut: ' + gamut + ')').matches),
             hdr: matchMedia('(dynamic-range: high)').matches, model, awake: lockState(),

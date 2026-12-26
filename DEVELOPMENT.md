@@ -51,8 +51,8 @@ per browser origin.
 With `--decoder-diag`, a receiver posts its decoder's records to `/diag` in a
 debug session: JSON lines, one object per camera frame tried, gzip-compressed
 with `Content-Encoding: gzip` if it likes. A batch with a malformed record is
-refused whole. Serve stores the records as sent in `<prefix><start>-decoder.jsonl`
-and reads these keys:
+refused whole. Serve stores the records in `<prefix><start>-decoder.jsonl` and
+reads these keys:
 
 - `file_id` and `seq`, the stream's file ID as 8 lowercase hex digits and the
   index of the first part that was read, on a read code
@@ -64,6 +64,13 @@ and reads these keys:
 - `step`, in a hands-free run. If a record with it names a file that no run has
   shown, the code was of somebody else. Then serve stores only `step`,
   `capture_ms` and the outcome `foreign`
+
+Serve stores what `internal/fieldtest/fields.go` lists and nothing else, as the phone
+may be somebody else's. The log names each key that was left out once, so a new
+one of an app needs a place in that list. The same holds for what a phone
+reports in a hands-free run. No file and no line of the log has the network
+address of another device, and of a browser only its name, its system and their
+main versions are kept.
 
 Beside them, `<prefix><start>-display.jsonl` logs every JAB stream's `start`
 with its settings, each `symbol` with the index of its first part as it goes

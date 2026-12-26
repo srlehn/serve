@@ -418,7 +418,7 @@ type runDisplay struct {
 	// Fullscreen is also set where the browser has no such mode.
 	Fullscreen bool   `json:"fullscreen"`
 	Visible    bool   `json:"visible"`
-	UserAgent  string `json:"user_agent"`
+	Browser    string `json:"browser"`
 	// These narrow down the model of the device, which few browsers name.
 	Screen     [2]int `json:"screen"` // all of it, in CSS pixels
 	Cores      int    `json:"cores"`
@@ -594,7 +594,7 @@ func (c *Conductor) Register(mux *http.ServeMux) {
 	}
 	mux.HandleFunc(`GET /run/codes`, c.codes)
 	mux.HandleFunc(`GET /run/step`, c.nextStep)
-	for path, handle := range map[string]func(body json.RawMessage) (status int, answer any){
+	for path, handle := range map[string]func(body json.RawMessage, browser string) (status int, answer any){
 		`/run/display`: c.setDisplay,
 		`/run/shown`:   c.shown,
 		`/run/join`:    c.join,
@@ -612,7 +612,7 @@ func (c *Conductor) Register(mux *http.ServeMux) {
 				answerRun(w, http.StatusBadRequest, runReason(`the request is no JSON object of at most 64 KiB`))
 				return
 			}
-			status, answer := handle(body)
+			status, answer := handle(body, browserName(req.UserAgent()))
 			answerRun(w, status, answer)
 		})
 	}
@@ -788,7 +788,7 @@ func (c *Conductor) awaitEncoder() {
 	c.endRun(`a phone joined anew`)
 }
 
-func (c *Conductor) join(body json.RawMessage) (int, any) {
+func (c *Conductor) join(body json.RawMessage, browser string) (int, any) {
 	var phone runPhone
 	if err := json.Unmarshal(body, &phone); err != nil {
 		return http.StatusBadRequest, runReason(`join: %v`, err)
@@ -835,7 +835,7 @@ func (c *Conductor) join(body json.RawMessage) (int, any) {
 		seconds += step.Seconds + 2 // the phone takes some time to change its settings
 		frames += step.Frames
 	}
-	c.note(`join`, map[string]any{`run`: id, `seed`: strconv.FormatUint(seed, 10), `steps`: run.steps, `skipped`: skipped, `phone`: body, `display`: c.display})
+	c.note(`join`, map[string]any{`run`: id, `seed`: strconv.FormatUint(seed, 10), `steps`: run.steps, `skipped`: skipped, `phone`: c.diag.keep(joinFields, `join`, body), `browser`: browser, `display`: c.display})
 	refuse := func(reason string) (int, any) {
 		// whoever follows the log waits for the end of each join
 		c.ended[id] = reason
@@ -942,7 +942,7 @@ var stepSkipped = map[string]bool{`skipped`: true}
 // ready starts the codes of a step whose settings the phone has, and
 // answers once they are on screen. The phone sends it again when the answer
 // was lost.
-func (c *Conductor) ready(body json.RawMessage) (int, any) {
+func (c *Conductor) ready(body json.RawMessage, _ string) (int, any) {
 	c.mu.Lock()
 	report, step, reason := c.report(body)
 	if reason != nil {
@@ -956,7 +956,7 @@ func (c *Conductor) ready(body json.RawMessage) (int, any) {
 		return http.StatusOK, stepSkipped
 	}
 	if step.begun == nil {
-		c.note(`ready`, map[string]any{`run`: run.id, `step`: step.Step, `phone`: body})
+		c.note(`ready`, map[string]any{`run`: run.id, `step`: step.Step, `phone`: c.diag.keep(readyFields, `ready`, body)})
 		run.hot = report.Heat == `serious` || report.Heat == `critical`
 		if len(report.Refused) > 0 {
 			c.diag.logger.Printf(`run %s step=%d refused by the phone: %s`, run.id, step.Step, oneLine(fmt.Sprint(slices.Sorted(maps.Keys(report.Refused)))))
@@ -1016,7 +1016,7 @@ func (c *Conductor) readLoad() any {
 	return json.RawMessage(load)
 }
 
-func (c *Conductor) result(body json.RawMessage) (int, any) {
+func (c *Conductor) result(body json.RawMessage, _ string) (int, any) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	_, step, reason := c.report(body)
@@ -1025,7 +1025,7 @@ func (c *Conductor) result(body json.RawMessage) (int, any) {
 	}
 	c.alive(0)
 	if !step.over {
-		fields := map[string]any{`run`: c.run.id, `step`: step.Step, `phone`: body}
+		fields := map[string]any{`run`: c.run.id, `step`: step.Step, `phone`: c.diag.keep(resultFields, `result`, body)}
 		if step.begun != nil {
 			readCPUTimes().noteSince(step.cpu, fields)
 			if step.load != nil {
@@ -1040,14 +1040,14 @@ func (c *Conductor) result(body json.RawMessage) (int, any) {
 }
 
 // frames takes the count of the pictures, which arrive after the run.
-func (c *Conductor) frames(body json.RawMessage) (int, any) {
-	c.note(`frames`, map[string]any{`phone`: body})
+func (c *Conductor) frames(body json.RawMessage, _ string) (int, any) {
+	c.note(`frames`, map[string]any{`phone`: c.diag.keep(framesFields, `frames`, body)})
 	return http.StatusOK, struct{}{}
 }
 
 // setDisplay takes the state of a page. The page opened last shows the
 // codes.
-func (c *Conductor) setDisplay(body json.RawMessage) (int, any) {
+func (c *Conductor) setDisplay(body json.RawMessage, browser string) (int, any) {
 	var display runDisplay
 	if err := json.Unmarshal(body, &display); err != nil || display.Page == `` {
 		return http.StatusBadRequest, runReason(`the state of the display cannot be read`)
@@ -1057,6 +1057,7 @@ func (c *Conductor) setDisplay(body json.RawMessage) (int, any) {
 	if display.Page != c.display.Page {
 		c.lastView = time.Now()
 	}
+	display.Browser = browser
 	c.display = display
 	c.note(`display`, map[string]any{`display`: display})
 	return http.StatusOK, struct{}{}
@@ -1065,7 +1066,7 @@ func (c *Conductor) setDisplay(body json.RawMessage) (int, any) {
 // shown takes the times at which codes went on screen: pairs of a code's
 // place in its stream and the page's clock in Unix milliseconds. For codes that
 // the page made, encode_ms has the time that each took.
-func (c *Conductor) shown(body json.RawMessage) (int, any) {
+func (c *Conductor) shown(body json.RawMessage, _ string) (int, any) {
 	var report struct {
 		Show   int          `json:"show"`
 		Stream int64        `json:"stream"`

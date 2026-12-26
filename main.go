@@ -290,8 +290,9 @@ func runWebUI(args []string, output io.Writer) error {
 	defer lnTLS.Close()
 	go printURL()
 	serverErrors := make(chan error, 1)
-	go func() { serverErrors <- http.Serve(lnTLS, mux) }()
-	go func() { serverErrors <- http.Serve(ln, mux) }()
+	server := &http.Server{Handler: mux, ErrorLog: webui.ErrorLog(srv.logger)}
+	go func() { serverErrors <- server.Serve(lnTLS) }()
+	go func() { serverErrors <- server.Serve(ln) }()
 	srv.debugServe()
 	return <-serverErrors
 }
@@ -1192,7 +1193,7 @@ func (s *server) directSender(w http.ResponseWriter, req *http.Request, backendI
 			}
 			w.Header().Set(`Content-Type`, `text/html; charset=utf-8`)
 			if err := s.template.Execute(w, data); err != nil {
-				s.logger.Printf(`render sender path=%q: %v`, req.URL.Path, err)
+				s.logger.Printf(`render sender path=%q: %s`, req.URL.Path, webui.WithoutAddresses(err.Error()))
 			}
 			return true
 		}
@@ -1438,7 +1439,7 @@ func (s *server) takeUpload(w http.ResponseWriter, req *http.Request, allowed fu
 		// before the failure stored, and only the log tells which.
 		path := filepath.ToSlash(filepath.Join(dir, name))
 		if err != nil {
-			s.logger.Printf("upload path=%q error=%q", path, err.Error())
+			s.logger.Printf("upload path=%q error=%q", path, webui.WithoutAddresses(err.Error()))
 		} else {
 			s.logger.Printf("upload path=%q bytes=%d", path, written)
 		}

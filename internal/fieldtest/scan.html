@@ -187,13 +187,14 @@ button { font: inherit; padding: 12px 28px; border: 1px solid #888; border-radiu
         watch(test);
         addDecoder(test);
         const model = await until(test, navigator.userAgentData?.getHighEntropyValues?.(['model']).then(found => found.model, () => undefined));
-        const {width, height, frameRate} = track.getSettings();
+        const {width, height, frameRate, facingMode} = track.getSettings();
         const range = track.getCapabilities?.().zoom;
         if (range?.max > range?.min) test.zoom = track.getSettings().zoom;
         const joined = await ask(test, '/run/join', {
-            app: 'browser', marked_tests: true, user_agent: navigator.userAgent, model,
+            app: 'browser', marked_tests: true, model,
             screen: [Math.round(screen.width), Math.round(screen.height)], pixel_ratio: devicePixelRatio, cores: navigator.hardwareConcurrency,
-            camera: {label: track.label, width, height, fps: frameRate},
+            // the name of a camera can have more in it than its kind
+            camera: {facing: facingMode, lens: /ultra|tele/i.exec(track.label)?.[0].toLowerCase(), width, height, fps: frameRate},
             settings: {
                 in_flight: {min: 1, max: maxInFlight}, decode_side: {min: 320, max: 1920},
                 zoom: range?.max > range?.min ? {min: range.min, max: range.max} : undefined,

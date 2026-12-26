@@ -79,9 +79,9 @@ func TestDecoderRecordsIntake(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := "{\"v\":1,\"frame\":7,\"file_id\":\"46b77308\",\"seq\":5,\"capture_ms\":1700000000000}\n" +
-		"{\"v\":1,\"frame\":8,\"outcome\":\"finder\"}\n" +
-		"{\"v\":1,\"frame\":9}\n"
+	want := "{\"capture_ms\":1700000000000,\"file_id\":\"46b77308\",\"frame\":7,\"seq\":5}\n" +
+		"{\"frame\":8,\"outcome\":\"finder\"}\n" +
+		"{\"frame\":9}\n"
 	if string(stored) != want {
 		t.Errorf("stored records:\n%s\nwant:\n%s", stored, want)
 	}

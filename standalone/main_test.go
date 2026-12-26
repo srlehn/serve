@@ -671,14 +671,13 @@ func TestScanInBrowser(t *testing.T) {
 	var asked map[int]float64
 	for line := range bytes.Lines(readLog(t, dir, `run`)) {
 		var event struct {
-			Event, End string
-			Step       int
-			FileID     string `json:"file_id"`
-			Phone      struct {
-				UserAgent string `json:"user_agent"`
-				Records   struct{ Sent, Lost int }
-				InUse     struct{ Zoom float64 } `json:"in_use"`
-				Refused   map[string]string
+			Event, End, Browser string
+			Step                int
+			FileID              string `json:"file_id"`
+			Phone               struct {
+				Records struct{ Sent, Lost int }
+				InUse   struct{ Zoom float64 } `json:"in_use"`
+				Refused map[string]string
 			}
 			Steps []struct {
 				Step  int
@@ -691,8 +690,8 @@ func TestScanInBrowser(t *testing.T) {
 		}
 		switch event.Event {
 		case `join`:
-			if event.Phone.UserAgent == `` {
-				t.Errorf("the page did not tell its browser: %s", line)
+			if event.Browser == `` || bytes.Contains(line, []byte(`Mozilla`)) {
+				t.Errorf("the browser is not told in short: %s", line)
 			}
 			asked = make(map[int]float64)
 			for _, step := range event.Steps {

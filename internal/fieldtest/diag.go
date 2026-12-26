@@ -67,7 +67,8 @@ type Diag struct {
 	// frames carry no file ID and are counted there.
 	lastRead *liveStream
 	// ofRuns has the file IDs of all codes that hands-free runs showed.
-	ofRuns map[uint32]bool
+	ofRuns  map[uint32]bool
+	leftOut map[string]bool // by keep
 }
 
 // NewDiag returns diagnostics whose files begin with prefix.
@@ -80,11 +81,12 @@ func NewDiag(prefix string, logger *log.Logger) *Diag {
 		logger:      logger,
 		streams:     make(map[uint32][]*liveStream),
 		ofRuns:      make(map[uint32]bool),
+		leftOut:     make(map[string]bool),
 	}
 }
 
-// decoderRecord holds the keys serve reads from a decoder record; a
-// record may carry any others, which serve stores without reading. A
+// decoderRecord holds the keys serve reads from a decoder record; it
+// stores the others of recordFields without reading them. A
 // record with a file ID and a seq, the code's first part, is a read
 // code, any other an unread frame.
 type decoderRecord struct {
@@ -255,7 +257,6 @@ func (d *Diag) open(id int64, path string, st *jabstream.Stream, sender *jabstre
 		T       int64   `json:"t"`
 		Event   string  `json:"event"`
 		Stream  int64   `json:"stream"`
-		Path    string  `json:"path"`
 		FileID  string  `json:"file_id"`
 		Bytes   int     `json:"bytes"`
 		Colors  int     `json:"colors"`
@@ -270,7 +271,7 @@ func (d *Diag) open(id int64, path string, st *jabstream.Stream, sender *jabstre
 		Steered bool    `json:"steered"`
 		Parts   int     `json:"parts"`
 		First   uint64  `json:"first"`
-	}{at.UnixMilli(), `start`, id, path, fmt.Sprintf(`%08x`, ls.fileID), st.MessageBytes(),
+	}{at.UnixMilli(), `start`, id, fmt.Sprintf(`%08x`, ls.fileID), st.MessageBytes(),
 		used.Plan.Colors, used.Plan.ECC, used.Plan.Version, [2]int{used.Plan.Area.X, used.Plan.Area.Y}, used.Plan.Single, st.Still(), used.Plan.QuietZone, used.ModulePx,
 		sender.FPS(), steered, st.PartsPerFrame(), sender.First})
 	if err == nil {
@@ -564,6 +565,8 @@ func (d *Diag) parseDecoderRecords(data []byte) ([]byte, []decoderRecord, error)
 		}
 		if d.strange(r) {
 			line, _ = json.Marshal(strangeRecord{r.Step, r.CaptureMS, `foreign`})
+		} else {
+			line = d.keep(recordFields, `record`, line)
 		}
 		lines = append(append(lines, line...), '\n')
 		batch = append(batch, r)

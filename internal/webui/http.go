@@ -4,8 +4,25 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 )
+
+var address = regexp.MustCompile(`(?:\d{1,3}(?:\.\d{1,3}){3}|\[[0-9A-Fa-f:.]+(?:%[^\]]*)?\]):\d+`)
+
+// WithoutAddresses returns a text of the log without the network addresses that
+// errors of a connection name, as those of other people's devices are not kept.
+func WithoutAddresses(text string) string { return address.ReplaceAllString(text, `(address)`) }
+
+// ErrorLog returns the log of a server without the addresses of its clients.
+func ErrorLog(logger *log.Logger) *log.Logger { return log.New(errorLog{logger}, ``, 0) }
+
+type errorLog struct{ logger *log.Logger }
+
+func (l errorLog) Write(line []byte) (int, error) {
+	l.logger.Print(WithoutAddresses(string(line)))
+	return len(line), nil
+}
 
 // MethodNotAllowed refuses a request whose method is none of methods.
 func MethodNotAllowed(w http.ResponseWriter, methods ...string) {
@@ -35,7 +52,7 @@ func SameOrigin(req *http.Request) bool {
 // err, if there is one.
 func RequestError(logger *log.Logger, w http.ResponseWriter, req *http.Request, status int, message string, err error) {
 	if err != nil {
-		logger.Printf("request method=%q path=%q status=%d error=%q", req.Method, req.URL.Path, status, err.Error())
+		logger.Printf("request method=%q path=%q status=%d error=%q", req.Method, req.URL.Path, status, WithoutAddresses(err.Error()))
 	}
 	http.Error(w, message, status)
 }

@@ -77,8 +77,8 @@ type frameMeta struct {
 	CropZoom    float64 `json:"crop_zoom,omitempty"`
 	Backend     string  `json:"backend,omitempty"`
 	PageTimeMS  int64   `json:"page_time_ms,omitempty"`
-	UserAgent   string  `json:"user_agent,omitempty"`
-	RemoteAddr  string  `json:"remote_addr,omitempty"`
+	Browser     string  `json:"browser"`
+	USB         bool    `json:"usb"` // whether it came over the cable
 }
 
 // Register adds the address that takes the frames.
@@ -209,8 +209,8 @@ func (st *FrameStore) storeFrame(w http.ResponseWriter, req *http.Request) {
 		CropZoom:    cropZoom,
 		Backend:     query.Get(`backend`),
 		PageTimeMS:  pageTime,
-		UserAgent:   req.UserAgent(),
-		RemoteAddr:  req.RemoteAddr,
+		Browser:     browserName(req.UserAgent()),
+		USB:         req.RemoteAddr == `usb`,
 	})
 	if err != nil {
 		webui.RequestError(st.logger, w, req, http.StatusInternalServerError, `could not store the frame`, err)

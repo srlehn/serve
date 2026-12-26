@@ -28,10 +28,10 @@ func TestRunKeepsNothingOfStrangeCodes(t *testing.T) {
 	}
 	codes := shown()
 	record := func(id uint32, step int) string {
-		return fmt.Sprintf(`{"step":%d,"capture_ms":17,"outcome":"serve","file_id":"%08x","seq":0,"name":"letter.pdf"}`, step, id)
+		return fmt.Sprintf(`{"capture_ms":17,"file_id":"%08x","outcome":"serve","seq":0,"step":%d}`, id, step)
 	}
 	strange := still ^ codes ^ 1
-	sent := []string{record(still, 1), record(codes, 1), record(strange, 1), record(strange, 0), `{"step":1,"outcome":"finder"}`}
+	sent := []string{record(still, 1), record(codes, 1), record(strange, 1), record(strange, 0), `{"outcome":"finder","step":1}`}
 	stored, batch, err := rt.runs.diag.parseDecoderRecords([]byte(strings.Join(sent, "\n")))
 	if err != nil || len(batch) != len(sent) {
 		t.Fatalf("%d records, %v", len(batch), err)

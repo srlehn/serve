@@ -85,6 +85,10 @@ func TestStoreFrameRoundTrip(t *testing.T) {
 	if meta.Seq != 5 || meta.Dropped != 2 {
 		t.Fatalf("metadata seq = %d dropped = %d, want 5 and 2", meta.Seq, meta.Dropped)
 	}
+	// 192.0.2.1 is where httptest says that a request is from
+	if bytes.Contains(metaBytes, []byte(`192.0.2.1`)) || meta.Browser != `other, other` || meta.USB {
+		t.Errorf("metadata tells of the phone: %s", metaBytes)
+	}
 	if meta.FileID != `46b77308` {
 		t.Fatalf("metadata file_id = %q, want 46b77308", meta.FileID)
 	}
