@@ -180,6 +180,24 @@ An app that leads runs can take scripts along from a serve with `--run-lists
 DIR`: `GET /run/lists` answers with each `DIR/NAME.json` as an entry `{"name":
 "NAME", "script": {...}}` of the array `lists`, read anew each time.
 
+### As a video
+
+For a screen that no serve can reach, such as a TV that plays from a USB stick,
+a script with a single run becomes a video. This needs `ffmpeg`:
+
+```sh
+go run ./internal/fieldtest/testvideo -codec h265 -mbit 38 -width 3840 \
+  -height 2160 SCRIPT.json OUTPUT.mp4
+```
+
+- Every code of the finished file is read again. A step with one that the
+  compression spoiled is left out, and the output says so.
+- A code shows before each step what comes next, and one more ends the video.
+- `fps` has to divide 30, and `module` has to be even. Modules of 8 or 16 pixels
+  compress best, as they fill whole blocks of the codecs.
+- `phone` settings are refused, as a video cannot tell them to a phone.
+- With `-plain` a receiver outside of a run takes the steps as ordinary files.
+
 ### Over a USB cable
 
 An app on an iPhone that has the package `usblink` in it reaches serve over the
