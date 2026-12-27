@@ -583,8 +583,8 @@ func TestRunInBrowser(t *testing.T) {
 }
 
 // filmRun stands in for the person with the phone and for its camera, which
-// films the page that shows the run. The camera passes over a zoom above 3, as
-// a browser may, and is refused until the page is loaded again. The person leaves
+// films the page that shows the run. The camera passes over a zoom above 3 and
+// once over the way back to that of the start, as a browser may, and is refused until the page is loaded again. The person leaves
 // the page once, while an answer hangs.
 const filmRun = `<script>
 addEventListener('DOMContentLoaded', () => {
@@ -609,10 +609,13 @@ addEventListener('DOMContentLoaded', () => {
 		if (refused) throw new DOMException('not allowed', 'NotAllowedError');
 		const stream = film.captureStream(), [track] = stream.getTracks();
 		const settings = track.getSettings.bind(track);
-		let zoom = 1;
+		let zoom = 1, stuck = true;
 		track.getCapabilities = () => ({zoom: {min: 1, max: 5, step: 0.5}});
 		track.getSettings = () => ({...settings(), zoom});
-		track.applyConstraints = async ({advanced: [wanted]}) => { if (wanted.zoom <= 3) zoom = wanted.zoom; };
+		track.applyConstraints = async ({advanced: [wanted]}) => {
+			if (wanted.zoom === 1 && stuck) stuck = false;
+			else if (wanted.zoom <= 3) zoom = wanted.zoom;
+		};
 		opened.push(track);
 		return stream;
 	};
@@ -784,11 +787,12 @@ func TestScanInBrowser(t *testing.T) {
 			ends = append(ends, event.End)
 		}
 	}
-	if want := []string{`a phone joined anew`, `done`, `done`, `done`}; !slices.Equal(ends, want) || begun != 7 || results != 7 {
-		t.Errorf("%d steps, %d results and the ends %q, want 7, 7 and %q", begun, results, ends, want)
+	if want := []string{`a phone joined anew`, `done`, `done`, `done`}; !slices.Equal(ends, want) || begun != 6 || results != 6 {
+		t.Errorf("%d steps, %d results and the ends %q, want 6, 6 and %q", begun, results, ends, want)
 	}
-	// a step that sets no zoom has that of the start, whatever came before
-	if want := map[string]int{`0: 1`: 5, `2: 2`: 2, `4: refused`: 2}; !maps.Equal(zooms, want) {
+	// a step that sets no zoom has that of the start, whatever came before, or
+	// does not count
+	if want := map[string]int{`0: 1`: 4, `0: refused`: 1, `2: 2`: 2, `4: refused`: 2}; !maps.Equal(zooms, want) {
 		t.Errorf("steps by their zoom: %v, want %v", zooms, want)
 	}
 }

@@ -157,8 +157,9 @@ button { font: inherit; padding: 12px 28px; border: 1px solid #888; border-radiu
             await until(test, track.applyConstraints({advanced: [{zoom: wanted}]}).catch(error => { failed = error.name; }));
             // a browser may pass over such a constraint without an error
             const zoom = track.getSettings().zoom, step = track.getCapabilities().zoom.step || 0.1;
-            if (!failed && !(Math.abs(zoom - wanted) <= step)) failed = 'the camera has ' + zoom;
-            if (failed && phone.zoom !== undefined) refused.zoom = failed;
+            // the camera has steps, and the nearest one is at most half of one away
+            if (!failed && !(Math.abs(zoom - wanted) <= 0.51 * step)) failed = 'the camera has ' + zoom;
+            if (failed) refused.zoom = failed;
         }
         // The still code before the step says that the phone points at the
         // screen. A code that this phone cannot read must not hold up the run.
