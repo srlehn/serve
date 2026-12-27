@@ -295,6 +295,42 @@ func TestReceiverKeeps(t *testing.T) {
 	}
 }
 
+// What the store kept of a transfer is lost when its sender goes on the other
+// way, also if the first code of that brings as many parts. All of the file then
+// counts for its rate.
+func TestReceiverGoodputAfterAnotherWay(t *testing.T) {
+	data := noise(9000)
+	id, before := sealedStream(t, `f.bin`, data)
+	_, codes := sealedStream(t, `f.bin`, data, barcodestream.WithFountain(1), barcodestream.WithEarlyName())
+	keep := ReceiverOptions{Dir: t.TempDir(), KeepFor: time.Hour}
+	first := receiver(t, keep)
+	add(t, first, before[:1])
+	if err := first.Save(); err != nil {
+		t.Fatal(err)
+	}
+	var rates []float64
+	for name, r := range map[string]*Receiver{`with parts from the store`: receiver(t, keep), `new`: receiver(t, ReceiverOptions{})} {
+		at := time.Now()
+		for i, code := range codes {
+			update, err := r.Add(code, at)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if i == 0 && name != `new` && !update.Restarted {
+				t.Fatalf("%s: %+v", name, update.Progress)
+			}
+			if update.Done {
+				break
+			}
+			at = at.Add(100 * time.Millisecond)
+		}
+		rates = append(rates, r.Goodput(id, at).File)
+	}
+	if rates[0] == 0 || rates[0] != rates[1] {
+		t.Errorf("rates of the file: %v", rates)
+	}
+}
+
 func TestReceiverKeepsForATime(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		_, codes := sealedStream(t, `f.bin`, noise(9000))
@@ -363,6 +399,19 @@ func TestReceiverKeepsWhatItSees(t *testing.T) {
 		}
 		if got := receiver(t, options).Transfers(); len(got) != 1 || !got[0].Last.Equal(time.Now()) {
 			t.Errorf("a later receiver has %+v", got)
+		}
+
+		// a short time is noted in time, also if the app then ends at once
+		options.KeepFor = 30 * time.Second
+		r.SetKeepFor(options.KeepFor)
+		for range 9 {
+			time.Sleep(10 * time.Second)
+			add(t, r, codes[:1])
+			synctest.Wait()
+		}
+		time.Sleep(10 * time.Second)
+		if got := receiver(t, options).Transfers(); len(got) != 1 {
+			t.Errorf("a receiver made shortly after the last code has %+v", got)
 		}
 
 		// room is made by the one not seen for the longest time

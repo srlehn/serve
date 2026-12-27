@@ -20,8 +20,10 @@ const (
 	savePause = 2 * time.Second
 	saveShare = 20
 	// seenPause is the least time between two notes that nobody asked for of
-	// when a transfer was seen without a new part.
+	// when a transfer was seen without a new part, or seenShare of the time for
+	// which it is kept, if that is less.
 	seenPause = time.Minute
+	seenShare = 4
 	// maxStoredFrame is above what Collector.Frames returns.
 	maxStoredFrame = 1 << 16
 	newSuffix      = `.new`
@@ -246,7 +248,7 @@ func writeFrames(path string, frames [][]byte, last time.Time) error {
 // tries again.
 func (r *Receiver) saveSoon(t *transfer) {
 	s := &r.store
-	if s.dir == `` || s.keepFor <= 0 || !t.changed && t.Last.Sub(t.stored) < seenPause || s.saving || time.Now().Before(s.next) {
+	if s.dir == `` || s.keepFor <= 0 || !t.changed && t.Last.Sub(t.stored) < min(seenPause, s.keepFor/seenShare) || s.saving || time.Now().Before(s.next) {
 		return
 	}
 	s.saving = true
