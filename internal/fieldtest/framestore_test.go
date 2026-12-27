@@ -21,7 +21,7 @@ import (
 
 func testFrameStore(prefix string) *http.ServeMux {
 	mux := http.NewServeMux()
-	NewFrameStore(prefix, log.New(io.Discard, ``, 0)).Register(mux)
+	NewFrameStore(prefix, nil, log.New(io.Discard, ``, 0)).Register(mux)
 	return mux
 }
 

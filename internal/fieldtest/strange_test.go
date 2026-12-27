@@ -1,9 +1,16 @@
 package fieldtest
 
 import (
+	"bytes"
 	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 // In a run the camera can see the code of anybody around. Its record must not
@@ -40,5 +47,33 @@ func TestRunKeepsNothingOfStrangeCodes(t *testing.T) {
 	want[2] = `{"step":1,"capture_ms":17,"outcome":"foreign"}`
 	if got := strings.TrimSuffix(string(stored), "\n"); got != strings.Join(want, "\n") {
 		t.Errorf("stored:\n%s\nwant:\n%s", got, strings.Join(want, "\n"))
+	}
+
+	// the same holds for the pictures, of whatever kind
+	dir, mux := t.TempDir(), http.NewServeMux()
+	NewFrameStore(dir+`/`, rt.runs.diag, log.New(io.Discard, ``, 0)).Register(mux)
+	now := time.Now().UnixMilli()
+	for name, test := range map[string]struct {
+		query  string
+		status int
+	}{
+		`of the run`:           {fmt.Sprintf(`step=1&t=%d&file_id=%08x`, now, codes), http.StatusNoContent},
+		`strange`:              {fmt.Sprintf(`step=1&t=%d&file_id=%08x`, now, strange), http.StatusConflict},
+		`strange distances`:    {fmt.Sprintf(`step=1&t=%d&file_id=%08x&kind=depth`, now, strange), http.StatusConflict},
+		`not read`:             {fmt.Sprintf(`step=1&t=%d`, now), http.StatusNoContent},
+		`outside of a run`:     {fmt.Sprintf(`t=%d&file_id=%08x`, now, strange), http.StatusNoContent},
+		`of a run from before`: {fmt.Sprintf(`step=1&t=%d&file_id=%08x`, now-time.Hour.Milliseconds(), strange), http.StatusNoContent},
+	} {
+		before, _ := os.ReadDir(dir)
+		size := 4
+		if strings.Contains(test.query, `depth`) {
+			size = 2
+		}
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, FramesPath+`?w=1&h=1&`+test.query, bytes.NewReader(make([]byte, size))))
+		after, _ := os.ReadDir(dir)
+		if rec.Code != test.status || (len(after) > len(before)) != (test.status == http.StatusNoContent) {
+			t.Errorf("a picture %s: status %d, %d files before and %d after", name, rec.Code, len(before), len(after))
+		}
 	}
 }

@@ -38,15 +38,17 @@ const (
 // scan leaves the exact decoder input behind as replayable fixtures.
 type FrameStore struct {
 	logger *log.Logger
+	runs   *Diag // nil without test runs
 	prefix string
 	start  string
 	mu     sync.Mutex
 	n      int
 }
 
-// NewFrameStore returns a store of frames whose files begin with prefix.
-func NewFrameStore(prefix string, logger *log.Logger) *FrameStore {
-	return &FrameStore{logger: logger, prefix: prefix, start: time.Now().Format(`20060102-150405`)}
+// NewFrameStore returns a store of frames whose files begin with prefix. runs
+// knows the codes of the test runs, or is nil if there are none.
+func NewFrameStore(prefix string, runs *Diag, logger *log.Logger) *FrameStore {
+	return &FrameStore{logger: logger, runs: runs, prefix: prefix, start: time.Now().Format(`20060102-150405`)}
 }
 
 // frameMeta is the metadata stored with each frame: the page reports
@@ -177,6 +179,14 @@ func (st *FrameStore) storeFrame(w http.ResponseWriter, req *http.Request) {
 			fmt.Sprintf(`frame has %d bytes, dimensions %dx%d need %d`, len(body), width, height, pixel*width*height), nil)
 		return
 	}
+	pageTime, _ := strconv.ParseInt(query.Get(`t`), 10, 64)
+	step, _ := strconv.ParseInt(query.Get(`step`), 10, 64)
+	// In a run the camera can see the code of anybody around. Of a picture from
+	// before serve was started only the phone knows what the run had shown.
+	if st.runs != nil && pageTime >= st.runs.start.UnixMilli() && st.runs.strange(step, fileID) {
+		webui.RequestError(st.logger, w, req, http.StatusConflict, `the picture is of a code that no test run has shown`, errors.New(`a picture of a strange code`))
+		return
+	}
 	var img image.Image = &image.NRGBA{Pix: body, Stride: 4 * width, Rect: image.Rect(0, 0, width, height)}
 	if kind == depthKind {
 		for i := 0; i < len(body); i += 2 {
@@ -188,10 +198,8 @@ func (st *FrameStore) storeFrame(w http.ResponseWriter, req *http.Request) {
 	videoHeight, _ := strconv.Atoi(query.Get(`vh`))
 	zoom, _ := strconv.ParseFloat(query.Get(`zoom`), 64)
 	cropZoom, _ := strconv.ParseFloat(query.Get(`crop`), 64)
-	pageTime, _ := strconv.ParseInt(query.Get(`t`), 10, 64)
 	seq, _ := strconv.ParseInt(query.Get(`seq`), 10, 64)
 	dropped, _ := strconv.ParseInt(query.Get(`dropped`), 10, 64)
-	step, _ := strconv.ParseInt(query.Get(`step`), 10, 64)
 	frame, _ := strconv.ParseInt(query.Get(`frame`), 10, 64)
 	name, err := st.store(img, frameMeta{
 		Kind:        kind,

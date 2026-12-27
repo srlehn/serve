@@ -49,12 +49,12 @@ func debugFlags(flags *pflag.FlagSet) func(*server) error {
 	return func(s *server) error {
 		s.browserLogging = *browserLogging
 		s.runLists = *runLists
-		if *storeFrames != `` {
-			s.frameStore = fieldtest.NewFrameStore(*storeFrames, s.logger)
-		}
 		if *decoderDiag != `` {
 			s.diag = fieldtest.NewDiag(*decoderDiag, s.logger)
 			s.jabStreams.Watch = s.diag.Watch
+		}
+		if *storeFrames != `` {
+			s.frameStore = fieldtest.NewFrameStore(*storeFrames, s.diag, s.logger)
 		}
 		if *runScript == `` {
 			return nil

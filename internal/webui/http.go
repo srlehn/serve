@@ -8,7 +8,11 @@ import (
 	"strings"
 )
 
-var address = regexp.MustCompile(`(?:\d{1,3}(?:\.\d{1,3}){3}|\[[0-9A-Fa-f:.]+(?:%[^\]]*)?\]):\d+`)
+// address takes IPv4, IPv6 and hardware addresses. The time of day has fewer
+// parts than any of them.
+var address = regexp.MustCompile(`(?:\b\d{1,3}(?:\.\d{1,3}){3}\b|\[[0-9A-Fa-f:.]+(?:%[^\]]*)?\])(?::\d+)?` +
+	`|\b[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4}){4,7}\b` +
+	`|\b(?:[0-9A-Fa-f]{1,4}:)+(?::[0-9A-Fa-f]{1,4})+\b(?:%\w+)?`)
 
 // WithoutAddresses returns a text of the log without the network addresses that
 // errors of a connection name, as those of other people's devices are not kept.

@@ -59,6 +59,7 @@ type Diag struct {
 	decoderPath string
 	runPath     string // of test runs
 	logger      *log.Logger
+	start       time.Time
 	fileMu      sync.Mutex
 
 	mu      sync.Mutex
@@ -73,12 +74,14 @@ type Diag struct {
 
 // NewDiag returns diagnostics whose files begin with prefix.
 func NewDiag(prefix string, logger *log.Logger) *Diag {
-	start := time.Now().Format(`20060102-150405`)
+	now := time.Now()
+	start := now.Format(`20060102-150405`)
 	return &Diag{
 		displayPath: prefix + start + `-display.jsonl`,
 		decoderPath: prefix + start + `-decoder.jsonl`,
 		runPath:     prefix + start + `-run.jsonl`,
 		logger:      logger,
+		start:       now,
 		streams:     make(map[uint32][]*liveStream),
 		ofRuns:      make(map[uint32]bool),
 		leftOut:     make(map[string]bool),
@@ -114,12 +117,13 @@ type strangeRecord struct {
 	Outcome   string `json:"outcome"`
 }
 
-// strange tells whether a record is one for strangeRecord.
-func (d *Diag) strange(r decoderRecord) bool {
-	if r.Step == 0 || r.FileID == `` {
+// strange tells whether what a phone sends from a step of a test run is of a code
+// that no run has shown.
+func (d *Diag) strange(step int64, fileID string) bool {
+	if step == 0 || fileID == `` {
 		return false
 	}
-	id, _ := strconv.ParseUint(r.FileID, 16, 32)
+	id, _ := strconv.ParseUint(fileID, 16, 32)
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return !d.ofRuns[uint32(id)]
@@ -563,7 +567,7 @@ func (d *Diag) parseDecoderRecords(data []byte) ([]byte, []decoderRecord, error)
 		if r.Seq != nil && outside(*r.Seq) || slices.ContainsFunc(r.Seqs, outside) {
 			return nil, nil, fmt.Errorf(`record %d: seq and seqs must be 0 to %d`, n+1, uint32(math.MaxUint32))
 		}
-		if d.strange(r) {
+		if d.strange(r.Step, r.FileID) {
 			line, _ = json.Marshal(strangeRecord{r.Step, r.CaptureMS, `foreign`})
 		} else {
 			line = d.keep(recordFields, `record`, line)

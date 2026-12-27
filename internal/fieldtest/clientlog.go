@@ -40,8 +40,9 @@ func ClientLog(logger *log.Logger) http.HandlerFunc {
 			return
 		}
 		// An app sends several messages at once, each on its line. Quoted, none
-		// of them can pass for a line of serve.
-		for message := range strings.Lines(string(body)) {
+		// of them can pass for a line of serve. Errors in them can name the
+		// addresses of a connection.
+		for message := range strings.Lines(webui.WithoutAddresses(string(body))) {
 			if message = strings.TrimSpace(message); message != `` {
 				logger.Printf("browser message=%q", message)
 			}

@@ -71,7 +71,7 @@ func New(options Options) (*Conductor, error) {
 	}
 	c := &Conductor{http.NewServeMux(), runs}
 	diag.Register(c.mux)
-	fieldtest.NewFrameStore(filepath.Join(options.Dir, `frames`)+`/`, logger).Register(c.mux)
+	fieldtest.NewFrameStore(filepath.Join(options.Dir, `frames`)+`/`, diag, logger).Register(c.mux)
 	runs.Register(c.mux)
 	c.mux.HandleFunc(fieldtest.LogPath, fieldtest.ClientLog(logger))
 	c.mux.HandleFunc(`GET /qrurl`, func(w http.ResponseWriter, req *http.Request) {

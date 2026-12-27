@@ -67,10 +67,17 @@ reads these keys:
 
 Serve stores what `internal/fieldtest/fields.go` lists and nothing else, as the phone
 may be somebody else's. The log names each key that was left out once, so a new
-one of an app needs a place in that list. The same holds for what a phone
-reports in a test run. No file and no line of the log has the network
+one of an app needs a place in that list, also one inside of an object. The same
+holds for what a phone reports in a test run. Texts are stored as the phone wrote
+them, and so are the messages that a page or an app sends for the log, but
+without network addresses. No file and no line of the log has the network
 address of another device, and of a browser only its name, its system and their
 main versions are kept.
+
+A picture for `--store-frames` that names a `step` and a file which no run has
+shown gets the status 409 and is not stored. Serve can tell so only for those
+taken since it was started. The older ones it takes, as the app has looked at them
+too.
 
 Beside them, `<prefix><start>-display.jsonl` logs every JAB stream's `start`
 with its settings, each `symbol` with the index of its first part as it goes

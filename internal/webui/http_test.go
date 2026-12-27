@@ -15,9 +15,12 @@ import (
 
 func TestWithoutAddresses(t *testing.T) {
 	for text, want := range map[string]string{
-		`read tcp 192.168.2.10:8443->192.168.2.24:63928: i/o timeout`:                `read tcp (address)->(address): i/o timeout`,
-		`http: TLS handshake error from [fe80::1c2d:3ff:fe4e:5f60%wlan0]:63928: EOF`: `http: TLS handshake error from (address): EOF`,
-		`open /srv/notes 10:30 v1.2.3.4: no such file`:                               `open /srv/notes 10:30 v1.2.3.4: no such file`,
+		`read tcp 192.168.2.10:8443->192.168.2.24:63928: i/o timeout`:                         `read tcp (address)->(address): i/o timeout`,
+		`http: TLS handshake error from [fe80::1c2d:3ff:fe4e:5f60%wlan0]:63928: EOF`:          `http: TLS handshake error from (address): EOF`,
+		`no route to 192.168.2.24, fe80::1c2d:3ff:fe4e:5f60%en0.8000 or 2001:db8:1:2:3:4:5:6`: `no route to (address), (address).8000 or (address)`,
+		`peer a4:83:e7:01:02:03 left`:                                   `peer (address) left`,
+		`at 23:02:52 frame 12:3 std::decode 0.58, Chrome/130.0.6723.58`: `at 23:02:52 frame 12:3 std::decode 0.58, Chrome/130.0.6723.58`,
+		`open /srv/notes 10:30 v1.2.3.4: no such file`:                  `open /srv/notes 10:30 v1.2.3.4: no such file`,
 	} {
 		if got := WithoutAddresses(text); got != want {
 			t.Errorf("%s: %s", text, got)

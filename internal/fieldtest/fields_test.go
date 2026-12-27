@@ -19,11 +19,21 @@ func TestFieldsKeep(t *testing.T) {
 		`others`:           {`{"name": "Ann's phone", "app": "1.0", "camera": {"label": "x"}}`, `{"app":"1.0","camera":{}}`, `[camera.label name]`},
 		`no object inside`: {`{"camera": "Ann's camera"}`, `{"camera":null}`, `[camera]`},
 		`null inside`:      {`{"camera": null}`, `{"camera":null}`, `[]`},
-		`no object`:        {`["Ann"]`, `null`, `[]`},
+		`no object`:        {`["Ann"]`, `[null]`, `[]`},
+		`an object`:        {`{"app": {"owner": "Ann"}, "screen": [390, [{"owner": "Ann"}]]}`, `{"app":null,"screen":[390,[null]]}`, `[app screen]`},
+		`below a setting`:  {`{"settings": {"zoom": {"values": [1, 2.50], "for": "Ann"}, "Ann": {"min": 1}}}`, `{"settings":{"zoom":{"values":[1,2.50]}}}`, `[settings.Ann settings.zoom.for]`},
 	} {
-		kept, left := joinFields.keep(json.RawMessage(test.in), ``)
-		if string(kept) != test.want || fmt.Sprint(left) != test.left {
-			t.Errorf("%s: %s, left out %v", name, kept, left)
+		var logged bytes.Buffer
+		d := NewDiag(t.TempDir()+`/`, log.New(&logged, ``, 0))
+		if kept := d.keep(joinFields, `join`, json.RawMessage(test.in)); string(kept) != test.want {
+			t.Errorf("%s: %s", name, kept)
+		}
+		var value any
+		if err := json.Unmarshal([]byte(test.in), &value); err != nil {
+			t.Fatal(err)
+		}
+		if _, left := joinFields.keep(value, ``); fmt.Sprint(left) != test.left {
+			t.Errorf("%s: left out %v", name, left)
 		}
 	}
 }
@@ -53,7 +63,7 @@ func TestReportsStoreListedFields(t *testing.T) {
 	d := NewDiag(dir+`/`, log.New(&logged, ``, 0))
 	mux := http.NewServeMux()
 	d.Register(mux)
-	record := `{"frame": 1, "outcome": "none", "phase": 0.25, "decoder": {"side": [41, 69]}, "owner": "Ann"}` + "\n"
+	record := `{"frame": 1, "outcome": "none", "phase": 0.25, "decoder": {"side": [41, 69], "owner": "Ann", "docked": [{"read": true, "at": "Ann's"}]}, "owner": "Ann"}` + "\n"
 	for range 2 {
 		answer := httptest.NewRecorder()
 		mux.ServeHTTP(answer, httptest.NewRequest(http.MethodPost, RecordsPath, strings.NewReader(record+record)))
@@ -62,12 +72,15 @@ func TestReportsStoreListedFields(t *testing.T) {
 		}
 	}
 	stored, err := os.ReadFile(d.decoderPath)
-	want := strings.Repeat(`{"decoder":{"side":[41,69]},"frame":1,"outcome":"none","phase":0.25}`+"\n", 4)
+	want := strings.Repeat(`{"decoder":{"docked":[{"read":true}],"side":[41,69]},"frame":1,"outcome":"none","phase":0.25}`+"\n", 4)
 	if err != nil || string(stored) != want {
 		t.Errorf("stored %s, %v", stored, err)
 	}
-	if got := logged.String(); strings.Count(got, `"record owner"`) != 1 || strings.Contains(got, `Ann`) {
-		t.Errorf("logged %s", got)
+	got := logged.String()
+	for _, name := range []string{`"record owner"`, `"record decoder.owner"`, `"record decoder.docked.at"`} {
+		if strings.Count(got, name) != 1 || strings.Contains(got, `Ann`) {
+			t.Errorf("logged %s", got)
+		}
 	}
 	for i := range 2 * maxLeftOut {
 		d.keep(recordFields, `record`, fmt.Appendf(nil, `{"made up %d": 1}`, i))
