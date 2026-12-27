@@ -149,6 +149,29 @@ func TestLimit(t *testing.T) {
 	a.Remove(`never there`)
 }
 
+// Pictures differ in size. One that finds no room in the end must not have cost
+// any other.
+func TestNothingIsGivenUpInVain(t *testing.T) {
+	a := album{New(100), map[string]Frame{}, 0}
+	first := []string{a.take(`a`, Found, 0, 30), a.take(`a`, Found, 1, 30), a.take(`b`, Found, 2, 40)}
+	f := Frame{ID: `large`, Of: `c`, Outcome: Found, At: start.Add(3), Size: 95}
+	if gone := a.Add(f); !slices.Equal(gone, []string{f.ID}) {
+		t.Errorf("given up are %v, want only the new one", gone)
+	}
+	known := 0
+	for _, frames := range a.groups {
+		known += len(frames)
+	}
+	if known != len(first) || a.size != 100 {
+		t.Errorf("%d pictures with %d bytes stay", known, a.size)
+	}
+	// one that fits after the others made room for it stays
+	f = Frame{ID: `fits`, Of: `c`, Outcome: Found, At: start.Add(4), Size: 25}
+	if gone := a.Add(f); len(gone) != 1 || gone[0] != first[0] && gone[0] != first[1] {
+		t.Errorf("given up are %v, want one of the two of a kind", gone)
+	}
+}
+
 // Where each group has one picture only, a new group waits for room.
 func TestFullOfSinglePictures(t *testing.T) {
 	a := album{New(3), map[string]Frame{}, 0}

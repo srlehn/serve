@@ -72,17 +72,19 @@ func New(limit int64) *Keeper {
 }
 
 // Add takes a picture in and returns the IDs of those that the app has to give
-// up for it. The new one can be among them. An app that starts again adds the
-// pictures that it still has.
+// up for it, or only its own if it finds no room. An app that starts again adds
+// the pictures that it still has.
 func (k *Keeper) Add(f Frame) (drop []string) {
 	if f.Size > k.limit {
 		return []string{f.ID}
 	}
 	added := group{f.Of, f.Outcome}
-	frames := k.groups[added]
-	at, _ := slices.BinarySearchFunc(frames, f.At, func(f Frame, at time.Time) int { return f.At.Compare(at) })
-	k.groups[added] = slices.Insert(frames, at, f)
-	k.size += f.Size
+	at := k.insert(added, f)
+	type given struct {
+		by    group
+		frame Frame
+	}
+	var gone []given
 	for k.size > k.limit {
 		// Where every group has one picture, the new one goes: what is there
 		// already is as rare.
@@ -92,18 +94,32 @@ func (k *Keeper) Add(f Frame) (drop []string) {
 		} else if giver.outcome == NotDecoded {
 			from, index = giver, 0
 		}
-		drop = append(drop, k.remove(from, index))
-		if from == added {
-			if index == at {
-				// the new one is gone, so the others fit again
-				break
+		if from == added && index == at {
+			// Without the new one all others fit, also those that were to make
+			// room for it.
+			k.remove(from, index)
+			for _, g := range gone {
+				k.insert(g.by, g.frame)
 			}
-			if index < at {
-				at--
-			}
+			return []string{f.ID}
+		}
+		gone = append(gone, given{from, k.remove(from, index)})
+		if from == added && index < at {
+			at--
 		}
 	}
+	for _, g := range gone {
+		drop = append(drop, g.frame.ID)
+	}
 	return drop
+}
+
+// insert returns the place of the picture in its group.
+func (k *Keeper) insert(g group, f Frame) int {
+	at, _ := slices.BinarySearchFunc(k.groups[g], f.At, func(f Frame, at time.Time) int { return f.At.Compare(at) })
+	k.groups[g] = slices.Insert(k.groups[g], at, f)
+	k.size += f.Size
+	return at
 }
 
 // Remove forgets a picture that the app has sent or deleted.
@@ -116,13 +132,13 @@ func (k *Keeper) Remove(id string) {
 	}
 }
 
-func (k *Keeper) remove(g group, i int) string {
+func (k *Keeper) remove(g group, i int) Frame {
 	f := k.groups[g][i]
 	k.size -= f.Size
 	if k.groups[g] = slices.Delete(k.groups[g], i, i+1); len(k.groups[g]) == 0 {
 		delete(k.groups, g)
 	}
-	return f.ID
+	return f
 }
 
 // giver returns the group that gives up a picture: one that was not decoded, or
