@@ -88,6 +88,9 @@ type Progress struct {
 	Total  int
 	New    int
 	Done   bool
+	// Restarted tells that the parts held before this frame were dropped, as
+	// the sender now sends the file the other way.
+	Restarted bool
 
 	// Name and Size are the file's, empty and 0 until the stream has given
 	// them. A sender may leave them out, and then only the file itself
@@ -183,7 +186,12 @@ func (c *Collector) AddBytes(raw []byte) (Progress, error) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	p := c.streams[h.fileID]
+	p, restarted := c.streams[h.fileID], false
+	progress := func(added int) Progress {
+		progress := p.progress(h.fileID, added)
+		progress.Restarted = restarted
+		return progress
+	}
 	if p == nil {
 		if p, err = c.open(h); err != nil {
 			return Progress{FileID: h.fileID, Total: h.k}, err
@@ -200,6 +208,7 @@ func (c *Collector) AddBytes(raw []byte) (Progress, error) {
 			c.collectedBytes += held.bytes
 			return held.progress(h.fileID, 0), err
 		}
+		restarted = true
 	} else if p.k != h.k || (p.flags^h.flags)&^flagInfo != 0 {
 		return p.progress(h.fileID, 0), fmt.Errorf("qrstream: frame of %d parts inconsistent with stream %08x", h.k, h.fileID)
 	}
@@ -215,7 +224,7 @@ func (c *Collector) AddBytes(raw []byte) (Progress, error) {
 			p.have++
 			added++
 		}
-		return p.progress(h.fileID, added), nil
+		return progress(added), nil
 	}
 	// a camera reads each symbol several times in a row, which recent
 	// skips without going through the parts held
@@ -238,7 +247,7 @@ func (c *Collector) AddBytes(raw []byte) (Progress, error) {
 			if err := c.hold(p, codedPartCost); err != nil {
 				// the rest of the frame may be given again
 				p.recent = [len(p.recent)]frameSpan{}
-				return p.progress(h.fileID, added), err
+				return progress(added), err
 			}
 			added++
 			b.index = append(b.index, e)
@@ -250,7 +259,7 @@ func (c *Collector) AddBytes(raw []byte) (Progress, error) {
 		// no other frame may follow, if the sender shows a single code
 		c.settle(p)
 	}
-	return p.progress(h.fileID, added), nil
+	return progress(added), nil
 }
 
 // open starts collecting the stream of a first frame, if the limits

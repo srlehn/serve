@@ -197,11 +197,11 @@ func (r *Receiver) Add(content []byte, captured time.Time) (Update, error) {
 // collect gives the collector a code, and drops other transfers as long as
 // that makes room for it.
 func (r *Receiver) collect(id uint32, content []byte) (Progress, error) {
-	added := 0
+	added, restarted := 0, false
 	for {
 		p, err := r.add(content)
-		added += p.New
-		p.New = added
+		added, restarted = added+p.New, restarted || p.Restarted
+		p.New, p.Restarted = added, restarted
 		if !errors.Is(err, ErrNoRoom) {
 			return p, err
 		}
@@ -220,6 +220,9 @@ func (r *Receiver) collect(id uint32, content []byte) (Progress, error) {
 
 func (r *Receiver) add(content []byte) (Progress, error) {
 	p, err := r.collector.AddBytes(content)
+	if t := r.transfers[p.FileID]; t != nil && p.Restarted {
+		t.restored = 0
+	}
 	if p.Name != `` {
 		p.Name = SafeName(p.Name)
 	}
@@ -232,10 +235,6 @@ func (r *Receiver) take(p Progress, at time.Time) *transfer {
 	if t == nil {
 		t = &transfer{Transfer: Transfer{FileID: p.FileID, Last: at}}
 		r.transfers[p.FileID] = t
-	}
-	if p.Have < t.Have {
-		// it began again, as the sender now sends the file another way
-		t.restored = 0
 	}
 	t.Have, t.Total, t.Name, t.Size = p.Have, p.Total, p.Name, p.Size
 	if p.New > 0 {

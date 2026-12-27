@@ -304,7 +304,7 @@ func TestCollectorFollowsAnotherWayOfSending(t *testing.T) {
 		}
 		n, _ := streams[1].FirstParts(1000)
 		progress, err := collector.AddBytes(streams[1].Frame(0, n))
-		if err != nil || !progress.Done {
+		if err != nil || !progress.Done || !progress.Restarted {
 			t.Fatalf("the other way: %+v, %v", progress, err)
 		}
 		if _, got, err := collector.FileByID(progress.FileID); err != nil || !bytes.Equal(got, data) {
