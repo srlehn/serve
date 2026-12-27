@@ -140,7 +140,11 @@ func TestSelectedEntries(t *testing.T) {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodGet, target, nil)
 		rec := httptest.NewRecorder()
-		source, ok := srv.barcodeSource(rec, req, `/jab/`)
+		only, ok := srv.selected(rec, req)
+		if !ok {
+			return http.StatusText(rec.Code), nil
+		}
+		source, ok := srv.barcodeSource(rec, req, `/jab/`, only)
 		if !ok {
 			return http.StatusText(rec.Code), nil
 		}
@@ -159,10 +163,25 @@ func TestSelectedEntries(t *testing.T) {
 	if name, _ := send(`/jab/tree?file=in`); name != `in.tar.zst` {
 		t.Errorf("sends one folder as %q", name)
 	}
-	for _, target := range []string{
-		`tree?file=c.txt&file=missing`, `tree?file=missing`, `tree?file=c.txt&file=..`, `tree?file=c.txt&file=in/d.txt`,
-		`tree?file=../../x`, `tree/c.txt?file=a&file=b`,
+	// what no entry is named, and what cannot be read, must not end as another
+	// file, the folder itself or the one above it
+	for _, query := range []string{
+		`file=`, `file`, `file=.`, `file=..`, `file=in/d.txt`, `file=/c.txt`, `file=../left.txt`, `file=../../x`, `file=c.txt/`,
+		`file=c.txt&file=..`, `file=c.txt&file=in/d.txt`, `file=c.txt&file=`, `file=%zz`, `file=c.txt&file=%zz`, `file=c.txt;file=in`,
 	} {
+		for _, target := range []string{`/jab/tree?` + query, `/jab/?` + query, `/qr/tree?` + query, `/.serve/archive?path=tree&` + query} {
+			for _, accept := range []string{`*/*`, `text/html`} {
+				req := httptest.NewRequest(http.MethodGet, target, nil)
+				req.Header.Set(`Accept`, accept)
+				rec := httptest.NewRecorder()
+				srv.mux().ServeHTTP(rec, req)
+				if rec.Code != http.StatusBadRequest {
+					t.Errorf("%s as %s: status %d", target, accept, rec.Code)
+				}
+			}
+		}
+	}
+	for _, target := range []string{`tree?file=c.txt&file=missing`, `tree?file=missing`, `tree/c.txt?file=a&file=b`, `tree/c.txt?file=a`} {
 		if name, _ := send(`/jab/` + target); name != http.StatusText(http.StatusNotFound) {
 			t.Errorf("%s sends %q", target, name)
 		}

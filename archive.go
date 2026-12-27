@@ -107,6 +107,10 @@ func (s *server) archive(w http.ResponseWriter, req *http.Request) {
 		webui.MethodNotAllowed(w, http.MethodGet, http.MethodHead)
 		return
 	}
+	only, ok := s.selected(w, req)
+	if !ok {
+		return
+	}
 	directory := req.URL.Query().Get(`path`)
 	if !fs.ValidPath(directory) {
 		http.NotFound(w, req)
@@ -136,7 +140,6 @@ func (s *server) archive(w http.ResponseWriter, req *http.Request) {
 		s.archiveStatuses.finish(token, filename, report, archiveErr)
 	}()
 
-	only := selected(req)
 	source, archiveErr = unixarchive.New(s.files, directory, unixarchive.Options{
 		RootName: s.archiveRootName(directory, only),
 		OSRoot:   s.archiveRoot,

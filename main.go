@@ -149,8 +149,9 @@ var (
 type server struct {
 	files      fs.FS
 	uploadRoot *os.Root
-	// uploadsApart is set if uploadRoot is not the served directory. All
-	// uploads then go right into it, from whatever folder of the page.
+	// uploadsApart is set if uploadRoot was chosen apart from the served
+	// directory, though it can lie in that. All uploads then go right into it,
+	// from whatever folder of the page.
 	uploadsApart bool
 	placeUpload  sync.Mutex // held while an upload takes its name
 	archiveRoot  *os.Root
@@ -825,20 +826,32 @@ func (s *server) requestError(w http.ResponseWriter, req *http.Request, status i
 const selectedName = `files`
 
 // selected returns the names of the folder's entries that a request asks for,
-// nil for all of them.
-func selected(req *http.Request) []string { return req.URL.Query()[`file`] }
+// nil for all of them. It refuses a request with any part that it cannot take,
+// and answers it: what is left of it could stand for more than was asked for.
+func (s *server) selected(w http.ResponseWriter, req *http.Request) (only []string, ok bool) {
+	query, err := url.ParseQuery(req.URL.RawQuery)
+	only = query[`file`]
+	for _, name := range only {
+		if !unixarchive.IsEntry(name) {
+			err = errors.Join(err, fmt.Errorf(`no entry of a folder is named %q`, name))
+		}
+	}
+	if err != nil {
+		s.requestError(w, req, http.StatusBadRequest, `what to send cannot be read from the address`, err)
+	}
+	return only, err == nil
+}
 
 // barcodeSource resolves the transfer target of a barcode sender: a
-// regular file streams as-is, a directory or the selected entries of it
-// as a compressed Unix archive. It writes the per-request error response
+// regular file streams as-is, a directory or only the selected entries of
+// it as a compressed Unix archive. It writes the per-request error response
 // itself when it fails. Symlinked directories stay rejected exactly as in
 // the file tree.
-func (s *server) barcodeSource(w http.ResponseWriter, req *http.Request, prefix string) (payload.Source, bool) {
+func (s *server) barcodeSource(w http.ResponseWriter, req *http.Request, prefix string, only []string) (payload.Source, bool) {
 	name := strings.TrimPrefix(req.URL.Path, prefix)
 	if name == `` {
 		name = `.` // the root folder
 	}
-	only := selected(req)
 	if len(only) == 1 {
 		// like the entry's own link
 		name, only = path.Join(name, only[0]), nil
@@ -881,8 +894,10 @@ func (s *server) barcodeSource(w http.ResponseWriter, req *http.Request, prefix 
 // stream encodes, writing the per-request error response itself when
 // it fails. label names the transfer in error messages.
 func (s *server) barcodePayload(w http.ResponseWriter, req *http.Request, source payload.Source, label string) ([]byte, bool) {
-	tooLarge := fmt.Sprintf(`even compressed it is more than the %d MiB that go by %s`, maxBarcodeFileSize>>20, label)
-	if size, ok := source.Size(); ok && size > maxBarcodeFileSize {
+	tooLarge := fmt.Sprintf(`it is more than the %d MiB that go by %s`, maxBarcodeFileSize>>20, label)
+	if size, ok := source.Size(); !ok {
+		tooLarge = `even compressed ` + tooLarge
+	} else if size > maxBarcodeFileSize {
 		s.requestError(w, req, http.StatusRequestEntityTooLarge, tooLarge, payload.ErrTooLarge)
 		return nil, false
 	}
@@ -910,7 +925,7 @@ func (s *server) qr(w http.ResponseWriter, req *http.Request) {
 		webui.MethodNotAllowed(w, http.MethodGet)
 		return
 	}
-	source, ok := s.barcodeSource(w, req, `/qr/`)
+	only, ok := s.selected(w, req)
 	if !ok {
 		return
 	}
@@ -919,13 +934,17 @@ func (s *server) qr(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	if s.directSender(w, req, `qr`) {
+	if s.directSender(w, req, `qr`, only) {
 		return
 	}
 	failed := func(err error) {
 		s.requestError(w, req, http.StatusInternalServerError, `could not encode QR stream`, err)
 	}
 	st, ok := s.codedQR.Get(req, func() (*qrstream.Stream, bool) {
+		source, ok := s.barcodeSource(w, req, `/qr/`, only)
+		if !ok {
+			return nil, false
+		}
 		data, ok := s.barcodePayload(w, req, source, `QR`)
 		if !ok {
 			return nil, false
@@ -989,16 +1008,16 @@ func (s *server) jab(w http.ResponseWriter, req *http.Request) {
 		webui.MethodNotAllowed(w, http.MethodGet)
 		return
 	}
+	only, ok := s.selected(w, req)
+	if !ok {
+		return
+	}
 	options, err := webui.JABOptions(req.URL.Query(), webui.MaxShownModulePx)
 	if err != nil {
 		s.requestError(w, req, http.StatusBadRequest, err.Error(), err)
 		return
 	}
-	source, ok := s.barcodeSource(w, req, `/jab/`)
-	if !ok {
-		return
-	}
-	if s.directSender(w, req, `jab`) {
+	if s.directSender(w, req, `jab`, only) {
 		return
 	}
 	options.NewEncoder = newGPUEncoder
@@ -1008,6 +1027,10 @@ func (s *server) jab(w http.ResponseWriter, req *http.Request) {
 		s.requestError(w, req, http.StatusBadRequest, `the file does not fit a JAB Code stream with these settings`, err)
 	}
 	st, ok := s.codedJAB.Get(req, func() (*jabstream.Stream, bool) {
+		source, ok := s.barcodeSource(w, req, `/jab/`, only)
+		if !ok {
+			return nil, false
+		}
 		data, ok := s.barcodePayload(w, req, source, `JAB Code`)
 		if !ok {
 			return nil, false
@@ -1187,7 +1210,7 @@ func (s *server) page(w http.ResponseWriter, req *http.Request) {
 
 // directSender opens the same controls used by the listing when a browser
 // navigates to a stream URL. The sender's image request still gets the frames.
-func (s *server) directSender(w http.ResponseWriter, req *http.Request, backendID string) bool {
+func (s *server) directSender(w http.ResponseWriter, req *http.Request, backendID string, only []string) bool {
 	w.Header().Add(`Vary`, `Accept`)
 	for _, value := range req.Header.Values(`Accept`) {
 		for media := range strings.SplitSeq(value, `,`) {
@@ -1204,11 +1227,14 @@ func (s *server) directSender(w http.ResponseWriter, req *http.Request, backendI
 			data := s.senderPage(backends)
 			for _, backend := range backends {
 				if backend.ID == backendID {
+					if _, ok := s.barcodeSource(w, req, backend.SenderPathPrefix, only); !ok {
+						return true
+					}
 					name := path.Base(strings.TrimPrefix(req.URL.Path, backend.SenderPathPrefix))
 					if name == `.` {
 						name = `this directory`
 					}
-					if only := selected(req); len(only) == 1 {
+					if len(only) == 1 {
 						name = only[0]
 					} else if only != nil {
 						name = fmt.Sprintf(`%d items`, len(only))

@@ -50,6 +50,12 @@ type Source struct {
 	preflightKey map[string]struct{}
 }
 
+// IsEntry tells whether name can be that of an entry of a directory, for
+// Options.Only.
+func IsEntry(name string) bool {
+	return fs.ValidPath(name) && name != `.` && !strings.Contains(name, `/`)
+}
+
 // New validates directory and checks entries that can fail before streaming.
 func New(files fs.FS, directory string, options Options) (*Source, error) {
 	if files == nil || !fs.ValidPath(directory) {
@@ -69,7 +75,7 @@ func New(files fs.FS, directory string, options Options) (*Source, error) {
 			rootName = `archive`
 		}
 	}
-	if !fs.ValidPath(rootName) || rootName == `.` || strings.Contains(rootName, `/`) {
+	if !IsEntry(rootName) {
 		return nil, fmt.Errorf("unixarchive: invalid root name %q", rootName)
 	}
 	source := &Source{
@@ -87,7 +93,7 @@ func New(files fs.FS, directory string, options Options) (*Source, error) {
 		source.only = make(map[string]bool)
 	}
 	for _, name := range options.Only {
-		if !fs.ValidPath(name) || name == `.` || strings.Contains(name, `/`) {
+		if !IsEntry(name) {
 			return nil, fmt.Errorf("unixarchive: entry name %q: %w", name, fs.ErrInvalid)
 		}
 		name = path.Join(directory, name)

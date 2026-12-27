@@ -329,15 +329,15 @@ func TestSenderTellsWhyItFails(t *testing.T) {
 		target, says string
 		status       int
 	}{
-		{`/jab/large?module=6&area=125x70`, `MiB`, http.StatusRequestEntityTooLarge},
-		{`/qr/large`, `MiB`, http.StatusRequestEntityTooLarge},
-		{`/jab/?file=a&file=gone&module=6&area=125x70`, `not there`, http.StatusNotFound},
-		{`/qr/gone`, `not there`, http.StatusNotFound},
+		{`/jab/large?module=6&area=125x70`, `it is more than the 64 MiB`, http.StatusRequestEntityTooLarge},
+		{`/qr/large`, `it is more than the 64 MiB`, http.StatusRequestEntityTooLarge},
+		{`/jab/?file=a&file=gone&module=6&area=125x70`, `it is not there`, http.StatusNotFound},
+		{`/qr/gone`, `it is not there`, http.StatusNotFound},
 	} {
 		logs.Reset()
 		rec := httptest.NewRecorder()
 		srv.mux().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tt.target, nil))
-		if rec.Code != tt.status || !strings.Contains(rec.Body.String(), tt.says) || logs.Len() == 0 {
+		if rec.Code != tt.status || !strings.HasPrefix(rec.Body.String(), tt.says) || logs.Len() == 0 {
 			t.Errorf("%s: status %d, says %q, log %q", tt.target, rec.Code, rec.Body, logs.String())
 		}
 	}
