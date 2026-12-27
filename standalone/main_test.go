@@ -359,6 +359,33 @@ addEventListener('DOMContentLoaded', () => {
 });
 </script>`
 
+// prepareTwice has an encoder of its own begin another file while a code of the
+// one before is awaited, and posts how many codes it asked for since and what it
+// got.
+const prepareTwice = `<script>
+{
+	const encoder = new Worker('/run/encoder.js');
+	const prepare = digit => encoder.postMessage({type: 'prepare', backend: 'jab', seed: digit.repeat(64), size: 65536, colors: 8, ecc: 3, version: 6});
+	const files = [];
+	let ready = 0, asked = 0;
+	const ask = () => { asked++; encoder.postMessage({type: 'frame'}); };
+	encoder.onmessage = ({data}) => {
+		if (data.error) files.push(data.error);
+		if (data.loaded) prepare('a');
+		if (data.ready && ++ready === 1) {
+			encoder.postMessage({type: 'frame'});
+			prepare('b');
+		} else if (data.ready) {
+			ask();
+		}
+		if (ready < 2 || !data.frame) return;
+		files.push(data.frame.fileID);
+		if (asked < 20) { ask(); return; }
+		setTimeout(() => fetch('/twice', {method: 'POST', body: JSON.stringify({asked, files})}), files.length === 20 ? 500 : 0);
+	};
+}
+</script>`
+
 // The page of a test run makes the codes of two steps in a real browser,
 // with the sender of the one-file page, and they are of the files that the run's
 // log names.
@@ -389,8 +416,13 @@ func TestRunInBrowser(t *testing.T) {
 	defer runs.Close()
 	codes := make(chan image.Image, 100)
 	replaced := make(chan string, 1)
+	twice := make(chan []byte, 100)
 	mux := http.NewServeMux()
 	mux.Handle(`/`, runs)
+	mux.HandleFunc(`/twice`, func(_ http.ResponseWriter, req *http.Request) {
+		text, _ := io.ReadAll(req.Body)
+		twice <- text
+	})
 	// the job of each step breaks off once on its way, and the page has to ask
 	// for it again
 	var broken sync.Map
@@ -414,7 +446,7 @@ func TestRunInBrowser(t *testing.T) {
 	mux.HandleFunc(`/run/{$}`, func(w http.ResponseWriter, req *http.Request) {
 		page := httptest.NewRecorder()
 		runs.ServeHTTP(page, req)
-		w.Write(bytes.Replace(page.Body.Bytes(), []byte(`<body>`), []byte(`<body>`+postDrawn+tellReplaced), 1))
+		w.Write(bytes.Replace(page.Body.Bytes(), []byte(`<body>`), []byte(`<body>`+postDrawn+tellReplaced+prepareTwice), 1))
 	})
 	mux.HandleFunc(`/code`, func(_ http.ResponseWriter, req *http.Request) {
 		if code, err := png.Decode(req.Body); err != nil {
@@ -514,6 +546,22 @@ func TestRunInBrowser(t *testing.T) {
 	// the page draws a still code before each step
 	if len(shown) != 4 || begun != 2 || timed < 10 {
 		t.Errorf("codes of the files %v in %d steps, %d with a time", shown, begun, timed)
+	}
+
+	select {
+	case text := <-twice:
+		var got struct {
+			Asked int
+			Files []string
+		}
+		if err := json.Unmarshal(text, &got); err != nil {
+			t.Fatal(err)
+		}
+		if one := slices.Compact(slices.Clone(got.Files)); got.Asked != 20 || len(got.Files) != got.Asked || len(one) != 1 || len(one[0]) != 8 {
+			t.Errorf("%d codes were asked for and %q came", got.Asked, got.Files)
+		}
+	case <-time.After(30 * time.Second):
+		t.Error(`an encoder makes no codes of the second file`)
 	}
 
 	// the code of a run must not come back over the text of a page that another

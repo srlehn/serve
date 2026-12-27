@@ -346,6 +346,10 @@ func load(message js.Value) (string, []byte, error) {
 	return name, content(files.Index(0)), nil
 }
 
+// job counts the streams that prepare has begun. A change of settings goes on
+// with the same one.
+var job int
+
 // prepare starts a worker's stream, in place of the one before.
 func prepare(_ js.Value, args []js.Value) any {
 	message := args[0]
@@ -353,6 +357,7 @@ func prepare(_ js.Value, args []js.Value) any {
 	if err != nil {
 		return err.Error()
 	}
+	job++
 	switch message.Get("backend").String() {
 	case "qr":
 		options, err := qrOptions(message)
@@ -416,11 +421,14 @@ func change(_ js.Value, args []js.Value) any {
 }
 
 // frame returns a promise, because a code can come from the GPU, for which the
-// browser has to go on meanwhile.
+// browser has to go on meanwhile. It gives undefined if another stream was
+// prepared by then: whoever wants a code of that asks for it anew, and this one
+// would be missing among them.
 func frame(_ js.Value, _ []js.Value) any {
 	var executor js.Func
 	executor = js.FuncOf(func(_ js.Value, settle []js.Value) any {
 		executor.Release()
+		of := job
 		go func() {
 			for {
 				from := sending
@@ -430,7 +438,11 @@ func frame(_ js.Value, _ []js.Value) any {
 				}
 				code, err := from.frame()
 				if errors.Is(err, errStopped) {
-					continue // another one has taken its place
+					if job != of {
+						settle[0].Invoke(js.Undefined())
+						return
+					}
+					continue // one with other settings has taken its place
 				}
 				if err != nil {
 					settle[1].Invoke(err.Error())

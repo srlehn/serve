@@ -20,7 +20,7 @@ onmessage = async e => {
         } else {
             const frame = await serveFrame();
             // null while the still code drawn last stays
-            postMessage({frame}, frame ? [frame.image] : []);
+            if (frame !== undefined) postMessage({frame}, frame ? [frame.image] : []);
         }
     } catch (err) {
         postMessage({error: err.message || String(err)});
