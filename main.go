@@ -164,8 +164,8 @@ type server struct {
 	debugFeatures
 	archiveStatuses archiveStatusStore
 	jabStreams      webui.JABStreams
-	codedQR         webui.CodedFile[*qrstream.Stream]
-	codedJAB        webui.CodedFile[*jabstream.Stream]
+	codedQR         webui.CodedFiles[*qrstream.Stream]
+	codedJAB        webui.CodedFiles[*jabstream.Stream]
 }
 
 func newServer(files fs.FS, uploadRoot *os.Root, logger *log.Logger, uploadLimit int64) (*server, error) {

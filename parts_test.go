@@ -66,6 +66,20 @@ func TestSettingsKeepTheCodedFile(t *testing.T) {
 			t.Errorf("%s sends %s, a file from before", target, got)
 		}
 	}
+	// neither other senders nor the end of the file itself take it from an open one
+	if err := os.Remove(filepath.Join(dir, `f.bin`)); err != nil {
+		t.Fatal(err)
+	}
+	if got := sent(`/jab/f.bin?send=0.1`, `8`); got != first {
+		t.Errorf("a sender gets %s after others were opened, want %s", got, first)
+	}
+	write(`f.bin`, 3)
+	for i := range 4 {
+		sent(`/jab/g.bin?send=1.`+strconv.Itoa(i), `8`)
+	}
+	if got := sent(`/jab/f.bin?send=0.1`, `8`); got == first {
+		t.Error("serve keeps the files of more senders than it should")
+	}
 	// a file that was not there is looked for again
 	rec := httptest.NewRecorder()
 	srv.jab(rec, httptest.NewRequest(http.MethodGet, `/jab/new.bin?send=0.3`, nil))

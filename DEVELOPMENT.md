@@ -97,8 +97,10 @@ second from `/diag/rate?path=<path>`, with the stream's escaped path, as
 
 The page adds `send`, a number of its own for each sender that it opens, to its
 requests for codes. Requests for the same file with the same `send` share what was
-compressed for the first of them, so that a change of settings needs no wait.
-serve keeps only the last one.
+compressed for the first of them, so that a change of settings needs no wait and
+the sender goes on with the file as it was, also if that has changed or is gone.
+serve keeps this for the last few senders. A sender opened before those gets the
+file as it is by then.
 
 ## Diagnostics of a received file
 
