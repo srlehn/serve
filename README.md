@@ -38,7 +38,7 @@ Pass server flags after `webui`, for example
   the directory being served, and make sure the certificate covers the
   hostname or IP address clients use.
 - `--upload-dir` existing directory that takes all uploads, instead of the one
-  being served. Then nobody can replace a served file.
+  being served. If it lies outside of that, nobody can replace a served file.
 - `--upload-limit` maximum upload size, e.g. `500MB`, `2GiB` (`0` = unlimited)
 
 ## Export a JAB Code animation

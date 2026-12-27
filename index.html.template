@@ -83,7 +83,7 @@
             <label for="file">Choose files</label>
             <input type="file" id="file" name="file" multiple>
             <label class="upload-confirm"><input type="checkbox" id="uploadConfirm" required> Replace existing files with matching names.</label>
-            <small>{{if .UploadsApart}}Uploads go into a folder of their own, which is not listed here. {{end}}A cancelled or failed batch can leave files already uploaded.{{if .UploadLimit}} Request limit: {{.UploadLimit}} bytes.{{end}}</small>
+            <small>{{if .UploadsApart}}Uploads go into a folder of their own, which may not be listed here. {{end}}A cancelled or failed batch can leave files already uploaded.{{if .UploadLimit}} Request limit: {{.UploadLimit}} bytes.{{end}}</small>
             <div class="dialog-actions"><button type="submit">Upload</button><button type="button" id="cancelUpload" disabled>Cancel upload</button><button type="button" id="refreshListing" hidden>Refresh listing</button></div>
             <p id="uploadStatus" role="status" aria-live="polite"></p>
         </form>
