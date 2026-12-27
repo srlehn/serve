@@ -110,7 +110,7 @@ listing.addEventListener('drop', e => {
     if (uploadRequest || !e.dataTransfer.files.length) return;
     uploadInput.files = e.dataTransfer.files;
     if (!uploadDialog.open) uploadDialog.showModal();
-    const listed = new Set('apart' in uploadForm.dataset ? [] : [...listing.querySelectorAll('.file-entry[data-name]')].map(row => row.dataset.name));
+    const listed = new Set([...listing.querySelectorAll('.file-entry[data-name]')].map(row => row.dataset.name));
     const names = [...uploadInput.files].map(file => file.name);
     const replaced = names.filter((name, i) => listed.has(name) || names.indexOf(name) !== i);
     uploadConfirm.checked = false;

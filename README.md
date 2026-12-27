@@ -37,8 +37,8 @@ Pass server flags after `webui`, for example
   temporary self-signed certificate in memory. Keep the private key outside
   the directory being served, and make sure the certificate covers the
   hostname or IP address clients use.
-- `--upload-dir` existing directory that takes all uploads, instead of the one
-  being served. If it lies outside of that, nobody can replace a served file.
+- `--upload-dir` existing directory for uploads that name no folder, such as the
+  test results of an app. Files uploaded in the page go into the folder it shows.
 - `--upload-limit` maximum upload size, e.g. `500MB`, `2GiB` (`0` = unlimited)
 
 ## Export a JAB Code animation

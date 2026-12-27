@@ -278,36 +278,41 @@ func TestInterruptedUploadIsARequestErrorAndAtomic(t *testing.T) {
 	}
 }
 
-// With a directory for uploads, no folder of the page leads into the served
-// one, which nobody may change then.
-func TestUploadsApart(t *testing.T) {
+// What is uploaded in the page of a folder goes into that folder. A directory for
+// uploads takes only those that name none.
+func TestUploadGoesWhereThePageIs(t *testing.T) {
 	srv, dir := testServer(t)
 	if err := os.Mkdir(filepath.Join(dir, `sub`), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	apart := t.TempDir()
-	root, err := os.OpenRoot(apart)
+	loose := t.TempDir()
+	root, err := os.OpenRoot(loose)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	srv.uploadRoot, srv.uploadsApart = root, true
+	srv.looseUploads = root
 	mux := srv.mux()
-	page := httptest.NewRecorder()
-	mux.ServeHTTP(page, httptest.NewRequest(http.MethodGet, `/f/sub/`, nil))
-	if body := page.Body.String(); !strings.Contains(body, `action="/upload"`) || !strings.Contains(body, `data-apart`) {
-		t.Error(`the page of a folder offers to upload into it`)
-	}
-	for _, target := range []string{`/upload`, `/upload?dir=sub`, `/upload?dir=missing`} {
-		name := strconv.Itoa(len(target)) + `.txt`
+	upload := func(target, stored string) {
 		rec := httptest.NewRecorder()
-		mux.ServeHTTP(rec, uploadRequest(t, target, name, []byte(target)))
-		if got, err := os.ReadFile(filepath.Join(apart, name)); rec.Code != http.StatusNoContent || err != nil || string(got) != target {
-			t.Errorf("%s: status %d, stored %q, %v", target, rec.Code, got, err)
+		mux.ServeHTTP(rec, uploadRequest(t, target, filepath.Base(stored), []byte(target)))
+		if got, err := os.ReadFile(stored); rec.Code != http.StatusNoContent || err != nil || string(got) != target {
+			t.Errorf("%s: status %d, %s has %q, %v", target, rec.Code, stored, got, err)
 		}
 	}
-	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
-		t.Errorf("the served directory has %v, %v", entries, err)
+	action := regexp.MustCompile(`id="uploadForm" method="post" action="([^"]*)"`)
+	for page, folder := range map[string]string{`/f/`: dir, `/f/sub/`: filepath.Join(dir, `sub`)} {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, page, nil))
+		form := action.FindStringSubmatch(rec.Body.String())
+		if form == nil {
+			t.Fatalf("%s has no form for uploads", page)
+		}
+		upload(form[1], filepath.Join(folder, `dropped.txt`))
+	}
+	upload(`/upload?replace=false`, filepath.Join(loose, `run.zip`))
+	if left, err := os.ReadDir(loose); err != nil || len(left) != 1 {
+		t.Errorf("the directory for uploads has %v, %v", left, err)
 	}
 }
 

@@ -149,10 +149,10 @@ var (
 type server struct {
 	files      fs.FS
 	uploadRoot *os.Root
-	// uploadsApart is set if uploadRoot was chosen apart from the served
-	// directory, though it can lie in that. All uploads then go right into it,
-	// from whatever folder of the page.
-	uploadsApart bool
+	// looseUploads takes the uploads that name no folder, such as the results
+	// of a test that an app sends. If it is nil they go right into uploadRoot.
+	// The page always names the folder that it shows.
+	looseUploads *os.Root
 	placeUpload  sync.Mutex // held while an upload takes its name
 	archiveRoot  *os.Root
 	browser      *filebrowser.Handler
@@ -247,7 +247,7 @@ func runWebUI(args []string, output io.Writer) error {
 	tlsKey := flags.String(`tls-key`, ``, "TLS private key PEM `FILE` (requires --tls-cert)")
 	var uploadLimit byteSizeValue
 	flags.Var(&uploadLimit, `upload-limit`, "maximum multipart upload request `SIZE`, e.g. 500MB or 2GiB (0 is unlimited)")
-	uploadDir := flags.String(`upload-dir`, ``, "store uploads in this existing `DIR` instead of the served directory")
+	uploadDir := flags.String(`upload-dir`, ``, "store uploads that name no folder, such as test results of an app, in this existing `DIR`")
 	debug := debugFlags(flags)
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -266,11 +266,10 @@ func runWebUI(args []string, output io.Writer) error {
 		return err
 	}
 	if *uploadDir != `` {
-		if srv.uploadRoot, err = os.OpenRoot(*uploadDir); err != nil {
+		if srv.looseUploads, err = os.OpenRoot(*uploadDir); err != nil {
 			return fmt.Errorf(`upload directory: %w`, err)
 		}
-		defer srv.uploadRoot.Close()
-		srv.uploadsApart = true
+		defer srv.looseUploads.Close()
 	}
 	if err := debug(srv); err != nil {
 		return err
@@ -801,11 +800,11 @@ func rejectSymlinkDirectories(root *os.Root, name string) error {
 	return nil
 }
 
-func (s *server) openUploadPath(name string) (*os.File, os.FileInfo, error) {
-	if err := rejectSymlinkDirectories(s.uploadRoot, name); err != nil {
+func openUploadPath(root *os.Root, name string) (*os.File, os.FileInfo, error) {
+	if err := rejectSymlinkDirectories(root, name); err != nil {
 		return nil, nil, err
 	}
-	f, err := s.uploadRoot.Open(name)
+	f, err := root.Open(name)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -1195,7 +1194,6 @@ type pageData struct {
 	ArchiveURL    string
 	DirActions    []pageAction
 	UploadURL     string
-	UploadsApart  bool // they do not go into the listed directory
 	QRURL         string
 	Scanner       scannerBackend   // initial selection
 	Scanners      []scannerBackend // every compiled-in scanner
@@ -1303,10 +1301,7 @@ func (s *server) renderDirectory(w io.Writer, req *http.Request, directory fileb
 	}
 	uploadURL := ``
 	if s.uploadRoot != nil {
-		uploadURL = `/upload`
-		if directory.Name != `.` && !s.uploadsApart {
-			uploadURL += `?` + url.Values{`dir`: {directory.Name}}.Encode()
-		}
+		uploadURL = `/upload?` + url.Values{`dir`: {directory.Name}}.Encode()
 	}
 	qrURL := `/qrurl?` + url.Values{`path`: {req.URL.Path}}.Encode()
 	currentName := directory.Name
@@ -1334,7 +1329,6 @@ func (s *server) renderDirectory(w io.Writer, req *http.Request, directory fileb
 	data.ArchiveURL = archiveURL(directory.Name)
 	data.DirActions = transferActions(backends, currentName, directory.Name, true)
 	data.UploadURL = uploadURL
-	data.UploadsApart = s.uploadsApart
 	data.QRURL = qrURL
 	data.HTTPSURL = httpsPageURL(req)
 	data.ShowQR = connectURL != ``
@@ -1425,16 +1419,16 @@ func (s *server) takeUpload(w http.ResponseWriter, req *http.Request, allowed fu
 		}
 		req.Body = http.MaxBytesReader(w, req.Body, s.uploadLimit)
 	}
-	folder := req.URL.Query().Get(`dir`)
-	if s.uploadsApart {
-		folder = `` // it names one of the served directory
+	root := s.uploadRoot
+	if s.looseUploads != nil && !req.URL.Query().Has(`dir`) {
+		root = s.looseUploads
 	}
-	dir, err := localName(folder)
+	dir, err := localName(req.URL.Query().Get(`dir`))
 	if err != nil {
 		s.requestError(w, req, http.StatusBadRequest, `invalid upload directory`, err)
 		return
 	}
-	d, info, err := s.openUploadPath(dir)
+	d, info, err := openUploadPath(root, dir)
 	if err != nil {
 		http.NotFound(w, req)
 		return
@@ -1485,12 +1479,15 @@ func (s *server) takeUpload(w http.ResponseWriter, req *http.Request, allowed fu
 		var written int64
 		err = fs.ErrInvalid
 		if allowed(name) {
-			written, err = s.storeUpload(dir, name, p, replace)
+			written, err = s.storeUpload(root, dir, name, p, replace)
 		}
 		p.Close()
 		// One line for each file: a request that fails leaves the files
 		// before the failure stored, and only the log tells which.
 		path := filepath.ToSlash(filepath.Join(dir, name))
+		if root != s.uploadRoot {
+			path = filepath.ToSlash(filepath.Join(root.Name(), path))
+		}
 		if err != nil {
 			s.logger.Printf("upload path=%q error=%q", path, webui.WithoutAddresses(err.Error()))
 		} else {
@@ -1550,11 +1547,10 @@ func (r uploadPartReader) Read(p []byte) (int, error) {
 
 // storeUpload writes one uploaded file. Without replace it leaves a
 // name that is in use alone and returns fs.ErrExist.
-func (s *server) storeUpload(dir, name string, src *multipart.Part, replace bool) (int64, error) {
+func (s *server) storeUpload(root *os.Root, dir, name string, src *multipart.Part, replace bool) (int64, error) {
 	if name == `.` || !filepath.IsLocal(name) {
 		return 0, fs.ErrInvalid
 	}
-	root := s.uploadRoot
 	target := filepath.Join(dir, name)
 	// free tells whether the upload may take the name
 	free := func() error {

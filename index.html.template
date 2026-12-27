@@ -78,12 +78,12 @@
     </main>
     {{if not .Offline}}<div id="archiveNotices" class="archive-notices"></div>
     {{if .UploadURL}}<dialog id="uploadDialog" class="utility-dialog" aria-labelledby="uploadTitle">
-        <header><strong id="uploadTitle">Upload{{if not .UploadsApart}} to {{.CurrentPath}}{{end}}</strong><button type="button" class="close" data-close aria-label="Close upload" title="Close upload">&times;</button></header>
-        <form id="uploadForm"{{if .UploadsApart}} data-apart{{end}} method="post" action="{{.UploadURL}}" enctype="multipart/form-data">
+        <header><strong id="uploadTitle">Upload to {{.CurrentPath}}</strong><button type="button" class="close" data-close aria-label="Close upload" title="Close upload">&times;</button></header>
+        <form id="uploadForm" method="post" action="{{.UploadURL}}" enctype="multipart/form-data">
             <label for="file">Choose files</label>
             <input type="file" id="file" name="file" multiple>
             <label class="upload-confirm"><input type="checkbox" id="uploadConfirm" required> Replace existing files with matching names.</label>
-            <small>{{if .UploadsApart}}Uploads go into a folder of their own, which may not be listed here. {{end}}A cancelled or failed batch can leave files already uploaded.{{if .UploadLimit}} Request limit: {{.UploadLimit}} bytes.{{end}}</small>
+            <small>A cancelled or failed batch can leave files already uploaded.{{if .UploadLimit}} Request limit: {{.UploadLimit}} bytes.{{end}}</small>
             <div class="dialog-actions"><button type="submit">Upload</button><button type="button" id="cancelUpload" disabled>Cancel upload</button><button type="button" id="refreshListing" hidden>Refresh listing</button></div>
             <p id="uploadStatus" role="status" aria-live="polite"></p>
         </form>

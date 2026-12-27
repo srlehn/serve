@@ -52,12 +52,12 @@ run: wasm
 # directory of its own under $SERVE_RUN_DIR, and with $SERVE_RUN_SCRIPT it
 # leads test runs. It offers the scripts in $SERVE_RUN_LISTS to an app
 # that leads its own. It serves $SERVE_DIR, as whoever reaches it can replace
-# any served file, and in the checkout that is this one too. Uploads, such as the
-# results of runs that an app led, go to $SERVE_UPLOAD_DIR if it is set. .env may
-# set all five, and the environment wins. The run's mkdir goes without -p so that it
-# fails on a directory that exists, and no run writes into the files of
-# another. With pipefail the target fails if serve does, and not only if tee
-# does.
+# any served file, and in the checkout that is this one too. Uploads that name no
+# folder, such as the results of runs that an app led, go to $SERVE_UPLOAD_DIR if
+# it is set. .env may set all five, and the environment wins. The run's mkdir goes
+# without -p so that it fails on a directory that exists, and no run writes into
+# the files of another. With pipefail the target fails if serve does, and not only
+# if tee does.
 serve: SHELL := bash
 serve: wasm
 	CGO_ENABLED=0 $(GO) build $(GOFLAGS_RELEASE) -tags=$(JAB_TAGS),serve_debug -o serve-debug .

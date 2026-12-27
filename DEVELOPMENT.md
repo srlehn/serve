@@ -17,9 +17,9 @@ same places, is the script for `--run-script`, and `SERVE_RUN_LISTS` the
 directory for `--run-lists`. `SERVE_DIR`, set there too, is the directory to
 serve. Without it that is the checkout, where anyone who reaches serve can
 replace any file, also those that the next `make` runs. `SERVE_UPLOAD_DIR`, also
-set there, takes the uploads in its place, among them the results of runs that
-an app led itself. The target creates it. It expects a TLS key and certificate at
-`~/.config/serve/tls/key.pem` and `~/.config/serve/tls/cert.pem`.
+set there, takes the results of runs that an app led itself, and other uploads
+that name no folder. The target creates it. It expects a TLS key and certificate
+at `~/.config/serve/tls/key.pem` and `~/.config/serve/tls/cert.pem`.
 
 ## Debug features
 
@@ -248,8 +248,8 @@ serve opens the connections, as `usbmuxd` offers no other direction, and the app
 sends its requests on them. Those of runs, records, pictures, logs and lists are
 the same as over the network. The served files are not there, and `/upload` takes
 only ZIP files, such as the results of runs that the app led itself, into the
-folder for uploads and never replaces one: any app on the phone could take the place
-of the right one.
+folder of `--upload-dir` or else the served one, and never replaces one: any app
+on the phone could take the place of the right one.
 
 An Android phone with USB debugging needs no package. After
 `adb reverse tcp:8000 tcp:8000` it reaches serve at `http://127.0.0.1:8000/`
