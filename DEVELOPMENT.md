@@ -214,7 +214,7 @@ go run ./internal/fieldtest/testvideo -codec h265 -mbit 38 -width 3840 \
   -height 2160 SCRIPT.json OUTPUT.mp4
 ```
 
-- Every code of the finished file is read again. A step with one that the
+- Every code is read again once it is compressed. A step with one that the
   compression spoiled is left out, and the output says so.
 - A code shows before each step what comes next, and one more ends the video.
 - `fps` has to divide 30, and `module` has to be even. Modules of 8 or 16 pixels

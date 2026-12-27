@@ -75,12 +75,20 @@ type videoInfo struct {
 	Join []string `json:"join"`
 }
 
-// videoStep is a step as the video shows it.
+// videoStep is a step as the video shows it. It lasts as long as its whole codes
+// do. A script can have a thousand, so what is large of one, its file and its
+// codes, is made only for as long as it is needed.
 type videoStep struct {
 	runCase
-	stream *jabstream.Stream
+	seed   runfile.Seed
+	fileID uint32
+	rate   float64 // KiB/s
 	codes  int
 	each   int // the pictures that a code stays
+}
+
+func (s videoStep) stream() (*jabstream.Stream, error) {
+	return s.runCase.stream(s.seed, defaultRunLimits.bytes)
 }
 
 // shot is a code and how many pictures it stays.
@@ -94,9 +102,9 @@ type shot struct {
 func (s shot) seconds() float64 { return float64(s.pictures) / videoRate }
 
 // WriteVideo writes the only run of a script as a video for a screen that no
-// serve can reach. Compression costs colors, so it reads each code of the
-// finished pictures again and leaves out the steps that have one it cannot
-// read. log takes a line for each step.
+// serve can reach. Compression costs colors, so it reads each code again once it
+// is compressed, and leaves out the steps that have one it cannot read. log takes
+// a line for each step.
 func WriteVideo(ctx context.Context, script []byte, target string, options VideoOptions, log func(format string, args ...any)) error {
 	list, steps, err := videoSteps(script, options)
 	if err != nil {
@@ -109,32 +117,32 @@ func WriteVideo(ctx context.Context, script []byte, target string, options Video
 	defer os.RemoveAll(dir)
 	// Every code begins with a picture that needs no other one, so parts that
 	// are made side by side go together without making them again.
-	encode := func(parts [][]shot, name string) (whole []bool, err error) {
-		whole = make([]bool, len(parts))
-		failed := make([]error, len(parts))
+	encode := func(parts int, name string, part func(i int) ([]shot, error)) (whole []bool, err error) {
+		ctx, stop := context.WithCancelCause(ctx)
+		defer stop(nil)
+		whole = make([]bool, parts)
+		atOnce := make(chan struct{}, max(1, runtime.GOMAXPROCS(0)/encoderThreads))
 		var work sync.WaitGroup
-		for i, part := range parts {
+		for i := range whole {
+			atOnce <- struct{}{}
+			if ctx.Err() != nil {
+				break
+			}
 			work.Go(func() {
-				file := filepath.Join(dir, fmt.Sprintf(name, i))
-				if failed[i] = encodeEvenly(ctx, part, file, options); failed[i] == nil {
-					whole[i], failed[i] = readVideo(ctx, part, file, options.Size)
-				} else if failed[i] == errTooMuch {
-					failed[i] = nil
+				defer func() { <-atOnce }()
+				shots, err := part(i)
+				if err == nil {
+					whole[i], err = writePart(ctx, shots, filepath.Join(dir, fmt.Sprintf(name, i)), options)
+				}
+				if err != nil {
+					stop(err)
 				}
 			})
 		}
 		work.Wait()
-		return whole, errors.Join(failed...)
+		return whole, context.Cause(ctx)
 	}
-	parts := [][]shot{}
-	for _, step := range steps {
-		shots, err := step.shots(ctx)
-		if err != nil {
-			return err
-		}
-		parts = append(parts, shots)
-	}
-	survives, err := encode(parts, `step-%d.mp4`)
+	survives, err := encode(len(steps), `step-%d.mp4`, func(i int) ([]shot, error) { return steps[i].shots(ctx) })
 	if err != nil {
 		return err
 	}
@@ -154,7 +162,7 @@ func WriteVideo(ctx context.Context, script []byte, target string, options Video
 	if err != nil {
 		return err
 	}
-	if survives, err = encode(infos, `info-%d.mp4`); err != nil {
+	if survives, err = encode(len(infos), `info-%d.mp4`, func(i int) ([]shot, error) { return infos[i], nil }); err != nil {
 		return err
 	}
 	if slices.Contains(survives, false) {
@@ -162,10 +170,9 @@ func WriteVideo(ctx context.Context, script []byte, target string, options Video
 	}
 	order, at := `file info-0.mp4`+"\n", infos[0][0].seconds()
 	for i, step := range left {
-		parts := float64(step.stream.PartsPerFrame() * barcodestream.PartLen)
-		log(`step %d at %.1f s: file_id %08x, %v, %dx%d pixels, %d codes, %.0f KiB/s`, i+1, at, step.stream.FileID(), step.Shown, step.Needs[0], step.Needs[1], step.codes, parts*step.stream.FPS()/1024)
+		log(`step %d at %.1f s: file_id %08x, %v, %dx%d pixels, %d codes, %.0f KiB/s`, i+1, at, step.fileID, step.Shown, step.Needs[0], step.Needs[1], step.codes, step.rate)
 		order += fmt.Sprintf("file %s\nfile info-%d.mp4\n", files[i], i+1)
-		at += float64(step.codes*step.each)/videoRate + infos[i+1][0].seconds()
+		at += step.Seconds + infos[i+1][0].seconds()
 	}
 	log(`ends at %.1f s`, at)
 	joined := filepath.Join(dir, `order`)
@@ -173,6 +180,19 @@ func WriteVideo(ctx context.Context, script []byte, target string, options Video
 		return err
 	}
 	return ffmpeg(ctx, nil, `-f`, `concat`, `-i`, joined, `-c`, `copy`, `-tag:v`, tags[options.Codec], `-movflags`, `+faststart`, target)
+}
+
+// writePart writes a part of the video and tells whether all of its codes can be
+// read from it.
+func writePart(ctx context.Context, shots []shot, target string, options VideoOptions) (whole bool, err error) {
+	switch err := encodeEvenly(ctx, shots, target, options); err {
+	case nil:
+		return readVideo(ctx, shots, target, options.Size)
+	case errTooMuch:
+		return false, nil
+	default:
+		return false, err
+	}
 }
 
 // tags are the names of the codecs in an MP4 file. Some players take H.265 only
@@ -212,15 +232,19 @@ func videoSteps(script []byte, options VideoOptions) (list string, steps []video
 		if err != nil {
 			return ``, nil, err
 		}
-		seed := runfile.Seed(sha256.Sum256(fmt.Appendf(nil, "%s\n%d\n%s", plan.name, n, sender)))
-		if step.stream, err = step.runCase.stream(seed, defaultRunLimits.bytes); err != nil {
+		step.seed = runfile.Seed(sha256.Sum256(fmt.Appendf(nil, "%s\n%d\n%s", plan.name, n, sender)))
+		stream, err := step.stream()
+		if err != nil {
 			return fail(`%v`, err)
 		}
-		step.each = int(math.Round(videoRate / step.stream.FPS()))
-		if step.each < 1 || math.Abs(float64(step.each)*step.stream.FPS()-videoRate) > 1e-6 {
+		step.each = int(math.Round(videoRate / stream.FPS()))
+		if step.each < 1 || math.Abs(float64(step.each)*stream.FPS()-videoRate) > 1e-6 {
 			return fail(`fps must divide %d`, videoRate)
 		}
-		step.codes = max(int(step.Seconds*step.stream.FPS()), 1)
+		step.fileID = stream.FileID()
+		step.rate = float64(stream.PartsPerFrame()*barcodestream.PartLen) * stream.FPS() / 1024
+		step.codes = max(int(math.Round(step.Seconds*stream.FPS())), 1)
+		step.Seconds = float64(step.codes*step.each) / videoRate
 		if !fitsVideo(image.Pt(step.Needs[0], step.Needs[1]), int(step.module), options.Size) {
 			return fail(`its %dx%d pixels do not fit`, step.Needs[0], step.Needs[1])
 		}
@@ -237,14 +261,18 @@ func fitsVideo(code image.Point, module int, size image.Point) bool {
 }
 
 func (s videoStep) shots(ctx context.Context) (shots []shot, err error) {
-	for _, sealed := range s.stream.FrameBytesFrom(0) {
+	stream, err := s.stream()
+	if err != nil {
+		return nil, err
+	}
+	for _, sealed := range stream.FrameBytesFrom(0) {
 		shots = append(shots, shot{nil, bytes.Clone(sealed), int(s.module), s.each})
 		if len(shots) == s.codes {
 			break
 		}
 	}
 	i := 0
-	for code, err := range s.stream.Codes(ctx, 0, runtime.GOMAXPROCS(0)) {
+	for code, err := range stream.Codes(ctx, 0, runtime.GOMAXPROCS(0)) {
 		if err != nil {
 			return nil, err
 		}
@@ -277,7 +305,7 @@ func infoShots(list string, steps []videoStep, options VideoOptions) (parts [][]
 					info.Show[name] = value
 				}
 			}
-			info.FileID, info.Seconds = fmt.Sprintf(`%08x`, step.stream.FileID()), step.Seconds
+			info.FileID, info.Seconds = fmt.Sprintf(`%08x`, step.fileID), step.Seconds
 		}
 		// Only the first one starts a run. A receiver of files, which passes
 		// over marked ones, would keep each of the others as well.
@@ -371,6 +399,9 @@ func encodeEvenly(ctx context.Context, shots []shot, target string, options Vide
 // atLimit in place of a quantizer lets the encoder take what the limit allows.
 const atLimit = -1
 
+// encoderThreads is how many processors an encoder keeps busy.
+const encoderThreads = 2
+
 func encodeVideo(ctx context.Context, shots []shot, target string, options VideoOptions, quantizer int) error {
 	// a picture that needs no other one begins each code, as what is left of the
 	// code before would be noise in it
@@ -381,7 +412,7 @@ func encodeVideo(ctx context.Context, shots []shot, target string, options Video
 		at += s.pictures
 	}
 	args := []string{`-f`, `rawvideo`, `-pix_fmt`, `yuv420p`, `-color_range`, `tv`, `-video_size`, fmt.Sprintf(`%dx%d`, options.Size.X, options.Size.Y), `-framerate`, strconv.Itoa(videoRate), `-i`, `pipe:0`,
-		`-colorspace`, `bt709`, `-color_primaries`, `bt709`, `-color_trc`, `bt709`, `-color_range`, `tv`, `-threads`, `2`, `-video_track_timescale`, `90000`,
+		`-colorspace`, `bt709`, `-color_primaries`, `bt709`, `-color_trc`, `bt709`, `-color_range`, `tv`, `-threads`, strconv.Itoa(encoderThreads), `-video_track_timescale`, `90000`,
 		`-force_key_frames`, strings.Join(keys, `,`), `-forced-idr`, `1`, `-bf`, `0`, `-g`, `999999`}
 	// a buffer that short leaves no code the bits of the next ones
 	kbit := int(options.Limit * 950)
@@ -398,7 +429,7 @@ func encodeVideo(ctx context.Context, shots []shot, target string, options Video
 		if quantizer == atLimit {
 			quality = fmt.Sprintf(`crf=16:vbv-maxrate=%d:vbv-bufsize=%d`, kbit, kbit/5)
 		}
-		args = append(args, `-c:v`, `libx265`, `-preset`, `fast`, `-x265-params`, `scenecut=0:log-level=error:pools=2:`+quality)
+		args = append(args, `-c:v`, `libx265`, `-preset`, `fast`, `-x265-params`, fmt.Sprintf(`scenecut=0:log-level=error:pools=%d:%s`, encoderThreads, quality))
 	default:
 		return fmt.Errorf(`codec must be h264 or h265, not %q`, options.Codec)
 	}
