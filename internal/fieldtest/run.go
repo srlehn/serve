@@ -463,8 +463,10 @@ type activeRun struct {
 	refused  int
 	refusals map[string]json.RawMessage
 	hot      bool // by the phone's last word
-	asked    int  // the step the phone was last sent
-	quiet    *time.Timer
+	// asked is the last step that the phone was sent. A request that comes late
+	// does not take it back, so no step after it is over.
+	asked int
+	quiet *time.Timer
 }
 
 func (r *activeRun) step(n int) *runStep {
@@ -898,10 +900,12 @@ func (c *Conductor) nextStep(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	step := c.run.step(after + 1)
-	c.run.asked = step.Step
 	c.alive(0)
-	if c.show.step != step.Step && !step.over {
-		c.prepare(step.Step)
+	if step.Step > c.run.asked {
+		c.run.asked = step.Step
+		if c.show.step != step.Step {
+			c.prepare(step.Step)
+		}
 	}
 	answer := map[string]any{`step`: step.Step, `seconds`: step.Seconds, `phone`: step.Phone}
 	if step.Frames > 0 {
@@ -928,7 +932,7 @@ func (c *Conductor) report(body json.RawMessage) (runReport, *runStep, any) {
 		return report, nil, runReason(`the run is over`)
 	}
 	step := c.run.step(report.Step)
-	if step == nil || step.Step != c.run.asked {
+	if step == nil || step.Step != c.run.asked && !step.over {
 		return report, nil, runReason(`the run is at step %d`, c.run.asked)
 	}
 	return report, step, nil

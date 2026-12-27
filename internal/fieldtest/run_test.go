@@ -438,6 +438,54 @@ func TestRunLetsGoOfItsSteps(t *testing.T) {
 	}
 }
 
+// A request that comes late, after those of later steps, is answered and changes
+// nothing: steps that are over have no file left that could be shown again.
+func TestRunTakesNoStepBack(t *testing.T) {
+	for name, refused := range map[string]string{`measured`: `{}`, `refused`: `{"focus": "no"}`} {
+		t.Run(name, func(t *testing.T) {
+			rt := newRunTest(t, false, testRunLimits)
+			rt.openPage(`a`, 1920, 1080)
+			_, joined := rt.post(`/run/join`, testPhone)
+			run := joined[`run`].(string)
+			report := func(n int, refused string) {
+				t.Helper()
+				body := fmt.Sprintf(`{"run": %q, "step": %d, "refused": %s}`, run, n, refused)
+				for _, path := range []string{`/run/ready`, `/run/result`} {
+					if status, answer := rt.post(path, body); status != http.StatusOK {
+						t.Errorf("%s of step %d: %d %v", path, n, status, answer)
+					}
+				}
+			}
+			// the phone passes over step 1
+			rt.next(run, 1)
+			report(2, `{}`)
+			for range 2 {
+				if step := rt.next(run, 0); step[`step`] != 1. {
+					t.Errorf("asked for step 1 late: %v", step)
+				}
+				if status, answer := rt.post(`/run/ready`, fmt.Sprintf(`{"run": %q, "step": 1, "refused": %s}`, run, refused)); status != http.StatusConflict {
+					t.Errorf("step 1 is ready late: %d %v", status, answer)
+				}
+				if status, answer := rt.post(`/run/result`, fmt.Sprintf(`{"run": %q, "step": 1}`, run)); status != http.StatusConflict {
+					t.Errorf("the result of step 1 comes late: %d %v", status, answer)
+				}
+				report(2, `{}`)
+			}
+			rt.runs.mu.Lock()
+			shown := rt.runs.show.step
+			rt.runs.mu.Unlock()
+			if shown != 3 {
+				t.Errorf("the page shows step %d, want 3", shown)
+			}
+			rt.next(run, 2)
+			report(3, refused)
+			if step := rt.next(run, 3); step[`step`] != 4. {
+				t.Errorf("after step 3: %v", step)
+			}
+		})
+	}
+}
+
 // What a phone offers of pictures is for the whole run. A join that begins no
 // run leaves none open in the log.
 func TestRunCountsAllItsPictures(t *testing.T) {
