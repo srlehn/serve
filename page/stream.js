@@ -89,6 +89,7 @@ let streamRequest;
 async function startStream(link) {
     streamRequest?.abort();
     const {signal} = streamRequest = new AbortController();
+    if (document.hidden) { stopSending(); return; } // followVisibility starts it
     watchDefaultRate(link);
     showPreparing();
     let reason = '';

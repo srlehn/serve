@@ -71,6 +71,15 @@
         closeSender();
         turn(true);
         turn(false);
+        // opened in the background, as by a link that was middle-clicked
+        turn(true);
+        openSender(link);
+        check('a hidden page asks for no codes', streamRequest.signal.aborted);
+        restartJABStream();
+        check('nor with other settings', streamRequest.signal.aborted && !qrFrameShown());
+        turn(false);
+        await until('it asks once it is seen', () => !streamRequest.signal.aborted && qrFrameShown());
+        closeSender();
         openSender(link);
         check('the same file is read anew when it is sent again', sendNumber !== send);
         closeSender();
