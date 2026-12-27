@@ -113,8 +113,10 @@ file as it is by then.
 
 In Developer mode, the page that receives a file offers its diagnostics beside
 the file: a text file with a line of JSON for each camera frame, which says what
-the decoder made of it and how long that took. It holds no pictures. This needs
-no server, so it works in the one-file page too.
+the decoder made of it and how long that took. It holds no pictures, of other
+files that the camera saw only the times with the outcome `foreign`, and of the
+browser only its name, its system and their main versions. This needs no server,
+so it works in the one-file page too.
 
 ## Test runs
 

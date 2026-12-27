@@ -205,6 +205,7 @@ function fileSize(size) {
    transfer. Only developer mode notes it, and serve is not needed for it. The
    names are those of the records at /diag. */
 const maxReadings = 20000;
+const fileIDText = result => result.fileID.toString(16).padStart(8, '0');
 let readings = [], frameSent;
 function noteReading(result) {
     if (!developerMode || !frameSent) return;
@@ -222,19 +223,38 @@ function noteReading(result) {
         reading.outcome = 'same_as_last';
     } else {
         reading.outcome = 'serve';
-        reading.file_id = result.fileID.toString(16).padStart(8, '0');
+        reading.file_id = fileIDText(result);
         reading.have = result.have;
         reading.total = result.total;
     }
     if (readings.length === maxReadings) readings.shift();
     readings.push(reading);
 }
+/* The browser and its system with their main versions, as serve notes them of a
+   phone too. The whole user agent can make a device one of few. */
+function browserName() {
+    const agent = navigator.userAgent;
+    const find = names => {
+        const name = names.find(name => agent.includes(name));
+        return name ? (name + parseInt(agent.split(name)[1])).replace('NaN', '').trim() : 'other';
+    };
+    // many name others that they are like, so the order counts
+    return find(['SamsungBrowser/', 'EdgA/', 'EdgiOS/', 'Edg/', 'OPR/', 'FxiOS/', 'CriOS/', 'Firefox/', 'Chrome/', 'Version/']).replace('Version', 'Safari') +
+        ', ' + find(['iPhone OS ', 'CPU OS ', 'Android ', 'Windows NT ', 'Mac OS X ', 'CrOS ', 'Linux']).replace('CPU', 'iPad');
+}
+/* Other files that the camera saw are nobody's business who gets this one, and
+   whoever has them could tell them by their IDs. */
+function readingOfReceived({file_id, have, total, ...reading}) {
+    if (file_id === undefined) return reading;
+    if (file_id !== received.fileID) return {...reading, outcome: 'foreign'};
+    return {...reading, file_id, have, total};
+}
 function readingsFile() {
     const date = received.at, two = n => String(n).padStart(2, '0');
     const time = [date.getFullYear(), two(date.getMonth() + 1), two(date.getDate())].join('.') + '_' +
         [two(date.getHours()), two(date.getMinutes()), two(date.getSeconds())].join(':');
-    const about = {app: 'web page', device: navigator.userAgent, decoder: scannerBackend.id, camera: received.camera, bytes: received.data.byteLength};
-    return new File([about, ...readings].map(line => JSON.stringify(line) + '\n'),
+    const about = {app: 'web page', device: browserName(), decoder: scannerBackend.id, camera: received.camera, bytes: received.data.byteLength};
+    return new File([about, ...readings.map(readingOfReceived)].map(line => JSON.stringify(line) + '\n'),
         time + '_' + received.name + '_diag.jsonl', { type: 'application/octet-stream' });
 }
 function scanResult(result) {
@@ -264,7 +284,7 @@ function scanResult(result) {
         frameProgress.max = Math.max(1, Number(result.total) || 1);
         frameProgress.value = frameProgress.max;
         camProgress.textContent = 'received ' + result.name;
-        setReceived({ name: result.name, data: result.data });
+        setReceived({ name: result.name, data: result.data, fileID: fileIDText(result) });
     } else {
         const total = Math.max(1, Number(result.total) || 1);
         const have = Math.min(total, Math.max(0, Number(result.have) || 0));

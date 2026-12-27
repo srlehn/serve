@@ -180,10 +180,18 @@
         developerMode = true;
         await openCamera('jab');
         await until('camera frames are noted', () => readings.length > 1);
+        for (const fileID of [2, 1]) {
+            frameSent = {started: performance.now(), capture_ms: Date.now()};
+            noteReading({fileID, have: 1, total: 7 * fileID});
+        }
         scanResult({fileID: 1, have: 3, total: 3, done: true, name: 'a.bin', data: new Uint8Array(3)});
         const file = readingsFile(), [about, ...frames] = (await file.text()).trim().split('\n').map(line => JSON.parse(line));
         check('the diagnostics have a line for each frame: ' + file.name, !readingsButton.hidden && /^[\d.]{10}_[\d:]{8}_a\.bin_diag\.jsonl$/.test(file.name) &&
-            about.camera.width > 0 && !('deviceId' in about.camera) && frames.length === readings.length && frames.every(f => f.outcome === 'none' && f.error && f.decode_ms >= 0 && f.capture_ms));
+            about.camera.width > 0 && !('deviceId' in about.camera) && frames.length === readings.length && frames.every(f => f.decode_ms >= 0 && f.capture_ms) &&
+            frames.slice(0, -2).every(f => f.outcome === 'none' && f.error));
+        const [other, own] = frames.slice(-2);
+        check('they name no other file', other.outcome === 'foreign' && !('file_id' in other) && !('total' in other) && own.outcome === 'serve' && own.file_id === '00000001' && own.total === 7);
+        check('they tell the browser in short: ' + about.device, /^Chrome\/\d+, Linux$/.test(about.device) && !JSON.stringify(about).includes('Mozilla'));
         developerMode = developer;
         anotherButton.click();
         const next = await openCamera('jab');
